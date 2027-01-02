@@ -14,7 +14,9 @@ Hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and u
 
 ### Download for macOS
 
-- **Apple silicon:** [hobkin-macos-arm-0.8.0.dmg](https://github.com/dantetekanem/hobkin-app/releases/download/v0.8.0/hobkin-macos-arm-0.8.0.dmg)
+[Download Hobkin 0.8.1 Beta for Apple silicon](https://github.com/dantetekanem/hobkin-app/releases/download/v0.8.1/hobkin-macos-arm-0.8.1.dmg)
+
+Hobkin is in beta until 1.0. The download and automatic updates use the same release.
 
 Open the `.dmg`, drag **Hobkin** into **Applications**, and launch it.
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1 Beta — 2027-01-01
+
+- Choose a model and effort for each specialist on your team. Setup can suggest a team, and new installations use Teams 2.10.1.
+- See long-running commands beside schedules, check their output and stop one without leaving Hobkin.
+- Picture previews appear sooner. Reading the file no longer holds up the rest of the window.
+- Agents are told to close the browser they used when they finish browsing, even if they only got part of the answer. Requested previews, handoffs and required stops stay open. Hobkin also cleans up browsers left behind by ended sessions.
+- Installed builds check for signed updates once shortly after launch, then every two hours. You can still check in Settings.
+
 ## 0.8.0 — 2027-01-01
 
 - Use Left and Right to highlight an answer throughout setup, including whose Mac you’re using and whether to set up routines. Press Enter to choose. You can also move back and forth through routine cards without losing your place.

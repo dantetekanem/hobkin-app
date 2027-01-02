@@ -37,15 +37,7 @@ test("the feed names the version and, for each chip built, where its archive is 
   assert.deepEqual(Object.keys(updateFeed({ ...published, signatures: { aarch64: 'c2ln' } }).platforms), ['darwin-aarch64'], 'a chip that was not built is left out')
 })
 
-test('only a stable version or a numbered beta may name an app release', () => {
-  assert.equal(releaseTag('0.8.1-beta.1'), 'v0.8.1-beta.1')
-  assert.equal(releaseNames('0.8.1-beta.12', 'aarch64').dmg, 'hobkin-macos-arm-0.8.1-beta.12.dmg')
-  for (const version of ['0.8.1-beta', '0.8.1-beta.0', '0.8.1-beta.01', '0.8.1-rc.1', '0.8.1-beta.1/x', '0.8.1+build']) {
-    assert.throws(() => releaseTag(version), /version/)
-  }
-})
-
-test('a feed is never written for an invalid version, with an empty signature, or for no chip at all', () => {
+test('a feed is never written for a version that is not three numbers, with an empty signature, or for no chip at all', () => {
   const good = { repository: 'someone/hobkin-client', version: '0.1.19', notes: '', publishedAt: '2026-11-14T03:00:00.000Z', signatures: { aarch64: 'c2ln' } }
 
   assert.throws(() => updateFeed({ ...good, version: 'v0.1' }), /version/)
@@ -95,6 +87,16 @@ test('release gathering ignores old Intel builds and checks the recorded target 
   assert.equal(readFileSync(join(out, 'hobkin-macos-arm-1.2.3.dmg'), 'utf8'), 'aarch64')
 })
 
+test('the beta label ends at 1.0 without changing how the latest version reaches users', () => {
+  for (const [version, title] of [['0.8.1', 'Hobkin 0.8.1 Beta'], ['1.0.0', 'Hobkin 1.0.0'], ['1.1.0', 'Hobkin 1.1.0']] as const) {
+    const command = releaseCommand({ repository: REPOSITORY, version, commit: 'a'.repeat(40), notesFile: 'notes.md', files: [FEED] })
+    assert.equal(command[3], 'v' + version)
+    assert.equal(command[command.indexOf('--title') + 1], title)
+    assert.ok(command.includes('--latest'))
+    assert.ok(!command.includes('--prerelease'))
+  }
+})
+
 test('a version is released as tag v<version>, by a gh command that marks it the latest release', () => {
   assert.equal(releaseTag('0.2.2'), 'v0.2.2')
   assert.throws(() => releaseTag('0.2'), /version/)
@@ -111,11 +113,11 @@ test('a version is released as tag v<version>, by a gh command that marks it the
     'gh', 'release', 'create', 'v0.2.2',
     '--repo', 'someone/hobkin-client',
     '--target', '3167f599',
-    '--title', 'Hobkin 0.2.2',
+    '--title', 'Hobkin 0.2.2 Beta',
     '--notes-file', 'dist/release/notes.md',
     '--latest',
     'dist/release/hobkin-macos-arm-0.2.2.dmg', 'dist/release/latest.json',
   ])
-  assert.equal(shellLine(command.slice(0, 10)), "gh release create v0.2.2 --repo someone/hobkin-client --target 3167f599 --title 'Hobkin 0.2.2'")
+  assert.equal(shellLine(command.slice(0, 10)), "gh release create v0.2.2 --repo someone/hobkin-client --target 3167f599 --title 'Hobkin 0.2.2 Beta'")
   assert.equal(shellLine(['echo', "it's"]), `echo 'it'\\''s'`)
 })

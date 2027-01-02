@@ -7,12 +7,12 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { BUILD_CHIPS, publicFeed, releaseNames, releaseTag, REPOSITORY, shellLine, updateFeed, type Chip, type UpdateFeed } from './feed.ts'
+import { BUILD_CHIPS, releaseNames, releaseTag, REPOSITORY, shellLine, updateFeed, type Chip, type UpdateFeed } from './feed.ts'
 import releaseConfig from './tauri.release.conf.json' with { type: 'json' }
 import { updaterSignatureProblems } from './updater-signature.ts'
 
 const repo = path.resolve(import.meta.dirname, '../..')
-const { pubkey } = releaseConfig.plugins.updater
+const { endpoints: [endpoint], pubkey } = releaseConfig.plugins.updater
 const DOWNLOAD_MS = 600_000
 const USAGE = `Usage: bun scripts/package/release.ts ["<notes>"]
        bun scripts/package/release.ts --publish --version <x.y.z> --commit <full sha> --notes "<notes>"
@@ -108,7 +108,7 @@ function assertUnpublished({ version, commit }: Named): void {
   if (refs.includes(`refs/tags/${tag}`) || releases.includes(tag) || releases.includes(`reserved:${tag}`)) {
     throw Error(`A tag, release or draft named ${tag} already exists. See https://github.com/${REPOSITORY}/releases. If it is public, check it with:\n  ${checkCommand({ version, commit })}`)
   }
-  const newer = releases.find((name) => /^v\d+\.\d+\.\d+$/.test(name) && Bun.semver.order(name.slice(1), version) > 0)
+  const newer = releases.find((name) => /^v\d+\.\d+\.\d+$/.test(name) && name.localeCompare(tag, 'en', { numeric: true }) > 0)
   if (newer) throw Error(`${newer} is newer than ${tag}. Refusing to move the update feed backwards.`)
 }
 
@@ -128,7 +128,7 @@ function parsedFeed(text: string): Partial<UpdateFeed> {
 
 /** Reads the release as an installed app and a new user would, signed in to nothing, and compares it with the builds. */
 export async function checkPublic(builds: Builds, { version }: Named): Promise<void> {
-  const feed = parsedFeed((await download(publicFeed(version))).toString('utf8'))
+  const feed = parsedFeed((await download(endpoint!)).toString('utf8'))
   if (feed.version !== version) throw Error(`The public feed offers version ${feed.version}, not ${version}.`)
   if (typeof feed.notes !== 'string' || typeof feed.pub_date !== 'string' ||
       !Number.isFinite(Date.parse(feed.pub_date)) || new Date(feed.pub_date).toISOString() !== feed.pub_date) {
