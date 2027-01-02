@@ -55,11 +55,11 @@ test('Subscriptions keeps its summary visible and only puts rows in the keyboard
     const disclosure = button(view.container, 'Show subscription details')!
     assert.ok(disclosure, 'the header affordance is a button')
     assert.equal(disclosure.attributes.type, 'button')
-    assert.equal(disclosure.attributes['aria-expanded'], false)
+    assert.equal(disclosure.getAttribute('aria-expanded'), 'false')
     assert.ok(disclosure.attributes['aria-controls'])
 
     await view.change(() => disclosure.click())
-    assert.equal(button(view.container, 'Hide subscription details')?.attributes['aria-expanded'], true)
+    assert.equal(button(view.container, 'Hide subscription details')?.getAttribute('aria-expanded'), 'true')
     assert.deepEqual(nodes(view.container, 'LI').map((item) => item.firstChild?.textContent), ['OpenAI', 'Anthropic', 'Claude Code'])
     const install = nodes(view.container, 'BUTTON').find((item) => item.textContent === 'Get Claude Code')
     assert.ok(install, 'the install action remains available after expanding')
