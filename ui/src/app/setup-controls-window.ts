@@ -12,10 +12,27 @@ export function cleanSetupInput(root:Pick<HTMLElement,'querySelectorAll'>,initia
  const fields=[...root.querySelectorAll<HTMLInputElement>('input')]
  return fields.length===1&&!fields[0]!.disabled&&fields[0]!.value===initial
 }
+function setupRoot(page: Document) {
+  const roots = page.querySelectorAll<HTMLElement>('[data-ui-drive-overlay="setup"]')
+  return roots.length === 1 ? roots[0] : undefined
+}
+
+/** Read the bound story owner, not just a DOM marker. No operation from the caller reaches it. */
+export function mountedWelcome(page: Document, present: (root: HTMLElement) => boolean, current: () => boolean): boolean {
+  const root = setupRoot(page)
+  if (!root || root.getAttribute('data-setup-step') !== 'hello' || root.getAttribute('data-setup-line') !== '0') return false
+  const owner = owners.get(root)
+  const valid = () => current() && root.isConnected && setupRoot(page) === root && owners.get(root) === owner && present(root)
+  if (!owner || !valid()) return false
+  const receipt = owner({ kind: 'setup-controls-window', op: 'status' }, valid)?.()
+  return receipt?.op === 'status' && receipt.step === 'hello' && receipt.line === 0 &&
+    (receipt.effect === 'opening' || receipt.effect === 'inspected') && valid()
+}
+
 const sole=(view:UiDriveObservation)=>view.visible&&!view.surface&&view.overlay==='setup'&&view.overlayStack?.length===1&&view.overlayStack[0]==='setup'
 export function openSetupControls(action:SetupControlsAction,before:UiDriveObservation,page:Document,present:(node:HTMLElement)=>boolean,mayAct:()=>boolean){
  if(!mayAct()||!sole(before))return
- const rootOf=()=>{const roots=page.querySelectorAll<HTMLElement>('[data-ui-drive-overlay="setup"]');return roots.length===1?roots[0]:undefined}
+ const rootOf=()=>setupRoot(page)
  const root=rootOf();if(!root||!present(root))return
  if('step' in action&&action.step!==undefined&&root.getAttribute('data-setup-step')!==action.step)return
  if('line' in action&&root.getAttribute('data-setup-line')!==String(action.line))return

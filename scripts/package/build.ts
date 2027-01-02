@@ -24,7 +24,7 @@
  * signed is ever sent to Apple, and nothing of it reaches dist/built.
  */
 import { spawn, spawnSync, type SpawnSyncOptions } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
@@ -259,7 +259,38 @@ const answers = (port: number) =>
     socket.on('error', () => done(false))
   })
 
-async function probeSetupWindow(port: number, token: string, home: string): Promise<string | null> {
+const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+export function lockedConsole(users: unknown, uid: number | undefined): boolean {
+  return uid !== undefined && Array.isArray(users) && users.some(user => record(user) &&
+    user.kCGSSessionUserIDKey === uid && user.kCGSSessionOnConsoleKey === true &&
+    user.kCGSessionLoginDoneKey === true && user.CGSSessionScreenIsLocked === true)
+}
+
+/** A missing or ambiguous system report leaves the normal visible-window check mandatory. */
+function lockedDesktop(): boolean {
+  try {
+    const registry = spawnSync('/usr/sbin/ioreg', ['-n', 'Root', '-d', '1', '-a'], { timeout: 3000 })
+    if (registry.status !== 0) return false
+    const users = spawnSync('/usr/bin/plutil', ['-extract', 'IOConsoleUsers', 'json', '-o', '-', '-'],
+      { input: registry.stdout, encoding: 'utf8', timeout: 3000 })
+    return users.status === 0 && lockedConsole(JSON.parse(users.stdout), process.getuid?.())
+  } catch { return false }
+}
+
+export function checkedSetupStep(result: unknown, locked: boolean): string | null {
+  if (!record(result)) return null
+  if (locked && Object.keys(result).length === 2 && result.mounted === 'hello' && result.visible === false) {
+    return 'hello (mounted behind lock screen)'
+  }
+  const view = result.view
+  if (result.ok !== true || !record(view) || view.screen !== 'setup' || view.overlay !== 'setup' || view.visible !== true) return null
+  const setup = view.setupControls
+  return record(setup) && setup.op === 'status' && setup.step === 'hello' && setup.line === 0 &&
+    (setup.effect === 'opening' || setup.effect === 'inspected') ? 'hello' : null
+}
+
+async function probeSetupWindow(port: number, token: string, home: string, challenge?: string): Promise<string | null> {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/ui/run`, {
       method: 'POST',
@@ -267,14 +298,13 @@ async function probeSetupWindow(port: number, token: string, home: string): Prom
         authorization: `Bearer ${token}`,
         'content-type': 'application/json',
         'x-hobkin-home': encodeURIComponent(home),
+        ...(challenge ? { 'x-hobkin-mount-probe': challenge } : {}),
       },
       body: JSON.stringify({ v: 1, action: { kind: 'setup-controls-window', op: 'status' } }),
       signal: AbortSignal.timeout(3_000),
     })
     if (!response.ok) return null
-    const result = (await response.json()) as { ok?: boolean; view?: { screen?: string; setupControls?: { step?: string | null } } }
-    if (result.ok !== true || result.view?.screen !== 'setup') return null
-    return result.view.setupControls?.step ?? 'setup'
+    return checkedSetupStep(await response.json(), Boolean(challenge))
   } catch {
     return null
   }
@@ -304,8 +334,9 @@ async function openApp(app: string): Promise<void> {
   const home = env.HOBKIN_CLIENT_HOME
   for (const folder of [env.HOME, home, env.PI_CODING_AGENT_DIR]) mkdirSync(folder, { mode: 0o700 })
   const carried = join(app, 'Contents', 'Resources', 'bun', 'bin', 'bun')
+  const challenge = lockedDesktop() ? randomUUID() : undefined
   const child = spawn(join(app, 'Contents', 'MacOS', 'hobkin'), [], {
-    env,
+    env: challenge ? { ...env, HOBKIN_BUILD_MOUNT_PROBE: challenge } : env,
     stdio: 'ignore',
   })
   const exited = new Promise<void>((done) => child.on('exit', () => done()))
@@ -330,10 +361,10 @@ async function openApp(app: string): Promise<void> {
     console.log(`  host pid ${host.pid} on port ${host.port}: ${command.replaceAll(app, '<app>').replaceAll(trial, '<trial>')}`)
     const canonicalHome = realpathSync(home)
     while (Date.now() < deadline && !windowStep) {
-      windowStep = await probeSetupWindow(host.port, host.token, canonicalHome)
+      windowStep = await probeSetupWindow(host.port, host.token, canonicalHome, challenge)
       if (!windowStep) await delay(250)
     }
-    if (!windowStep) throw new Stop(`The app window never connected to its host within ${OPEN_MS / 1000} seconds (check embedded UI assets and window startup).`)
+    if (!windowStep) throw new Stop(`The app did not confirm its mounted welcome screen within ${OPEN_MS / 1000} seconds (check the host, UI assets and window startup).`)
     console.log(`  window connected cleanly (setup step: ${windowStep})`)
   } finally {
     child.kill('SIGTERM')
@@ -476,7 +507,7 @@ async function build(args: readonly string[]): Promise<void> {
 
   const { bundle, source } = await assembleMac(commit, chip, work, { kind: 'release', signing })
   checkUpdaterArchive(bundle, source, false)
-  if (process.env.HOBKIN_BUILD_SKIP_OPEN !== '1') await openApp(bundle.app)
+  await openApp(bundle.app)
 
   if (!signing.notary) {
     throw new Stop(`Hobkin ${bundle.version} for ${chip} is built and signed in ${shown(bundle.app)}, but not notarized, so it is not copied to dist/built and release.ts cannot publish it. Nothing was sent to Apple.\n- ${signing.problems.join('\n- ')}`)

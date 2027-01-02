@@ -11,7 +11,7 @@ import type { WebSocket } from 'ws'
 import { UiDrive } from '../../host/src/ui-drive.ts'
 import { uiDriveHttp } from '../../host/src/ui-drive-http.ts'
 import { createUiDrive, type UiDriveObservation } from '../src/app/ui-drive.ts'
-import { bindSetupControls, cleanSetupInput, openSetupControls } from '../src/app/setup-controls-window.ts'
+import { bindSetupControls, cleanSetupInput, mountedWelcome, openSetupControls } from '../src/app/setup-controls-window.ts'
 import { tellOn, startTale, type Facts, type Tale } from '../src/features/onboarding/story.ts'
 import { isSetupControlsAction, parseSetupControlsArgs, matchesSetupControlsView, type SetupControlsReceipt } from 'hobkin/src/cli/setup-controls-contract.mjs'
 
@@ -36,6 +36,40 @@ test('native input guard declines private dirty, disabled and duplicate fields',
   assert.equal(cleanSetupInput(root(field('Different human draft')),'A Private Name'),false)
   assert.equal(cleanSetupInput(root(field('A Private Name',true)),'A Private Name'),false)
   assert.equal(cleanSetupInput(root(field('A Private Name'),field('')),'A Private Name'),false)
+})
+
+test('a hidden welcome must have one laid-out dialog and a live owner at the first line; it cannot drive setup', async () => {
+  const root = { isConnected: true, getAttribute: (name: string) => name === 'data-setup-step' ? 'hello' : '0' } as unknown as HTMLElement
+  const page = { querySelectorAll: () => [root] } as unknown as Document
+  let step: 'hello' | 'connect' = 'hello', reads = 0
+  const mounted = () => mountedWelcome(page, () => true, () => true)
+  assert.equal(mounted(), false)
+  const unbind = bindSetupControls(root, (action, current) => {
+    assert.deepEqual(action, { kind: 'setup-controls-window', op: 'status' })
+    reads++
+    return () => current() ? { op: 'status', step, line: 0, effect: 'opening' } : undefined
+  })
+  assert.equal(mountedWelcome(page, () => false, () => true), false)
+  assert.equal(mountedWelcome(page, () => true, () => false), false)
+  assert.equal(mountedWelcome({ querySelectorAll: () => [root, root] } as unknown as Document, () => true, () => true), false)
+  assert.equal(reads, 0)
+  const drive = createUiDrive({
+    observe: () => ({ screen: 'home', owner: null, visible: false, overlay: 'setup', focus: null, selection: null, controls: [] }),
+    currentScreen: () => 'home', navigate: () => assert.fail('no navigation'), subscribeView: () => () => {}, wait: async () => {},
+    setupControls: () => assert.fail('no control'), mountedWelcome: mounted,
+  })
+  const inspect = () => drive.run({ kind: 'setup-controls-window', op: 'status' }, undefined, () => true)
+  const opening = await inspect()
+  assert.ok(!opening.ok && opening.error.code === 'setup-mounted-hidden')
+  const denied = await drive.run({ kind: 'setup-controls-window', op: 'open' }, undefined, () => true)
+  assert.ok(!denied.ok && denied.error.code === 'unavailable')
+  assert.equal(reads, 1)
+  step = 'connect'
+  const later = await inspect()
+  assert.ok(!later.ok && later.error.code === 'unavailable')
+  unbind()
+  assert.equal(mounted(), false)
+  drive.dispose()
 })
 
 // The stock story reducer and the real public mounted adapter are joined by a narrow, inert

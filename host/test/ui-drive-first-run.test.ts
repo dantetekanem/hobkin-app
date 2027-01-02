@@ -122,6 +122,49 @@ test('pre-owner grammar and generation refuse unknown, failed or foreign startup
 })
 
 
+test('only the isolated build can distinguish a mounted welcome behind the lock screen from an unavailable window', async t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'covered-setup-'))), token = createToken()
+  const check = 'single-build-challenge'
+  let generation = 'startup', code = 'setup-mounted-hidden'
+  const drive = new UiDrive({ root: home, captureEpoch: () => null, captureSetupEpoch: () => generation })
+  const server = await listen({ port: 0, token, origins: [APP_ORIGIN], dev: false,
+    serve: uiDriveHttp(token, drive, 2000, undefined, check),
+    onConnection(socket, request) {
+      drive.open(socket, request.url, request.headers.origin === APP_ORIGIN)
+      socket.on('message', raw => drive.receipt(socket, JSON.parse(String(raw)), raw))
+    },
+  })
+  const socket = new WebSocket(`ws://127.0.0.1:${server.port}/?ui=1&token=${token}`, { origin: APP_ORIGIN })
+  t.after(async () => { socket.close(); drive.close(); await server.close(); rmSync(home, { recursive: true, force: true }) })
+  await once(socket, 'open')
+  let replace = false
+  socket.on('message', raw => {
+    const { id } = JSON.parse(String(raw))
+    if (replace) generation = 'different-startup'
+    socket.send(JSON.stringify({ type: 'ui-receipt', id, ok: false, error: { code, message: 'not for clients' } }))
+  })
+  const probe = async (value: string, op = 'status', credential = token) => {
+    const response = await fetch(`http://127.0.0.1:${server.port}/ui/run`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${credential}`, 'x-hobkin-home': encodeURIComponent(home), 'x-hobkin-mount-probe': value },
+      body: JSON.stringify({ v: 1, action: { kind: 'setup-controls-window', op } }),
+    })
+    return { status: response.status, data: await response.json() }
+  }
+  assert.equal((await probe(check, 'status', 'wrong')).status, 401)
+  for (const challenge of ['', 'another-build']) {
+    const denied = await probe(challenge)
+    assert.equal(denied.status, 503)
+    assert.deepEqual(denied.data, { ok: false, error: { code: 'unavailable', message: 'The window is not available for this request.' } })
+  }
+  assert.deepEqual(await probe(check), { status: 200, data: { mounted: 'hello', visible: false } })
+  assert.notEqual((await probe(check, 'open')).status, 200)
+  code = 'unavailable'
+  assert.equal((await probe(check)).status, 503)
+  code = 'setup-mounted-hidden'
+  replace = true
+  assert.equal((await probe(check)).status, 409)
+})
+
 test('a first-run receipt is bound to the admitted setup generation and socket, not only visible content', async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'first-run-receipt-'))), token = createToken()
   let generation = 'initial-startup'

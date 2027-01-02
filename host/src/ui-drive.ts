@@ -72,7 +72,10 @@ const errors = {
 } as const
 export type UiDriveError = keyof typeof errors
 export const uiDriveFailure = (code: UiDriveError) => ({ ok: false as const, error: { code, message: errors[code] } })
-export type UiDriveResult = { ok: true; windowId: string; home: string; view: UiDriveView } | ReturnType<typeof uiDriveFailure>
+// Private evidence for the build's authenticated status check. Never serialized as a client view.
+export const mountedBehindLock = Symbol('mounted welcome')
+export type UiDriveResult = { ok: true; windowId: string; home: string; view: UiDriveView }
+  | (ReturnType<typeof uiDriveFailure> & { [mountedBehindLock]?: true })
 
 interface WindowSeat {
   id: string
@@ -464,6 +467,9 @@ export class UiDrive {
       if (!record(error) || Object.keys(error).length !== 2 || typeof error.message !== 'string' || error.message.length > 256) return fail('invalid')
       // Never echo an arbitrary code, message, DOM text, or exception from the window.
       switch (error.code) {
+        case 'setup-mounted-hidden':
+          if (!call.setupEpoch || action.kind !== 'setup-controls-window' || action.op !== 'status') return fail('invalid')
+          return this.finish(call, { ...uiDriveFailure('unavailable'), [mountedBehindLock]: true })
         case 'stale': case 'unavailable': case 'timeout': return fail(error.code)
         case 'autoresearch-extension-unavailable': case 'autoresearch-project-unavailable': return fail(action.kind === 'autoresearch-launch' ? error.code : 'invalid')
         default: return fail('invalid')

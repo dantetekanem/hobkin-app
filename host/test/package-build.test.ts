@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { buildArguments, qaEnvironment, releaseCheckEnvironment, remappedRustflags, tauriEnvironment } from '../../scripts/package/build.ts'
+import { buildArguments, checkedSetupStep, lockedConsole, qaEnvironment, releaseCheckEnvironment, remappedRustflags, tauriEnvironment } from '../../scripts/package/build.ts'
 import { binaryUserPathProblems, fileProblems } from '../../scripts/package/check.ts'
 import { resolveHome } from '../src/home.ts'
 
@@ -21,6 +21,22 @@ test('the release check runs as the desktop app of an isolated user, not a devel
   assert.equal(resolveHome({ home: root, userHome: '/another-user', env: {} }).real, false)
   assert.equal('HOBKIN_HOME' in env, false)
   assert.equal('TAURI_SIGNING_PRIVATE_KEY' in env, false)
+})
+
+test('a locked build needs the authenticated mounted greeting, never just a connected or hidden window', () => {
+  const console = { kCGSSessionUserIDKey: 123, kCGSSessionOnConsoleKey: true, kCGSessionLoginDoneKey: true, CGSSessionScreenIsLocked: true }
+  assert.equal(lockedConsole([console], 123), true)
+  for (const entry of [null, {}, { ...console, kCGSSessionOnConsoleKey: false }, { ...console, kCGSessionLoginDoneKey: false }, { ...console, CGSSessionScreenIsLocked: false }]) assert.equal(lockedConsole([entry], 123), false)
+  assert.equal(lockedConsole([console], 321), false)
+  const covered = { mounted: 'hello', visible: false }
+  assert.equal(checkedSetupStep(covered, false), null)
+  assert.equal(checkedSetupStep(covered, true), 'hello (mounted behind lock screen)')
+  for (const bad of [null, {}, { ok: true }, { ok: false, ...covered }, { ...covered, visible: true }, { ...covered, mounted: 'connect' }, { ok: true, view: { screen: 'setup' } }]) {
+    assert.equal(checkedSetupStep(bad, true), null)
+  }
+  const view = { screen: 'setup', visible: true, overlay: 'setup', setupControls: { step: 'hello', op: 'status', line: 0, effect: 'inspected' } }
+  assert.equal(checkedSetupStep({ ok: true, view }, false), 'hello')
+  assert.equal(checkedSetupStep({ ok: true, view: { ...view, visible: false } }, true), null)
 })
 
 test('builds accept only active macOS targets', () => {

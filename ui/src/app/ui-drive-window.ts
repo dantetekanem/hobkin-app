@@ -1,5 +1,5 @@
 import { openModelPicker } from '@/features/tiers/picker-window.ts'
-import { openSetupControls } from './setup-controls-window.ts'
+import { mountedWelcome, openSetupControls } from './setup-controls-window.ts'
 import { openSetupMac } from './setup-mac-window.ts'
 import { openSetupSignin } from './setup-signin-window.ts'
 import { openSetupSuggestions } from './setup-suggestions-window.ts'
@@ -333,6 +333,16 @@ export function createMountedUiDrive(page: Document = document) {
       if(!isLive(origin)||!origin.snapshotReady||origin.snapshot.connection!=='connected')return
       const current=()=>{const host=hostStore.getState();return mayAct()&&isLive(host)&&host.snapshotReady&&host.snapshot.connection==='connected'&&host.home===origin.home&&host.epoch===origin.epoch}
       return openModelPicker(action,before,page,node=>drawn(node,true)&&reachable(node),current)
+    },
+    mountedWelcome: current => {
+      const seat = setupHostGuard({ kind: 'setup-controls-window', op: 'status' }, current)
+      const setup = useSetup.getState()
+      if (!seat || seat.normal || !setup.open || setup.origin !== 'first-run' || setup.inspecting ||
+          page.visibilityState !== 'hidden' || !page.querySelector('[data-active-canvas-screen]')?.isConnected) return false
+      const { stack, top } = observedOverlays(page, node => drawn(node, true))
+      if (stack.length !== 1 || top?.kind !== 'setup') return false
+      return mountedWelcome(page, node => node === top.node && drawn(node) && reachable(node),
+        () => seat.current() && useSetup.getState().run === setup.run && page.visibilityState === 'hidden')
     },
     setupControls: (action,before,mayAct) => {
       const seat=setupHostGuard(action,mayAct), setup=useSetup.getState()

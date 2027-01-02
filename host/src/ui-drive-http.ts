@@ -3,18 +3,19 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isCatalogRead } from 'hobkin/src/cli/catalog-read.mjs'
 import type { catalogReader, CatalogResult } from './catalog-read.ts'
 import { isUiDriveAction } from '#shared/protocol/ui-drive.ts'
-import { uiDriveFailure, type UiDrive, type UiDriveError, type UiDriveResult } from './ui-drive.ts'
+import { mountedBehindLock, uiDriveFailure, type UiDrive, type UiDriveError, type UiDriveResult } from './ui-drive.ts'
 
 const MAX_BODY = 4096
 const statusFor = { 'no-window': 503, 'ambiguous-window': 409, invalid: 400, stale: 409, unavailable: 503, 'autoresearch-extension-unavailable': 503, 'autoresearch-project-unavailable': 503, timeout: 504, unauthorized: 401, forbidden: 403 } as const
 
 /** CLI only. No CORS, dev handshake, query credentials, arbitrary command, or path lookup from the request. */
-export function uiDriveHttp(token: string, drive: UiDrive, inputTimeoutMs = 2000, readCatalog?: ReturnType<typeof catalogReader>) {
+export function uiDriveHttp(token: string, drive: UiDrive, inputTimeoutMs = 2000, readCatalog?: ReturnType<typeof catalogReader>,
+  mountProbe = process.env.HOBKIN_BUILD_MOUNT_PROBE) {
   const expected = Buffer.from(`Bearer ${token}`)
   return (request: IncomingMessage, response: ServerResponse): boolean => {
     const lookup = request.url === '/catalog/read'
     if (!lookup && request.url !== '/ui/run') return false
-    const reply = (status: number, result: UiDriveResult | CatalogResult) => {
+    const reply = (status: number, result: UiDriveResult | CatalogResult | { mounted: 'hello'; visible: false }) => {
       if (response.destroyed || response.writableEnded) return
       let text = JSON.stringify(result)
       // Even a faulty window must not reflect the host credential in a label or ref.
@@ -71,7 +72,14 @@ export function uiDriveHttp(token: string, drive: UiDrive, inputTimeoutMs = 2000
       if (lookup) return void refuse(400, 'invalid')
       // Refresh is exclusively dispatched by the host after a committed settings write.
       if (body.action.kind === 'refresh-settings') { refuse(403, 'forbidden'); return }
-      if (!response.destroyed) void drive.run(body.action, home).then(result => reply(result.ok ? 200 : statusFor[result.error.code], result), () => refuse(503, 'unavailable'))
+      if (!response.destroyed) void drive.run(body.action, home).then(result => {
+        // The temporary build process and its own child share a fresh challenge. Ordinary
+        // callers still receive "unavailable", even with an authenticated status request.
+        if (!result.ok && result[mountedBehindLock] && mountProbe && request.headers['x-hobkin-mount-probe'] === mountProbe) {
+          return reply(200, { mounted: 'hello', visible: false })
+        }
+        reply(result.ok ? 200 : statusFor[result.error.code], result)
+      }, () => refuse(503, 'unavailable'))
     })
     return true
   }

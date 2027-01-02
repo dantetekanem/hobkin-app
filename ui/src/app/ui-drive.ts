@@ -127,6 +127,7 @@ interface WindowPort {
   driveMcpWindow?(action:McpWindowAction,mayAct:()=>boolean):Promise<McpWindowReceipt|false>
   driveUpdate?(action:UpdateWindowAction,mayAct:()=>boolean): Promise<UpdateWindowReceipt>
   modelPicker?(action:ModelPickerAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>ModelPickerReceipt|undefined)|undefined
+  mountedWelcome?(current: () => boolean): boolean
   setupControls?(action:SetupControlsAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>SetupControlsReceipt|undefined)|undefined
   setupMac?(action:SetupMacAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>SetupMacReceipt|undefined)|undefined
   setupSignin?(action:SetupSigninAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>SetupSigninReceipt|undefined|'pending'|'unavailable')|undefined
@@ -559,7 +560,15 @@ export function createUiDrive(port: WindowPort) {
       }finally{busy=false}
     }
     if (action.kind==='setup-controls-window') {
-      if(!isSetupControlsAction(action)||!port.setupControls||!before.visible||before.surface)return unavailable()
+      if (!isSetupControlsAction(action) || !port.setupControls || before.surface) return unavailable()
+      if (!before.visible) {
+        // An occluded window never offers a view, refs or actions. Attest only a mounted first greeting.
+        const current = () => !disposed && !signal?.aborted && wireReady?.() === true
+        if (action.op === 'status' && current() && port.mountedWelcome?.(current) && current()) {
+          return fail('setup-mounted-hidden', 'The welcome screen is mounted but the window is not visible.')
+        }
+        return unavailable()
+      }
       const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+3500
       const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&routeChanges===routeAt&&port.takeover?.()===intentAt&&now()<deadline
       busy=true
