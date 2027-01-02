@@ -1,9 +1,9 @@
 import { checkArguments, commandDefinition, type CommandArgs, type CommandName, type CommandResults } from '#shared/commands/registry.ts'
 import type { CommandFailure } from '#shared/protocol/messages.ts'
 import type { CommandDone, CommandSource } from './integration-contract.ts'
+import { Unavailable } from './unavailable.ts'
 
-/** A command that cannot run right now, with the reason for the person who asked. */
-export class Unavailable extends Error {}
+export { Unavailable }
 
 export type HostHandlers = {
   [Name in CommandName]?: (args: CommandArgs<Name>) => Promise<CommandResults[Name]> | CommandResults[Name]

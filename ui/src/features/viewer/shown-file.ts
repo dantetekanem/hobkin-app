@@ -1,6 +1,7 @@
 import { createElement, useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
-import type { FileContent } from '#shared/protocol/files.ts'
-import { runCommand } from '../../lib/host/client.ts'
+import { createStore, useStore } from 'zustand'
+import type { FileContent, FileRead, ImageFile } from '#shared/protocol/files.ts'
+import { hostStore, runCommand } from '../../lib/host/client.ts'
 
 /**
  * A file on this Mac shown where a message pictures it (`027-links-and-files`): an image as the picture, and an HTML
@@ -63,15 +64,32 @@ const KEPT_MS = 60_000
 const REFUSED_MS = 10_000
 /** The most kept at once, in characters of pictures and pages. One over this is drawn and not kept. */
 const MOST_KEPT_CHARS = 32 * 1024 * 1024
+/** Refusals and ordinary text links have no picture bytes but still hold path keys. */
+const MOST_KEPT_FILES = 512
 
 interface Kept {
   shown: Shown
+  /** A second reference to the same data URL, not a second copy. Text is never kept for the sheet. */
+  image?: ImageFile
   until: number
   chars: number
 }
 
-const kept = new Map<string, Kept>()
-const reading = new Map<string, Promise<Shown>>()
+type Read = (path: string, known?: string) => Promise<FileRead>
+interface Reading { file: Promise<FileContent>; shown: Promise<Shown> }
+
+function newCache() {
+  return { kept: new Map<string, Kept>(), reading: new Map<string, Reading>() }
+}
+type Cache = ReturnType<typeof newCache>
+
+/** One observer for all pictures. A late answer can fill only its old cache, even on a quick reconnect. */
+const scopes = createStore(newCache)
+const previews = scopes.getState
+const stop = hostStore.subscribe((state, before) => {
+  if (state.epoch !== before.epoch || state.home !== before.home || state.link !== before.link) scopes.setState(newCache(), true)
+})
+import.meta.hot?.dispose(stop)
 
 function charsOf(shown: Shown): number {
   if (shown.kind === 'picture') return shown.url.length
@@ -79,58 +97,73 @@ function charsOf(shown: Shown): number {
   return 0
 }
 
-/** Lets go of what was kept longest until what is kept fits. */
-function letGoOfTheOldest(): void {
-  let total = 0
-  for (const entry of kept.values()) total += entry.chars
-
-  for (const [path, entry] of kept) {
-    if (total <= MOST_KEPT_CHARS) return
-    kept.delete(path)
-    total -= entry.chars
-  }
-}
-
-function keep(path: string, shown: Shown, now: number): void {
+function keep({ kept }: Cache, path: string, now: number, file?: FileContent): Shown {
+  const shown = file ? shownOf(file) : LINK_ONLY
   kept.delete(path)
-
   const chars = charsOf(shown)
-  if (chars > MOST_KEPT_CHARS) return
+  if (chars > MOST_KEPT_CHARS) return shown
 
   const lasts = shown.kind === 'link' ? REFUSED_MS : KEPT_MS
-  kept.set(path, { shown, until: now + lasts, chars })
-  letGoOfTheOldest()
+  kept.set(path, { shown, image: file?.kind === 'image' ? file : undefined, until: now + lasts, chars })
+  let total = 0
+  for (const entry of kept.values()) total += entry.chars
+  for (const [key, entry] of kept) {
+    if (total <= MOST_KEPT_CHARS && kept.size <= MOST_KEPT_FILES) break
+    kept.delete(key)
+    total -= entry.chars
+  }
+  return shown
 }
 
-/** What a file showed when it was last read, while that is still kept. */
-export function keptShown(path: string, now = Date.now()): Shown | null {
+function held({ kept }: Cache, path: string, now: number): Kept | undefined {
   const entry = kept.get(path)
-  if (!entry) return null
-  if (now < entry.until) return entry.shown
-
-  kept.delete(path)
-  return null
+  if (entry && now >= entry.until) {
+    kept.delete(path)
+    return undefined
+  }
+  return entry
 }
 
-const readFile = (path: string): Promise<FileContent> => runCommand('file.read', { path })
+export function keptShown(path: string, now = Date.now()): Shown | null {
+  return held(previews(), path, now)?.shown ?? null
+}
 
-/** What a file shows as: kept, or read once however many pictures of it ask at the same time. One that cannot be read is its link. */
-export function loadShown(path: string, read: (path: string) => Promise<FileContent> = readFile, now = Date.now()): Promise<Shown> {
-  const held = keptShown(path, now)
-  if (held) return Promise.resolve(held)
+export function keptImage(path: string, now = Date.now()): ImageFile | null {
+  return held(previews(), path, now)?.image ?? null
+}
 
-  const out = reading.get(path)
-  if (out) return out
+const readFile: Read = (path, known) => runCommand('file.read', known ? { path, known } : { path })
 
-  const asked = read(path)
-    .then(shownOf, () => LINK_ONLY)
-    .then((shown) => {
-      keep(path, shown, now)
-      return shown
-    })
-    .finally(() => reading.delete(path))
-  reading.set(path, asked)
-  return asked
+/** One read for a chat picture and its sheet, with the real refusal for the sheet and a link in chat. */
+function request(scope: Cache, path: string, read: Read, now: number): Reading {
+  const pending = scope.reading.get(path)
+  if (pending) return pending
+
+  const image = held(scope, path, now)?.image
+  const file = read(path, image?.version).then((answer) => {
+    if (scope !== previews()) throw Error('The connected home changed. Open this file again from its source.')
+    if (answer.kind !== 'unchanged') return answer
+    if (!image?.version || answer.version !== image.version) throw Error('The file changed. Open it again.')
+    return image
+  })
+  function finish(result?: FileContent) {
+    scope.reading.delete(path)
+    return keep(scope, path, now, result)
+  }
+  const reading = { file, shown: file.then(finish, () => finish()) }
+  scope.reading.set(path, reading)
+  return reading
+}
+
+/** A click validates the image already on screen, or reads a new file. It never reuses a refusal. */
+export function readPreview(path: string, read: Read = readFile, now = Date.now()): Promise<FileContent> {
+  return request(previews(), path, read, now).file
+}
+
+export function loadShown(path: string, read: Read = readFile, now = Date.now()): Promise<Shown> {
+  const scope = previews()
+  const found = held(scope, path, now)
+  return found ? Promise.resolve(found.shown) : request(scope, path, read, now).shown
 }
 
 /** How near the view a picture is before its file is read. */
@@ -211,8 +244,9 @@ export function whenNearView(element: Element, seen: () => void): () => void {
  * A click opens the file in the viewer either way (`catch.ts`).
  */
 export function ShownFile({ path, words = '' }: ShownFileProps): ReactElement {
-  const [read, setRead] = useState<{ path: string; shown: Shown } | null>(null)
-  const shown = read?.path === path ? read.shown : keptShown(path)
+  const scope = useStore(scopes)
+  const [read, setRead] = useState<{ path: string; scope: Cache; shown: Shown } | null>(null)
+  const shown = read?.path === path && read.scope === scope ? read.shown : keptShown(path)
   const link = useRef<HTMLAnchorElement | null>(null)
 
   useEffect(() => {
@@ -222,7 +256,7 @@ export function ShownFile({ path, words = '' }: ShownFileProps): ReactElement {
     let current = true
     const load = () => {
       void loadShown(path).then((loaded) => {
-        if (current) setRead({ path, shown: loaded })
+        if (current && previews() === scope) setRead({ path, scope, shown: loaded })
       })
     }
 
@@ -231,7 +265,7 @@ export function ShownFile({ path, words = '' }: ShownFileProps): ReactElement {
       current = false
       stopWaiting()
     }
-  }, [path, shown])
+  }, [path, scope, shown])
 
   if (shown?.kind === 'picture') {
     return createElement(

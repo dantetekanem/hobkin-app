@@ -85,7 +85,11 @@ export function keptCard(href: unknown, now = Date.now()): { card: Card | null }
   return null
 }
 
-const readFile: Read = (path) => runCommand('file.read', { path })
+const readFile: Read = async (path) => {
+  const file = await runCommand('file.read', { path })
+  if (file.kind === 'unchanged') throw Error('A link card needs the full file.')
+  return file
+}
 
 /** The card kept for an address, read once however many pictures of it ask. None when there is no card or no host. */
 export function loadCard(href: unknown, read: Read = readFile, home: string | null = hostStore.getState().home, now = Date.now()): Promise<Card | null> {

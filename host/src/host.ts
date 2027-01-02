@@ -116,7 +116,8 @@ import { VoiceTranscriptStore } from './voice/transcripts.ts'
 import { ToolCallWatcher } from './tool-calls.ts'
 import { startOf, workflowHandlers, workflowsHttp, bindWorkflowTarget, offerWorkflowTarget, WorkflowObservations } from './workflows.ts'
 import type { JobActivity } from '#shared/protocol/activity.ts'
-import { openablePath, readForViewer } from './files.ts'
+import { openablePath } from './files.ts'
+import { PreviewReader } from './preview-reader.ts'
 import { execFileSync } from 'node:child_process'
 import { hostCode, keptByApp, startCodeReload } from './code-age.ts'
 import { HostSpeechHold } from './speech-hold.ts'
@@ -1541,6 +1542,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     } : undefined, main)
     return { ...comparison, current: { lead: settings.lead, tiers: settings.tiers }, routing: profileRouting(settings) }
   }
+  const previews = new PreviewReader()
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.revision() }),
     'conversation.send': async ({ text, images = [], screenCaptures = [], report, review, item, during, sentAt }) => {
@@ -1991,7 +1993,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     'appearance.use': ({ theme, expected }) => appearance.use(theme, expected),
     'appearance.customize': ({ request }) => customTheme.start(request),
     'appearance.status': ({ id }) => customTheme.status(id),
-    'file.read': ({ path }) => readForViewer(path),
+    'file.read': ({ path, known }) => previews.read(path, known),
     'file.open': async ({ path, pdfInChrome, htmlInBrowser }) => {
       const real = await openablePath(path)
       if (htmlInBrowser) {
@@ -3574,6 +3576,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     close: () => {
       closing ??= (async () => {
         stopCodeReload()
+        previews.close()
         const stoppingHex = hex?.close()
         shutdown=true;process.off('SIGCONT',resumeRemote);syncRemoteOwner=undefined;stopRelay();remoteOwner=null
         options.remoteRelay?.close()

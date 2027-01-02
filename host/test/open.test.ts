@@ -241,7 +241,8 @@ test('file.read and file.open run over the socket; only file.open reaches the op
 
   const read = await client.run<{ text: string; markdown: boolean }>('file.read', { path: join(root, 'notes.txt') })
   assert.equal(read.text, 'plain notes\n')
-  const image = await client.run<{ kind: string; type: string; url: string }>('file.read', { path: join(root, 'shot.dat') })
+  const { version, ...image } = await client.run<{ kind: string; type: string; url: string; version: string }>('file.read', { path: join(root, 'shot.dat') })
+  assert.match(version, /^[0-9a-f]{64}$/)
   assert.deepEqual(image, { kind: 'image', path: join(root, 'shot.dat'), name: 'shot.dat', bytes: PNG.length, type: 'image/png', url: `data:image/png;base64,${PNG.toString('base64')}` })
   const refused = await client.command('file.read', { path: join(root, 'binary.bin') })
   assert.equal(refused.ok, false)

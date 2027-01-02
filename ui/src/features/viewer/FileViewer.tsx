@@ -122,7 +122,7 @@ function Sheet({ path, still }: { path: string; still: boolean }) {
         )}
         initial={holdStill({ opacity: 0, transform: 'translateY(26px) scale(0.98)' }, still)}
         animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)' }, still)}
-        transition={{ transform: spring.rise, opacity: tween.enter, delay: 0.08 }}
+        transition={{ transform: spring.rise, opacity: tween.enter, delay: pictured ? 0 : 0.08 }}
         key={contentKey}
       >
         {pictured ? <Picture state={state} /> : <div data-ui-file-status={state.status === 'ready' ? 'text' : state.status}><Body state={state} /></div>}
@@ -147,22 +147,26 @@ function Body({ state }: { state: FileState }) {
  * ever an `<img>`, so an SVG's script does not run. While it loads, or when it cannot be drawn, the frame stays.
  */
 function Picture({ state }: { state: FileState }) {
-  const [drawn, setDrawn] = useState<Drawn>(null)
+  const [paint, setPaint] = useState<{ url: string; drawn: Drawn } | null>(null)
   const file = state.status === 'ready' && state.file.kind === 'image' ? state.file : null
+  const drawn = paint && paint.url === file?.url ? paint.drawn : null
+  // A held image can paint immediately, but automation must wait for this open's actual file.
+  const status = state.status !== 'ready' ? state.status
+    : state.checking || !drawn ? 'loading' : drawn === 'broken' ? 'broken' : 'image'
   const words = frameWords(state, drawn)
   const caption = captionOf(file, drawn)
 
   return (
     <>
-      <div data-ui-file-status={state.status === 'refused' ? 'refused' : drawn === 'broken' ? 'broken' : file && drawn ? 'image' : 'loading'} className="relative min-h-0 flex-1">
+      <div data-ui-file-status={status} className="relative min-h-0 flex-1">
         {file && drawn !== 'broken' ? (
           <img
             src={file.url}
             alt={file.name}
             draggable={false}
-            onLoad={(event) => setDrawn({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
-            onError={() => setDrawn('broken')}
-            className={cn('absolute inset-0 m-auto max-h-full max-w-full transition-opacity duration-200', drawn ? 'opacity-100' : 'opacity-0')}
+            onLoad={(event) => setPaint({ url: file.url, drawn: { width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight } })}
+            onError={() => setPaint({ url: file.url, drawn: 'broken' })}
+            className={cn('absolute inset-0 m-auto max-h-full max-w-full', !drawn && 'opacity-0')}
           />
         ) : null}
         {words ? <p className="absolute inset-0 flex items-center justify-center text-center text-[14px] text-muted-foreground">{words}</p> : null}

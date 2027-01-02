@@ -33,7 +33,7 @@ import {
   type VoiceTranscriptDetail,
   type VoiceTranscriptList,
 } from '../protocol/voice.ts'
-import type { FileContent } from '../protocol/files.ts'
+import type { FileRead } from '../protocol/files.ts'
 import { LONGEST_DRESSED, LONGEST_GLOSS, REPLY_ROLES, REPLY_SURFACES, type Dressing, type Played, type Spoken } from '../protocol/replies.ts'
 import type { KeyHelp, ModelsState, ModelsUpdate } from '../protocol/models.ts'
 import { NUDGE_SCREENS } from '../protocol/nudge.ts'
@@ -1461,9 +1461,12 @@ export const COMMANDS = {
     args: Type.Object({ slug: projectSlug }, { additionalProperties: false }),
   },
   'file.read': {
-    description: 'Read a file for the viewer: a text file up to 2 MB, or an image known by its bytes (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO or SVG) up to 20 MB as a base64 data URL. A regular file only (links are followed). `path` is a full path or starts with ~/. Refused with a plain reason for anything else.',
+    description: 'Read a file for the viewer: a text file up to 2 MB, or an image known by its bytes (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO or SVG) up to 20 MB as a base64 data URL. A matching known image version returns unchanged instead of the bytes. A regular file only (links are followed). `path` is a full path or starts with ~/. Refused with a plain reason for anything else.',
     runs: 'host',
-    args: Type.Object({ path: Type.String({ pattern: '^(/|~/)', maxLength: 4096 }) }, { additionalProperties: false }),
+    args: Type.Object({
+      path: Type.String({ pattern: '^(/|~/)', maxLength: 4096 }),
+      known: Type.Optional(Type.String({ pattern: '^[a-f0-9]{64}$' })),
+    }, { additionalProperties: false }),
   },
   'file.open': {
     description: 'Open a file in its default app, a PDF in Chrome with pdfInChrome, or an HTML file in the default web browser with htmlInBrowser. `path` is a full path or starts with ~/. A program or an app bundle never opens this way.',
@@ -2607,7 +2610,7 @@ export interface CommandResults {
   'appearance.customize': ThemeOperation
   'appearance.status': ThemeOperation | null
   'work.local-test': { repo: string | null; head: string | null; candidate: string | null; dirty: boolean | null; guides: (string | null)[] }
-  'file.read': FileContent
+  'file.read': FileRead
   'file.open': { ok: true }
   'replies.dress': Dressing
   'replies.say': Spoken
