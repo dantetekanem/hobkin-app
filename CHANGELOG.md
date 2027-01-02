@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.2 Beta — 2027-01-02
 
 - Settings stays open when Pi is missing or you need to sign in. Reconnect your existing accounts without reinstalling Hobkin.
 - Hobkin checks for new versions in the background, but asks before it downloads or installs one. Choose **Update** or **Not now**.

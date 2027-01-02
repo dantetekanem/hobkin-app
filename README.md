@@ -14,7 +14,7 @@ Hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and u
 
 ### Download for macOS
 
-[Download Hobkin 0.8.1 Beta for Apple silicon](https://github.com/dantetekanem/hobkin-app/releases/download/v0.8.1/hobkin-macos-arm-0.8.1.dmg)
+[Download Hobkin 0.8.2 Beta for Apple silicon](https://github.com/dantetekanem/hobkin-app/releases/download/v0.8.2/hobkin-macos-arm-0.8.2.dmg)
 
 Hobkin is in beta until 1.0. The download and in-app update check use the same release.
 
@@ -95,7 +95,7 @@ The command builds committed HEAD, checks the locally signed installer, and open
 
 ### Reconnect after an upgrade
 
-In builds with Pi recovery, open **Settings → Models & Providers → Models → Check Pi**. Choose **Look again** if Pi is already on your Mac. If Hobkin can’t find it, **Install Pi for Hobkin** adds a private copy and checks your existing accounts. You don’t need to reinstall Hobkin.
+In Hobkin 0.8.2 or later, open **Settings → Models & Providers → Models → Check Pi**. Choose **Look again** if Pi is already on your Mac. If Hobkin can’t find it, **Install Pi for Hobkin** adds a private copy and checks your existing accounts. You don’t need to reinstall Hobkin.
 
 ## Edit window preferences as JSON
 
