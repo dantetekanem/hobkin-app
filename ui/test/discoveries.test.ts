@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { keyLabel } from '../src/lib/platform.ts'
 import { observeTips, type TipContext } from '../src/features/discovery/observe.ts'
 import { TipSession } from '../src/features/discovery/session.ts'
 import { featureLessons as lessons, lessons as allLessons, shortcutLesson } from '../src/features/discovery/lessons.ts'
@@ -51,7 +52,7 @@ test('shortcut opportunities use catalog bindings and screen eligibility', () =>
   assert.ok(proof.some(o => o.lesson === proofSearch))
   assert.ok(!home.some(o => o.lesson === proofSearch || o.lesson === stack))
   assert.ok(!proof.some(o => o.lesson === stack))
-  for (const binding of KEY_LIST) assert.ok(allLessons[shortcutLesson(binding)].text.includes(binding.keys))
+  for (const binding of KEY_LIST) assert.ok(allLessons[shortcutLesson(binding)].text.includes(keyLabel(binding.keys)))
 })
 
 test('independently using a feature first suppresses it without an exposure', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { binaryFormat, coversChip, foreignPlatformFolder } from '../../scripts/package/binaries.ts'
+import { binaryFormat, coversChip, elfForChip, foreignPlatformFolder } from '../../scripts/package/binaries.ts'
 
 const bytes = (...values: number[]) => Uint8Array.from(values)
 
@@ -27,6 +27,18 @@ test("drops a native binary only from a folder named for another platform or the
   assert.equal(foreignPlatformFolder('fsevents/prebuilds/darwin-universal/fsevents.node', 'x86_64'), null, 'a universal build runs on both chips')
   assert.equal(foreignPlatformFolder('tools/linux-tools/helper', 'aarch64'), null, 'a folder whose second word is no chip names no platform')
   assert.equal(foreignPlatformFolder('build/Release/addon.node', 'aarch64'), null)
+})
+
+test('on Linux it keeps the modules for this chip and glibc', () => {
+  const linux = 'pi-tui/native/linux/prebuilds'
+  assert.equal(foreignPlatformFolder(`${linux}/linux-x64/linux-platform-x11.node`, 'x86_64', 'linux'), null)
+  assert.equal(foreignPlatformFolder(`${linux}/linux-arm64/linux-platform-x11.node`, 'x86_64', 'linux'), 'linux-arm64')
+  assert.equal(foreignPlatformFolder('sharp/vendor/linux-x64-musl/lib/libvips.so', 'x86_64', 'linux'), 'linux-x64-musl')
+  assert.equal(foreignPlatformFolder('pi-tui/native/darwin/prebuilds/darwin-x64/darwin-platform.node', 'x86_64', 'linux'), 'darwin-x64')
+  const x64 = 'ELF 64-bit LSB shared object, x86-64, version 1 (SYSV), dynamically linked'
+  assert.equal(elfForChip(x64, 'x86_64'), true)
+  assert.equal(elfForChip(x64, 'aarch64'), false)
+  assert.equal(elfForChip('ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV)', 'aarch64'), true)
 })
 
 test('a Mach-O file runs on a chip when lipo lists its architecture', () => {

@@ -1,5 +1,6 @@
 /**
- * Stages what the host needs to run inside the Mac app into dist/package/, from scratch each time:
+ * Stages what the host needs to run inside the app into dist/package/, from scratch each time. On Linux it stages for
+ * Linux and this computer's chip:
  *
  *   bun scripts/package/stage.ts [--time <ISO time>] [--client <dir> --client-commit <sha>] [--runtime <dir> --runtime-commit <sha>]
  *                                 [--chip aarch64] [--bun <official Bun binary>]
@@ -17,7 +18,8 @@
  *
  * The Tauri build copies dist/package into the app as resources. `sign.ts` signs its Mach-O files, and `check.ts`
  * proves that a copy of it runs alone. Packages come from the Bun store with --offline, so staging never reaches the
- * network: the pinned Bun is obtained beforehand (`build.ts`) and named with `--bun`.
+ * network, except for registry metadata on Linux: the pinned Bun is obtained beforehand (`build.ts`) and named with
+ * `--bun`.
  */
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -40,7 +42,7 @@ import {
   type StagedCommit,
   type StagedFrom,
 } from './rules.ts'
-import { coversChip, foreignPlatformFolder, type BinaryFormat } from './binaries.ts'
+import { coversChip, elfForChip, foreignPlatformFolder, type BinaryFormat } from './binaries.ts'
 import type { Chip } from './feed.ts'
 import { bundlePi, runtimeInstallManifest, unexpectedPiArtifact } from './pi.ts'
 import { bytesUnder, entriesUnder, formatOf, isInside, linksUnder, megabytes } from './tree.ts'
@@ -51,6 +53,7 @@ const APP = join(OUT, 'app')
 const MODULES = join(APP, 'node_modules')
 const RUNTIME_OUT = join(MODULES, 'hobkin')
 const BUN_OUT = join(OUT, 'bun', 'bin', 'bun')
+const LINUX = process.platform === 'linux'
 /** The host's entry. Every other file it loads is found from here. */
 const ENTRY = 'host/src/main.ts'
 /** Keep both original files for a later, private frozen installation, even when the stage omits the agent. */
@@ -184,16 +187,17 @@ function installTree(target: string, files: Readonly<Record<string, string>>, fr
     try {
       // The lockfile is the committed one whose packages are already in the store. Bun's supply-chain check would
       // read registry metadata the offline cache does not keep, so the stage trusts the lockfile instead.
-      const flags = ['--offline', '--ignore-scripts', '--linker=hoisted']
+      const flags = ['--ignore-scripts', '--linker=hoisted']
       if (!frozen) {
-        run(process.execPath, ['install', '--lockfile-only', ...flags], { cwd: temporary })
+        // A fresh Linux checkout has the packages in its store, but not the registry metadata this step reads.
+        run(process.execPath, ['install', '--lockfile-only', LINUX ? '--prefer-offline' : '--offline', ...flags], { cwd: temporary })
         const original = Bun.JSONC.parse(files['bun.lock']!)
         const reduced = Bun.JSONC.parse(readFileSync(join(temporary, 'bun.lock'), 'utf8'))
         assertLockedSubset(original.packages, reduced.packages)
       }
-      run(process.execPath, ['install', '--production', '--frozen-lockfile', ...flags], { cwd: temporary })
+      run(process.execPath, ['install', '--production', '--frozen-lockfile', '--offline', ...flags], { cwd: temporary })
     } catch (error) {
-      throw Error(`Bun could not install ${what} from the store offline. Nothing was fetched from the network.\n${(error as Error).message}`)
+      throw Error(`Bun could not install ${what} from the store offline. No package was fetched from the network.\n${(error as Error).message}`)
     }
     moveFolder(join(temporary, 'node_modules'), target)
   } finally {
@@ -265,7 +269,7 @@ function stageRuntime(runtime: string, realRuntime: string, bundledPi: boolean):
 }
 
 interface NativeCode {
-  /** Mach-O files kept, all for the chip. `sign.ts` signs each of them. */
+  /** Machine code kept, all for the chip. On a Mac `sign.ts` signs each of them. */
   kept: string[]
   /** Machine code for another platform or the other chip, left out. */
   dropped: string[]
@@ -275,7 +279,7 @@ interface NativeCode {
 
 /**
  * Leaves out the packages' machine code for another platform or the other Mac chip, and proves what is left runs on
- * the chip: every Mach-O file is built for it, and every package with native modules keeps one for it.
+ * the chip: every Mach-O file, or ELF file on Linux, is built for it, and every package with native modules keeps one for it.
  */
 function stageNativeCode(chip: Chip): NativeCode {
   const natives = [...entriesUnder(APP)]
@@ -286,10 +290,14 @@ function stageNativeCode(chip: Chip): NativeCode {
   const owners = new Set(natives.filter(({ path }) => path.endsWith('.node')).map(({ path }) => owner(path)))
   const code: NativeCode = { kept: [], dropped: [], unplaced: [] }
   for (const { path, format } of natives) {
-    if (foreignPlatformFolder(path, chip)) {
+    if (foreignPlatformFolder(path, chip, LINUX ? 'linux' : 'darwin')) {
       rmSync(join(APP, path))
       code.dropped.push(path)
-    } else if (format === 'mach-o') {
+    } else if (LINUX && format === 'elf') {
+      const described = run('file', ['-b', join(APP, path)]).stdout
+      if (!elfForChip(described, chip)) throw Error(`${path} is not built for ${chip}: ${described.trim()}`)
+      code.kept.push(path)
+    } else if (!LINUX && format === 'mach-o') {
       const archs = run('lipo', ['-archs', join(APP, path)]).stdout
       if (!coversChip(archs, chip)) throw Error(`${path} is built for ${archs.trim()}, not for ${chip}, and no platform folder says it may be left out.`)
       code.kept.push(path)
@@ -303,21 +311,26 @@ function stageNativeCode(chip: Chip): NativeCode {
 
 /** The official Bun binary for the chip, copied alone, once it proves to be a standalone official build. */
 function stageBun(source: string, chip: Chip): string {
-  const signature = spawnSync('codesign', ['-dv', '--verbose=2', source], { encoding: 'utf8' })
-  const problems = bunBinaryProblems(
-    {
-      file: run('file', [source]).stdout,
-      libraries: run('otool', ['-L', source]).stdout,
-      // codesign describes a signature on stderr.
-      signature: `${signature.stdout}${signature.stderr}`,
-    },
-    chip,
-  )
-  if (problems.length) throw Error(`The Bun binary ${source} cannot be carried in the app:\n- ${problems.join('\n- ')}`)
+  if (LINUX) {
+    const described = run('file', ['-b', source]).stdout
+    if (!elfForChip(described, chip)) throw Error(`The Bun binary ${source} is not built for ${chip}: ${described.trim()}`)
+  } else {
+    const signature = spawnSync('codesign', ['-dv', '--verbose=2', source], { encoding: 'utf8' })
+    const problems = bunBinaryProblems(
+      {
+        file: run('file', [source]).stdout,
+        libraries: run('otool', ['-L', source]).stdout,
+        // codesign describes a signature on stderr.
+        signature: `${signature.stdout}${signature.stderr}`,
+      },
+      chip,
+    )
+    if (problems.length) throw Error(`The Bun binary ${source} cannot be carried in the app:\n- ${problems.join('\n- ')}`)
+  }
   mkdirSync(dirname(BUN_OUT), { recursive: true })
   copyFileSync(source, BUN_OUT)
   chmodSync(BUN_OUT, 0o755)
-  run('codesign', ['--verify', '--strict', BUN_OUT])
+  if (!LINUX) run('codesign', ['--verify', '--strict', BUN_OUT])
   return run(BUN_OUT, ['--version']).stdout.trim().replace(/^v/, '')
 }
 
@@ -346,7 +359,7 @@ const shortCommit = ({ commit, source, uncommittedFiles }: StagedCommit) =>
   source === 'archive' ? `${commit} (archive)` : `${commit.slice(0, 7)} (checkout, ${uncommittedFiles} uncommitted files)`
 
 function stage(args: readonly string[]): void {
-  const options = stageArguments(args)
+  const options = stageArguments(args, LINUX ? [process.arch === 'arm64' ? 'aarch64' : 'x86_64'] : undefined)
   const bundledPi = bundlePi()
   const createdAt = options.time ?? new Date().toISOString()
   const realRuntime = realpathSync(join(REPO, 'node_modules', 'hobkin'))
@@ -407,7 +420,7 @@ function stage(args: readonly string[]): void {
   ]
   console.log(`Staged ${relative(REPO, OUT)} for ${root.name} ${root.version} on ${options.chip} at ${shortCommit(manifest.app)}, Hobkin ${hobkin.version} at ${shortCommit(manifest.runtime)}, Bun ${bunVersion}.`)
   for (const [name, bytes, detail] of parts) console.log(`  ${name.padEnd(24)} ${megabytes(bytes).padStart(9)}  ${detail}`.trimEnd())
-  console.log(`  Mach-O files for ${options.chip}: bun/bin/bun${natives.kept.map((path) => `, app/${path}`).join('')}`)
+  console.log(`  machine code for ${options.chip}: bun/bin/bun${natives.kept.map((path) => `, app/${path}`).join('')}`)
   console.log(`  left out, for another platform or chip: ${natives.dropped.map((path) => `app/${path}`).join(', ') || 'nothing'}`)
   if (natives.unplaced.length) console.warn(`warning: machine code for another platform outside a platform folder, kept: ${natives.unplaced.join(', ')}`)
   console.log(`  client files from ${client}`)

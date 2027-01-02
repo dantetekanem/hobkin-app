@@ -37,6 +37,8 @@ function probeCode(bundledPi: boolean): string {
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+// On Linux pi-tui loads its clipboard helper only where a display is named. Loading it opens none.
+process.env.DISPLAY ??= ':0'
 const app = process.cwd()
 const runtime = join(app, 'node_modules/hobkin')
 const pi = await import(pathToFileURL(join(app, 'host/src/pi.ts')).href)

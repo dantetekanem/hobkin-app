@@ -32,16 +32,16 @@ const ARCHES = ['arm64', 'x64', 'ia32', 'arm', 'armv6', 'armv7', 'ppc64', 's390x
 const PLATFORM_FOLDER = new RegExp(`^(${PLATFORMS.join('|')})-(${ARCHES.join('|')})(?:-[a-z0-9]+)*$`)
 
 /**
- * The folder in a path that names another platform or the other Mac chip, as packages name their prebuilt modules
+ * The folder in a path that names another platform or chip, as packages name their prebuilt modules
  * (`prebuilds/darwin-x64/`, `linux-arm64-musl/`), or null. A loader picks such a folder by the platform it runs on, so
  * one for another platform is never loaded there and is safe to leave out. A universal Mac build is kept for both chips.
  */
-export function foreignPlatformFolder(path: string, chip: Chip): string | null {
+export function foreignPlatformFolder(path: string, chip: Chip, system: 'darwin' | 'linux' = 'darwin'): string | null {
   for (const folder of path.split('/').slice(0, -1)) {
     const named = PLATFORM_FOLDER.exec(folder)
     if (!named) continue
     const [, platform, arch] = named
-    const runsOnChip = platform === 'darwin' && (arch === nodeArch(chip) || arch === 'universal')
+    const runsOnChip = platform === system && (arch === nodeArch(chip) || arch === 'universal') && !folder.includes('-musl')
     if (!runsOnChip) return folder
   }
   return null
@@ -53,3 +53,7 @@ export function coversChip(archs: string, chip: Chip): boolean {
   if (chip === 'aarch64') return listed.some((arch) => arch.startsWith('arm64'))
   return listed.includes('x86_64') || listed.includes('x86_64h')
 }
+
+/** Whether `file` describes a Linux binary for the chip. */
+export const elfForChip = (described: string, chip: Chip): boolean =>
+  described.includes('ELF 64-bit') && described.includes(chip === 'aarch64' ? 'ARM aarch64' : 'x86-64')

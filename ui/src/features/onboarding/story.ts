@@ -1,3 +1,4 @@
+import { keyLabel } from '@/lib/platform.ts'
 import type { PendingQuestion } from '#shared/protocol/question.ts'
 import { PROFILE_TEXT_MAX, type ComputerKind, type Goal, type PiSetup, type SetupWorkDone } from '#shared/protocol/setup.ts'
 import { PI_NODE } from '#shared/setup/agent-prompt.ts'
@@ -599,7 +600,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
     case 'settings':
       return {
         mood: 'wink',
-        lines: ['Ask me about settings or press `⌘,`.'],
+        lines: [`Ask me about settings or press \`${keyLabel('⌘,')}\`.`],
       }
     case 'tour':
       return { mood: 'happy', lines: ["Let's start in chat."] }

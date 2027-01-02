@@ -343,7 +343,8 @@ fn step<R: Runtime>(webview: &Webview<R>, forward: bool) -> Result<(), String> {
 #[tauri::command]
 pub fn shell_features<R: Runtime>(webview: Webview<R>) -> Result<serde_json::Value, String> {
     from_main(&webview)?;
-    Ok(serde_json::json!({ "notices": true, "browser": true, "browserSessions": true, "backdrop": true, "onepassword": true }))
+    let mac = cfg!(target_os = "macos");
+    Ok(serde_json::json!({ "notices": true, "browser": mac, "browserSessions": mac, "backdrop": mac, "onepassword": mac }))
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {

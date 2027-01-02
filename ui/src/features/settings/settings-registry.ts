@@ -1,3 +1,4 @@
+import { keyLabel } from '@/lib/platform.ts'
 import { SETTINGS_SECTION_LABELS, type SettingsSection } from '#shared/protocol/ui-drive-settings.ts'
 
 export type SettingsCategoryId =
@@ -246,7 +247,7 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
     category: 'agents',
     label: 'Integrations',
     sectionKeys: ['integrations'],
-    summary: 'Open Integrations (⌘I), Skills, and Pi extensions.',
+    summary: `Open Integrations (${keyLabel('⌘I')}), Skills, and Pi extensions.`,
     keywords: ['github', 'mcp', 'skills', 'extensions', 'pi extensions', 'plugins', 'tools', 'servers'],
   },
 

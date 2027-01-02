@@ -8,7 +8,7 @@ You talk to Hobkin on the left side of the window. The right side shows its work
 
 Hobkin's main chat runs on the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) coding agent using the models available to your Pi, a ChatGPT subscription or an API key. Its other agents (Work, delegated jobs, and routines) can also run on Claude Code or Antigravity once you turn them on in Settings. Everything it keeps lives in one folder on your Mac, `~/.hobkin`.
 
-Hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and updates are not available for Intel Macs, Windows or Linux.
+Hobkin runs on an Apple silicon Mac with macOS 14 or newer, and on Linux. New builds and updates are not available for Intel Macs or Windows.
 
 ## Install
 
@@ -23,6 +23,21 @@ Choose **Ask for permissions** during setup to review microphone, notification a
 **What you need:**
 - **Main chat (required):** Pi with access to a model. Setup checks your saved command first, then looks for `pi` on your PATH. You can also enter a custom command. If you need Pi, setup can install a copy just for Hobkin with your permission. Bun is included; you don't need a global Pi or Node installation.
 - **Other agents (optional):** Claude Code (`claude`) or Antigravity (`agy`) CLI installed on your Mac. Turn either one on in **Settings › Models & Providers › Agent providers** to run Work, delegated jobs, or routines on it while the main chat stays on Pi.
+
+### Linux
+
+Build the `.deb` and the `.rpm` from a checkout. You need the Bun version in `package.json`, Rust, and the [Tauri packages for your distribution](https://v2.tauri.app/start/prerequisites/#linux).
+
+```sh
+bun run bootstrap
+bun run package:linux
+```
+
+The packages are in `src-tauri/target/release/bundle`. Shortcuts use Ctrl where the Mac uses ⌘. To update, build and install the new version.
+
+These still need a Mac: the browser inside the canvas, dictation, window transparency, and Work's own runs of a project's tests.
+
+The TLA+ tools need Java installed.
 
 ### Build from source
 

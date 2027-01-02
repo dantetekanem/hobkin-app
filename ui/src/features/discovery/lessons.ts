@@ -1,3 +1,4 @@
+import { keyLabel } from '@/lib/platform.ts'
 import { KEY_LIST, type KeyEntry } from '../../app/key-list.ts'
 
 const binding = (action: string) => {
@@ -44,7 +45,7 @@ export const shortcutLesson = (entry: KeyEntry): ShortcutLesson => `shortcut:${e
 
 const shortcutLessons = Object.fromEntries(KEY_LIST.map(entry => [shortcutLesson(entry), {
   title: entry.does,
-  text: `${entry.keys} — ${entry.does}. Where it works: ${entry.keys === '⌘L' ? 'outside dialogs and menus, to focus the main message box' : entry.where}.`,
+  text: `${keyLabel(entry.keys)} — ${entry.does}. Where it works: ${entry.keys === '⌘L' ? 'outside dialogs and menus, to focus the main message box' : entry.where}.`,
 }])) as Record<ShortcutLesson, { title: string; text: string }>
 
 export const lessons: typeof featureLessons & typeof shortcutLessons = { ...featureLessons, ...shortcutLessons }

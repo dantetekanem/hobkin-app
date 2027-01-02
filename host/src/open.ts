@@ -38,6 +38,7 @@ const DEFAULT_BROWSER = 'ObjC.import("AppKit"); ObjC.unwrap($.NSWorkspace.shared
 
 /** The caller has checked that the real path is a regular, non-executable HTML file. */
 export async function openHtmlInBrowser(path: string, run: Run = execFile, platform: NodeJS.Platform = process.platform): Promise<void> {
+  if (platform === 'linux') return openFileInSystem(path, false, run, platform)
   if (platform !== 'darwin') throw Error('Opening a local HTML file in the default browser requires macOS.')
   const browser = await new Promise<string>((resolve, reject) => {
     run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', DEFAULT_BROWSER], (error, stdout) => {

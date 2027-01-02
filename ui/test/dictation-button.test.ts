@@ -1,3 +1,4 @@
+import { keyLabel } from '../src/lib/platform.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { cloneElement, createElement, type ReactElement, type ReactNode } from 'react'
@@ -31,8 +32,8 @@ test('DictationButton hosts the hover screen-capture toggle with both shortcuts 
 
     const tooltip = view.container.querySelector('[data-slot="tooltip-content"]')
     assert.ok(tooltip, 'hover tooltip renders')
-    assert.match(tooltip.textContent, /⌃⌘V/)
-    assert.match(tooltip.textContent, /⇧⌃⌘V/)
+    assert.ok(tooltip.textContent.includes(keyLabel('⌃⌘V')))
+    assert.ok(tooltip.textContent.includes(keyLabel('⇧⌃⌘V')))
 
     const toggle = tooltip.querySelector(`[data-dictation-screen-toggle="${target}"]`)
     assert.ok(toggle, 'screen-capture toggle lives inside the voice hover tooltip')

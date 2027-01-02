@@ -34,8 +34,24 @@ test('closing the chooser is no folder, and any other failure says so in plain w
 
 test('on another platform the chooser is unavailable and nothing runs', async () => {
   const calls: string[][] = []
-  await assert.rejects(chooseFolder(fakeRun({ out: '/x' }, calls), 'linux'), (error) => error instanceof Unavailable && /only on a Mac/.test(error.message))
+  await assert.rejects(chooseFolder(fakeRun({ out: '/x' }, calls), 'win32'), (error) => error instanceof Unavailable && /only on a Mac/.test(error.message))
   assert.deepEqual(calls, [])
+})
+
+test('Linux shows zenity, or kdialog without it', async () => {
+  const calls: string[] = []
+  const linux = (answers: Record<string, string | number>): PickRun => (file, _args, done) => {
+    calls.push(file)
+    const answer = answers[file] ?? 'ENOENT'
+    if (typeof answer === 'string' && answer !== 'ENOENT') done(null, answer, '')
+    else done(Object.assign(Error('failed'), { code: answer }), '', '')
+  }
+  assert.equal(await chooseFolder(linux({ zenity: '/home/me/code\n' }), 'linux'), '/home/me/code')
+  assert.equal(await chooseFolder(linux({ zenity: 1 }), 'linux'), null, 'closed')
+  assert.deepEqual(calls.splice(0), ['zenity', 'zenity'])
+  assert.equal(await chooseFolder(linux({ kdialog: '/home/me/code\n' }), 'linux'), '/home/me/code')
+  assert.deepEqual(calls, ['zenity', 'kdialog'])
+  await assert.rejects(chooseFolder(linux({}), 'linux'), /Type the folder's path/)
 })
 
 test('a second press while the chooser is open gets the first one\'s answer, and opens no second chooser', async () => {
