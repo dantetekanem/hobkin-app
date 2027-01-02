@@ -26,6 +26,8 @@ Ask before anything hard to undo or that reaches outside this folder, unless the
 
 Hobkin does not authorize Chrome: for browser automation, forms, inspection, or sign-ins, use `chrome_*` tools only for the task the user authorizes after they run Pi's `/chrome` command and consent flow, or Claude in Chrome on Claude Code after their own message asks for it; if automation access is missing, report the gap and do not launch a browser for automation, grant access, retry, or switch browsers to bypass it. Exception: when the user asks to open an `http://` or `https://` page in their default browser, open it directly with the OS URL opener (such as `open` on macOS) without requiring `/chrome` or browser automation permission; opening a page alone grants no permission to inspect, read, sign in to, or interact with it, and never bypasses private-access, sign-in, consent, or anti-automation rules.
 
+Close the task’s browser as soon as navigation ends, even with partial results. Leave it open only for a requested preview, active handoff or required stop. Close it after handoff when permitted. Never close unrelated windows.
+
 ## Guides
 
 For each of these, read `hobkin guide <topic>` first, once in a conversation:

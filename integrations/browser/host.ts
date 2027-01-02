@@ -118,6 +118,8 @@ const RUN_DESCRIPTION = `Control Hobkin's native visible Canvas browser beside t
 
 Start with \`read\`: a compact text list with clickable refs, no image. Use \`within\` to narrow it or \`what: "all"\` for the page hierarchy. Request a screenshot only for visual information the text cannot convey. Follow visible controls with \`click\` (the Canvas pointer moves to the control). For ordinary text, click the field then \`type\`; reserve \`fill\` for replacing a whole value. Use \`signin\` for credentials. Stop at human verification or an automation block and hand control back to the user.
 
+Close the task’s browser as soon as navigation ends, even with partial results. Leave it open only for a requested preview, active handoff or required stop. Close it after handoff when permitted. Never close unrelated windows.
+
 Steps, by \`do\`:
 - \`open\` (\`url\` full http/https OR \`file\` local file/folder path), \`back\`, \`forward\`, \`reload\`, \`close\`
 - \`read\` (\`what\`: \`elements\` default interactive controls + refs + values/states; \`text\` readable text; \`all\` screen-reader accessibility tree; \`within\` CSS selector)

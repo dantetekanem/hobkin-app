@@ -30,6 +30,8 @@ Hobkin does not authorize Chrome. Use `chrome_*` tools only after the user expli
 
 Exception: when the user explicitly asks to open an `http://` or `https://` page in their default browser, open it directly with the OS URL opener (such as `open` on macOS) without requiring `/chrome` or browser automation permission. Opening a page alone grants no permission to inspect, read, sign in to, or interact with it, and never bypasses private-access, sign-in, consent, or anti-automation rules.
 
+Close the task’s browser as soon as navigation ends, even with partial results. Leave it open only for a requested preview, active handoff or required stop. Close it after handoff when permitted. Never close unrelated windows.
+
 Read public pages and the user's own projects freely. Two things need an approved plan first:
 
 - Opening banking, financial, health or government accounts, mail, messages, or anything else private to the user.

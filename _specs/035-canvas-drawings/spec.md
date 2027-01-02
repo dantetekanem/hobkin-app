@@ -21,6 +21,7 @@ The canvas becomes something a Hobkin draws on as well as a window onto a site. 
 - Hobkin keeps the canvases in `canvas/` under the home: `state.json` says, for `main` and for each durable Hobkin's id, whether its canvas is open, whether it shows a page or a drawing, the page's address, the title and a revision number. A drawing is the file `canvas/<owner>.html`.
 - A drawing is one whole HTML document of at most 2 MiB. Drawing again replaces it and raises the revision.
 - Drawings survive a restart. A browser stays open only for a surviving conversation or waiting session. A preview served from the previous host's memory expires with that host.
+- Agents close only the browser or tab they used for the task as soon as navigation ends, even on a partial result. They leave it open for a requested preview, an active handoff or a required stop. After a handoff they close it when finished and permitted. This is guidance, not an automatic close on every turn.
 - Ending a temporary session or resetting the main chat closes its browser. An idle turn is not an end. Recovery closes orphaned pages before the first live window update, without reopening old URLs.
 - Ending a durable Hobkin closes its canvas. The drawing file stays.
 

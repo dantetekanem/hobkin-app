@@ -11,13 +11,14 @@ hobkin browser open https://www.wikipedia.org
 hobkin browser read
 # If the search box is e3 in this read:
 hobkin browser batch 'click e3' 'type winter boots' 'read'
+hobkin browser close
 ```
 
 Contiguous actions in `steps: [...]` or `hobkin browser batch` execute in **one** native IPC batch inside WebKit (no round-trip per step). Run `hobkin browser help` for all flags.
 
 ## Native Canvas browser
 
-- **Navigation & local files:** `open` (`url` for http/https, OR `file` for local files/folders such as PDFs, images, HTML, text), `back`, `forward`, `reload`, `wait` (`text`, `on`, `url`, `ms`), `close`. Leave the canvas open unless asked to close it.
+- **Navigation & local files:** `open` (`url` for http/https, OR `file` for local files/folders such as PDFs, images, HTML, text), `back`, `forward`, `reload`, `wait` (`text`, `on`, `url`, `ms`), `close`.
 - **Screen-reader & accessibility reading (`read`):**
   - `what: "elements"` (default): interactive controls with refs (`e1`, `e2`, ...), semantic roles, accessible names, values (passwords masked as `•••`), ARIA states (`[checked]`, `[disabled]`, `[expanded]`, `[focused]`), links, headings, and viewport dimensions (`viewport WxH scroll X,Y/H`), traversing Shadow DOM and same-origin iframes.
   - `what: "text"`: readable page text across Shadow DOM and same-origin iframes.
@@ -52,6 +53,7 @@ Contiguous actions in `steps: [...]` or `hobkin browser batch` execute in **one*
 2. Start with `read`: it returns text, not an image. Clickable controls have refs such as `e3 button "Search"`. The default list fits in 8,000 characters; if it cuts off, narrow it to a region (for example, `within: "main"`). Use `what: "all"` (`read --all`) for the page hierarchy. Request a `screenshot` only when the page doesn't expose what you need as text, such as a drawing.
 3. Follow visible links and buttons with `click`; it moves Hobkin's pointer before clicking. Use `hover` when you need to reveal a menu. Use `type` for ordinary text, `upload`/`drop` for files, `dialog` for JS alerts/confirms/prompts, and `signin` for credentials.
 4. `read` again after navigation or UI updates—old refs expire on a new document. If a site asks for human verification, stop and leave the Canvas open for the user. Respect automation blocks; do not retry with another input method or tool.
+5. Close the task’s browser as soon as navigation ends, even with partial results. Leave it open only for a requested preview, active handoff or required stop. Close it after handoff when permitted. Never close unrelated windows. Use `{ do: "close" }` or `hobkin browser close`. If a batch failed, send `close` separately unless a stop or handoff applies.
 
 ## Naming an element
 

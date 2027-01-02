@@ -14,6 +14,9 @@ Click the visible field, then type. Use signin for credentials.
 For downloads, click the site’s download control and check \`downloads --wait\`.
 Isolated routine browsers cannot download files.
 Stop at human verification or an automation block; leave the Canvas open for the user.
+Close the task’s browser as soon as navigation ends, even with partial results.
+Leave it open only for a requested preview, active handoff or required stop.
+Close it after handoff when permitted. Never close unrelated windows.
 
 Global options:
   --hobkin <id>   Target a durable Hobkin's canvas (auto-detected from HOBKIN_TURN)
