@@ -530,6 +530,7 @@ pub fn run() {
             speech_updates::speech_capture,
             updates::update_status,
             updates::update_check,
+            updates::update_choose,
             updates::update_restart,
         ])
         // A window that loads its page again no longer drives the browser it opened, so that browser goes.

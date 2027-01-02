@@ -1,51 +1,57 @@
 import { create } from 'zustand'
-import { updater } from '@/lib/native.ts'
 import { windowUpdates } from '@/lib/window-updates.ts'
-import { readyVersion, watchUpdate } from './watch.ts'
+import { updater } from '@/lib/native.ts'
+import { readUpdate, watchUpdate, type Offer, type UpdateSnapshot } from './watch.ts'
 
-type ReleaseUpdate =
-  | { state: 'disabled' | 'idle' | 'checking' | 'current' }
-  | { state: 'failed'; message: string }
-  | { state: 'ready'; version: string }
+export const updateQuestion = 'New version released, update?'
 
-// The window owns one native subscription and one manual check, even across Settings visits.
+type ReleaseUpdate = UpdateSnapshot | { state: 'disabled' } | { state: 'checking' | 'declining'; revision: number }
+
+// Settings and the persistent notice share the same offer and one pending decision.
 export const useReleaseUpdate = create<ReleaseUpdate>(() => ({ state: 'disabled' }))
 
-export function watchReleaseUpdates(show: (version: string) => void) {
-  return watchUpdate({
-    ...updater,
-    available: () => {
-      if (useReleaseUpdate.getState().state === 'disabled') useReleaseUpdate.setState({ state: 'idle' }, true)
-    },
-    show: (version) => {
-      useReleaseUpdate.setState({ state: 'ready', version }, true)
-      show(version)
-    },
-  })
+function receive(update: UpdateSnapshot) {
+  const current = useReleaseUpdate.getState()
+  if (current.state === 'ready' || (current.state !== 'disabled' && update.revision <= current.revision)) return false
+  if (current.state === 'installing' && update.state !== 'failed' &&
+    !((update.state === 'ready' || update.state === 'installing') && update.version === current.version)) return false
+  useReleaseUpdate.setState(update, true)
+  return true
 }
 
-export async function checkForUpdates() {
-  const { state } = useReleaseUpdate.getState()
-  if (state === 'disabled' || state === 'checking' || state === 'ready') return
-  useReleaseUpdate.setState({ state: 'checking' }, true)
+export function watchReleaseUpdates() {
+  return watchUpdate({ ...updater, show: receive })
+}
+
+async function request(pending: Exclude<ReleaseUpdate, { state: 'disabled' }>, send: () => Promise<unknown>) {
+  useReleaseUpdate.setState(pending, true)
   try {
-    const result = await updater.check()
-    // A ready event wins over any late check result.
-    if (useReleaseUpdate.getState().state !== 'checking') return
-    if (result === null) {
-      useReleaseUpdate.setState({ state: 'current' }, true)
-    } else {
-      const version = readyVersion(result)
-      if (!version) throw Error()
-      useReleaseUpdate.setState({ state: 'ready', version }, true)
-    }
+    const result = readUpdate(await send())
+    if (useReleaseUpdate.getState() !== pending) return
+    if (!result || (pending.state === 'declining' && result.state !== 'idle') ||
+      (pending.state === 'installing' && result.state !== 'installing') || !receive(result)) throw Error()
   } catch (error) {
-    if (useReleaseUpdate.getState().state !== 'checking') return
-    const message = typeof error === 'string' ? error : 'Hobkin couldn’t check for updates. Try again later.'
-    useReleaseUpdate.setState({ state: 'failed', message }, true)
+    // An event or a newer request already took ownership of the UI.
+    if (useReleaseUpdate.getState() !== pending) return
+    const message = typeof error === 'string' ? error : 'Hobkin couldn’t complete the update request. Check again later.'
+    useReleaseUpdate.setState({ state: 'failed', revision: pending.revision, message }, true)
   }
 }
 
-export function restartForUpdate() {
-  windowUpdates.request('restart', () => updater.restart())
+export async function checkForUpdates() {
+  const current = useReleaseUpdate.getState()
+  if (current.state !== 'idle' && current.state !== 'current' && current.state !== 'failed') return
+  await request({ state: 'checking', revision: current.revision }, updater.check)
+}
+
+export async function chooseUpdate(offer: Offer, choice: 'update' | 'decline') {
+  const current = useReleaseUpdate.getState()
+  if (current.state !== 'offer' || current.version !== offer.version || current.revision !== offer.revision) return
+  const { version, revision } = offer
+  await request(choice === 'update' ? { state: 'installing', version, revision } : { state: 'declining', revision },
+    () => updater.choose(version, revision, choice))
+}
+
+export function restartForUpdate(version: string) {
+  windowUpdates.request('restart', () => updater.restart(version))
 }

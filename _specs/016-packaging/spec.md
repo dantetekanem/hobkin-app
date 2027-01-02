@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["002-host", "004-signin", "014-continuity", "025-onboarding"],
-  "updated": "2027-01-01"
+  "updated": "2027-01-02"
 }
 ---
 # A signed, notarized Mac app
@@ -31,7 +31,7 @@ A production build makes an app and DMG for Apple silicon Macs on macOS 14 or ne
 - Every other release on the repository is a pre-release, so it never becomes the latest. A release that is not the app's, but is marked latest, would leave every installed app without a feed until the next app release.
 - `release.ts` gathers locally by default. Only `--publish` creates a GitHub release. It requires the expected version, full commit ID and notes, checks the recorded builds and signatures, checks GitHub for the commit and conflicts, and calls `gh release create --latest` once with all assets. The publish check and the read-only `--check` mode compare the public feed, signed update archive and DMG against the exact local build without using GitHub credentials for the downloads.
 - The feed and updater archive must be readable without GitHub credentials. The first-install DMG served through hobkin.dev does not by itself update any installed apps. Keep the GitHub endpoint and signing key compatible with shipped apps.
-- On releases and local QA, a single worker checks once 15 seconds after launch. A failed or empty check (automatic or manual) sets a new deadline two hours after completion. The worker sleeps until that deadline without periodic polling. A Mac wake rechecks the deadline, never replaying missed intervals. A manual check from Settings wakes it immediately or joins its current attempt. Network, signature or installation failures never mean “up to date”. A verified install ends checks until restart. A retained ready version covers late windows. The main webview alone may request a check or restart; the updater plugin exposes no commands to the window.
+- On releases and local QA, a single worker checks metadata 15 seconds after launch and two hours after each check. It sleeps until that deadline without periodic polling. A Mac wake rechecks the deadline, never replaying missed intervals. A manual check from Settings wakes it immediately or joins its current attempt. Neither trigger downloads the app. Only the main webview can answer the current version’s offer, request a check or restart; it has no updater plugin commands. Network, signature or installation failures never mean “up to date”. A verified install ends checks until restart. A retained ready version covers late windows.
 - The old download route, `https://api.hobkin.dev/downloads/`, was removed on 2026-11-26. Installed 0.1.19 apps poll `https://api.hobkin.dev/downloads/latest.json`, so they will find no update, and their users download a new DMG once. Each installed app has its endpoint compiled in, so a later move away from GitHub must keep `latest.json` answering at the GitHub endpoint, or redirect it, until the apps that poll it have updated.
 - Hobkin's TLAPS setup downloads tlapm's 1.6.0-pre build, which upstream rebuilds in place. The build of 2026-11-26 is kept as a pre-release of this repository (see "TLAPS on GitHub"). `packages/hobkin/src/cli/proof/tools.mjs` keeps the upstream link until the repository is public and that release exists.
 
@@ -57,6 +57,7 @@ A production build makes an app and DMG for Apple silicon Macs on macOS 14 or ne
 - A12. Gathering never uploads. Only the explicit publish command may create a latest release, and only for the named signed build. A failed or uncertain upload is never automatically retried. Success requires reading back the exact public release assets.
 - A13. No release on the repository but an app's is ever marked latest: every other one is a pre-release.
 - A14. The default app contains neither the Pi CLI nor `@earendil-works/pi-coding-agent` or `@earendil-works/pi-agent-core`. It starts on a fresh home without Pi. Both variants carry the original runtime `package.json` and `bun.lock`. The full bundle must load the pinned agent and find its CLI inside the copy.
+- A15. Both automatic discovery and **Check for Updates** show “New version released, update?” and the version. **Not now** suppresses further automatic prompts for that version; a manual check can offer it again. Only **Update** authorizes downloading and installing that exact signed version once. A stale choice, a different version or a failed attempt cannot authorize an installation. Restart needs a separate user action.
 
 ## Proof
 
@@ -66,7 +67,7 @@ The release-record gate is modeled in [Packaging.tla](../tla/packaging/Packaging
 
 A2's per-Mach-O classification is modeled by [NativeClassification.tla](../tla/packaging/NativeClassification.tla) and [NativeClassification.cfg](../tla/packaging/NativeClassification.cfg). `Observe`, `InitialSafety` and `StepSafety` cover representative folders and slice lists for both chips, assuming correct format detection and lipo output. `host/test/package-native-traces.test.ts` compares the pure implementation rules with all 30 bounded observations and checks an incompatible classification. Package-owner completeness and actual staged files remain unverified by this model.
 
-[ReleasePublication.tla](../tla/host/ReleasePublication.tla) covers A12 under serialized publication, accurate GitHub lookups and unmodified build files. It distinguishes a failed upload with unknown outcome from a confirmed read-back. [NativeInstalledUpdate.tla](../tla/host/NativeInstalledUpdate.tla) covers scheduled and manual checks, coalescing, retries, retained readiness and restart eligibility. See also `src-tauri/src/updates.rs` tests and `ui/test/release-updates.test.ts`.
+[ReleasePublication.tla](../tla/host/ReleasePublication.tla) covers A12 under serialized publication, accurate GitHub lookups and unmodified build files. It distinguishes a failed upload with unknown outcome from a confirmed read-back. [NativeInstalledUpdate.tla](../tla/host/NativeInstalledUpdate.tla) covers scheduled and manual checks, coalescing, version-bound consent, retries, retained readiness and restart eligibility. See also `src-tauri/src/updates.rs` tests and `ui/test/release-updates.test.ts`.
 
 The remaining A1–A10 and A13 criteria need separate checks or model extensions. In particular, host startup/shutdown (002-host), home selection (014-continuity), and bundled runtime setup (025-onboarding) cross model boundaries; joint invariants are not yet proved. Developer ID, Gatekeeper, Apple silicon hardware and public-feed access need empirical evidence. A4–A7 cannot be established by an ad hoc build alone.
 
@@ -84,6 +85,7 @@ The remaining A1–A10 and A13 criteria need separate checks or model extensions
 - A12. `host/test/package-release.test.ts` and `host/test/package-publish.test.ts` exercise the CLI with disposable builds, a stand-in GitHub CLI and simulated public downloads. These do not prove a real release has been published.
 - A13. check: the TLAPS command below has `--prerelease --latest=false`.
 - A14. `host/test/package-pi.test.ts` and `host/test/package-stage.test.ts` check the build switch, runtime install inputs, artifact exclusions and stage record. Run `check.ts` on each signed stage with the same build switch.
+- A15. `src-tauri/src/updates.rs` › `automatic_discovery_waits_for_consent_and_decline_allows_only_a_fresh_offer`; `ui/test/release-updates.test.ts` › “automatic discovery asks before downloading, decline consumes the offer, a manual retry needs fresh consent”. The signed download and restart still need the test Mac check below.
 
 ## Steps
 
@@ -94,6 +96,7 @@ The remaining A1–A10 and A13 criteria need separate checks or model extensions
 - [x] S5 (A10, A11). One download setting, and releases only from notarized builds. 318e7bd, 70dc714.
 - [x] S6 (A10, A12). Releases on GitHub. 48fb547. `package-release.test.ts` 5 of 5. Seen in a scratch copy: `release.ts` on stand-in files for both chips wrote a feed whose links name release v0.2.2, and printed the `gh release create v0.2.2 ... --latest` command. Nothing was published. Not checked: an app reading the feed, which waits for a public repository and a first release.
 - [ ] S7 (A13). The TLAPS pre-release, once the user runs the command below. Then `tools.mjs` links to it, after the repository is public.
+- [x] S8 (A15). Ask before downloading or installing a release on Mac. Checked with fake releases and the model, not a live update.
 
 ## Sunrise installer
 
@@ -123,7 +126,7 @@ One background attempt serves both panels. Progress counts received bytes agains
 
 ## Local QA
 
-`bun run qa` builds committed HEAD for a prepared Apple silicon test Mac. It needs no developer credentials or private signing key. QA keeps the release endpoint, public key and signed-version requirement. It runs the same automatic and manual updater as a release but produces no updater archive. A newer signed release replaces the installed QA build in place. QA checks the stage, UI assets, local signatures, architecture and DMG contents without opening Hobkin on the host. Only the DMG goes onto the guest's read-only media. The viewer uses a fixed test bundle and never restores or boots the clean snapshot. It uses a USB pointer for mouse wheels rather than presenting a multi-touch trackpad. View → Enter Full Screen lets the user hide host window chrome. Hobkin uses the same window settings in QA and release builds. The viewer's full-screen command affects only the viewer.
+`bun run qa` builds committed HEAD for a prepared Apple silicon test Mac. It needs no developer credentials or private signing key. QA keeps the release endpoint, public key and signed-version requirement. It runs the same automatic and manual updater as a release but produces no updater archive. After approval, a newer signed release replaces the installed QA build in place. QA checks the stage, UI assets, local signatures, architecture and DMG contents without opening Hobkin on the host. Only the DMG goes onto the guest's read-only media. The viewer uses a fixed test bundle and never restores or boots the clean snapshot. It uses a USB pointer for mouse wheels rather than presenting a multi-touch trackpad. View → Enter Full Screen lets the user hide host window chrome. Hobkin uses the same window settings in QA and release builds. The viewer's full-screen command affects only the viewer.
 
 [QAHandoff.tla](../tla/packaging/QAHandoff.tla) models two local runs competing for the viewer's exclusive guest lock after verification and media creation. It assumes a working filesystem lock and trusted local workspace. It does not establish what the guest displays, that login succeeds, or that a production download passes Gatekeeper.
 
@@ -152,7 +155,7 @@ A conflicting tag, draft or release, a newer stable release, or a failed lookup 
 bun scripts/package/release.ts --check --version <x.y.z> --commit <full-sha>
 ```
 
-The check uses the same unauthenticated endpoint as installed copies. A missing or stale feed, invalid metadata or signature, wrong URL, or different archive or DMG is a failure. On the test Mac, start from an earlier release or QA build. Confirm it installs the update automatically and offers a restart without a DMG. **Check for Updates** can start the same update early.
+The check uses the same unauthenticated endpoint as installed copies. A missing or stale feed, invalid metadata or signature, wrong URL, or different archive or DMG is a failure. On the test Mac, start from a release or QA build that includes the consent prompt. Confirm that automatic discovery offers a newer version without downloading the archive. Choose **Not now**, confirm the installed app is unchanged, then use **Check for Updates** to ask again. Choose **Update** and confirm only the named version installs and the app waits for an explicit restart. Older apps built before this change may still install from their compiled feed without asking.
 
 The Apple ID route takes `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID` in place of the three `APPLE_API_*` variables.
 

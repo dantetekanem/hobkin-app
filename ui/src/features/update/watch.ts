@@ -1,41 +1,41 @@
-/** The version an `update-ready` event or an `update_status` answer names, or null when it names none. */
-export function readyVersion(value: unknown): string | null {
-  const version = typeof value === 'object' && value !== null ? (value as { version?: unknown }).version : value
-  return typeof version === 'string' && version.trim() !== '' ? version.trim() : null
+export type Offer = { state: 'offer'; version: string; revision: number }
+export type UpdateSnapshot =
+  | Offer
+  | { state: 'idle' | 'current'; revision: number }
+  | { state: 'installing' | 'ready'; version: string; revision: number }
+  | { state: 'failed'; message: string; revision: number }
+
+/** A bare version is ambiguous: never promote an offer to ready. */
+export function readUpdate(value: unknown): UpdateSnapshot | null {
+  if (!value || typeof value !== 'object') return null
+  const { state, revision, version, message } = value as Record<string, unknown>
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) return null
+  if (state === 'idle' || state === 'current') return { state, revision }
+  if (state === 'failed' && typeof message === 'string') return { state, message, revision }
+  if ((state === 'offer' || state === 'installing' || state === 'ready') &&
+    typeof version === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version)) {
+    return { state, version, revision }
+  }
+  return null
 }
 
-export interface UpdateWatchDeps {
+interface UpdateWatchDeps {
   status: () => Promise<unknown>
-  onReady: (listener: (payload: unknown) => void) => Promise<() => void>
-  show: (version: string) => void
-  /** The shell supports updates but has none installed yet. No network check has been requested. */
-  available?: () => void
+  onChange: (listener: (payload: unknown) => void) => Promise<() => void>
+  show: (snapshot: UpdateSnapshot) => boolean | void
 }
 
-/**
- * Tells `show` which version is ready: the one the shell already holds, and any that arrives later. A window outside
- * the Mac app, or a shell without the updater, makes both calls fail, and then nothing is shown. Returns how to stop.
- */
-export function watchUpdate({ status, onReady, show, available }: UpdateWatchDeps): () => void {
+export function watchUpdate({ status, onChange, show }: UpdateWatchDeps): () => void {
   let stopped = false
-  let shown: string | null = null
-  const ready = (payload: unknown) => {
-    const version = readyVersion(payload)
-    if (stopped || !version || version === shown) return
-    shown = version
-    show(version)
+  let revision = -1
+  const receive = (payload: unknown) => {
+    const update = readUpdate(payload)
+    if (!stopped && update && update.revision > revision && show(update) !== false) revision = update.revision
   }
   let unlisten: (() => void) | null = null
-  // Await registration before reading the snapshot so no install can fall between the two.
-  const read = () => {
-    if (stopped || shown) return
-    status().then((value) => {
-      if (stopped || shown) return
-      if (value === null) available?.()
-      else ready(value)
-    }, () => {})
-  }
-  onReady(ready).then((stop) => {
+  // Register before reading so an offer or install cannot fall between the two.
+  const read = () => { if (!stopped) void status().then(receive, () => {}) }
+  onChange(receive).then((stop) => {
     if (stopped) return stop()
     unlisten = stop
     read()

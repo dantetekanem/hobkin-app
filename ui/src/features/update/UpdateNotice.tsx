@@ -12,7 +12,8 @@ import {
 } from './window.ts'
 import { createSourceUpdaterAccess } from './source-updater-agent.ts'
 import { watchNewVersion } from './new-version.ts'
-import { restartForUpdate, watchReleaseUpdates } from './release.ts'
+import { presentReleaseOffer } from './offer.ts'
+import { restartForUpdate, useReleaseUpdate, watchReleaseUpdates } from './release.ts'
 
 /**
  * This notice has a toaster of its own. The app mounts none, so the toasts other features raise are not shown, and a
@@ -95,7 +96,7 @@ async function showReadyNotice(version: string): Promise<boolean> {
     testId: `update-ready:${version}`,
     toasterId: TOASTER,
     duration: Infinity,
-    action: { label: 'Restart', onClick: restartForUpdate },
+    action: { label: 'Restart', onClick: () => restartForUpdate(version) },
     onDismiss: () => clearUpdateWindowNotice('packaged', version),
   })
   setUpdateWindowNotice({ source: 'packaged', version, open: () => visibleToast(`update-ready:${version}`) })
@@ -153,15 +154,19 @@ function askAgain(look: () => void): () => void {
 }
 
 /**
- * The lasting notices of a new version. In the Mac window of a release build, one that is installed and waits for a
- * restart. In a copy run from git, one that is on GitHub, with Update.
+ * Installed releases ask before downloading, then offer a separate restart. A copy run from git uses its agent.
  */
 export function UpdateNotice() {
+  const release = useReleaseUpdate()
+  useEffect(() => {
+    if (release.state === 'ready') void showReadyNotice(release.version)
+    if (release.state === 'offer') return presentReleaseOffer(release, TOASTER)
+  }, [release])
   useEffect(() => {
     setSourceUpdaterAgentAccess(updaterAgentAccess())
     if (!inMacWindow()) return () => setSourceUpdaterAgentAccess(null)
     setUpdateReadyPresenter(showReadyNotice)
-    const stop = watchReleaseUpdates(showReadyNotice)
+    const stop = watchReleaseUpdates()
     return () => {
       stop()
       setUpdateReadyPresenter(null)

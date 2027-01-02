@@ -1,5 +1,6 @@
 import { appVersion } from '@/lib/build-version.ts'
 import { inMacWindow, updater } from '@/lib/native.ts'
+import { readUpdate } from './watch.ts'
 import type { UpdateSourceState, UpdateWindowAction, UpdateWindowReceipt, UpdateWindowSource } from '#shared/protocol/ui-drive-update.ts'
 import { hostStore, isLive, runCommand } from '@/lib/host/index.ts'
 import type { SourceObservation } from '#shared/protocol/version.ts'
@@ -263,7 +264,10 @@ const BUILD_VERSION = appVersion
 const driveCurrent = createUpdateWindowDriver({
   source: packaged ? 'packaged' : 'source',
   version: BUILD_VERSION,
-  status: () => updater.status(),
+  status: async () => {
+    const update = readUpdate(await updater.status())
+    return update?.state === 'ready' ? update.version : null
+  },
   notice: () => currentNotice,
   sourceState: () => liveSourceState(BUILD_VERSION),
   observeSource: () => observeSource(BUILD_VERSION),
