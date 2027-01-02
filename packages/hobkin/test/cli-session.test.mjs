@@ -7,7 +7,8 @@ import { Readable } from 'node:stream';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { lockHome } from '../src/cli/home-lock.mjs';
 import { main, parseArguments } from '../src/cli/main.mjs';
-import { takeSessionRequests } from '../src/cli/session-jobs.mjs';
+import { startKeptSession, startSessionJob, takeSessionRequests } from '../src/cli/session-jobs.mjs';
+import { teamsSettingsFile } from '../src/cli/teams-tiers.mjs';
 import { sessionsToWake } from '../src/cli/session-log.mjs';
 import { readBrief, sessionHelp, startSession } from '../src/cli/session.mjs';
 
@@ -393,6 +394,102 @@ test('a job names one of its tier\'s models, and the running Hobkin gets exactly
   await assert.rejects(startSession({ ...job, replaces: '../etc' }), /--replaces/);
   await assert.rejects(startSession({ ...job, tier: undefined, selection: { engine: 'pi', model: 'a/b', effort: 'low' } }), /--engine claude or --engine antigravity/);
   assert.deepEqual(takeSessionRequests(root), [], 'nothing refused was asked for');
+});
+
+test('a specialty pins the requested model and effort for jobs and durable conversations, independent of later settings', async t => {
+  const root = dataFolder(t);
+  const home = dataFolder(t);
+  initialize(root, { cwd: root });
+  const roles = [
+    { id: 'research', label: 'Research', models: [{ model: 'private/finder', thinking: 'xhigh' }, { harness: 'opus', name: 'editor' }] },
+    { id: 'lead', label: 'Lead', models: [{ model: 'private/lead', thinking: 'max' }] },
+    { id: 'images', label: 'Images', models: [{ harness: 'gemini' }] },
+    { id: 'quality-check', label: 'Quality check', models: [{ model: 'private/check', thinking: 'off' }] },
+  ];
+  atomicJson(teamsSettingsFile(home), {
+    specialists: { mode: 'specialists', balance: true, roles },
+    externalHarnesses: {
+      opus: { kind: 'claude', args: ['--model', 'opus', '--effort', 'max'] },
+      gemini: { kind: 'agy', args: ['--model', 'gemini-4-carbon', '--effort', 'high'] },
+    },
+  });
+  const runtime = join(root, 'runtime');
+  mkdirSync(runtime, { recursive: true });
+  const release = await lockHome(runtime, { sessionEnginePins: true, teamsHome: home });
+  t.after(() => release());
+  const run = async (...flags) => {
+    let out = '';
+    const options = ['session', '--home', root, '--cwd', root, '--approved', '--specialty', ...flags];
+    assert.equal(await main(options, { write: chunk => { out += chunk; } }, { env: {}, input: Readable.from(['Go.']) }), 0);
+    return JSON.parse(out);
+  };
+  const preferred = await run('research', '--wake');
+  assert.deepEqual([preferred.specialty, preferred.model], ['research', 'finder']);
+  const named = await run('research', '--model', 'Editor', '--keep');
+  assert.equal(named.model, 'editor');
+  const lead = await run('lead');
+  const images = await run('images');
+  const custom = await run('quality-check', '--keep');
+  atomicJson(teamsSettingsFile(home), {});
+  const requests = takeSessionRequests(root, Infinity, false, true);
+  const take = ({ name }) => requests.find(request => request.name === name);
+  assert.deepEqual([take(lead).tier, take(lead).selection], ['max', { engine: 'pi', model: 'private/lead', effort: 'max' }]);
+  assert.deepEqual(take(images).selection, { engine: 'antigravity', model: 'gemini-4-carbon', effort: 'high' });
+  assert.deepEqual([take(custom).tier, take(custom).selection], ['high', { engine: 'pi', model: 'private/check', effort: 'off' }]);
+  const job = take(preferred);
+  assert.deepEqual([job.tier, job.wake], ['mid', true]);
+  let admitted;
+  const runner = { inboxes: new Map(), startTracked: request => {
+    admitted = request;
+    return { work: Promise.resolve({ status: 'completed' }) };
+  } };
+  await startSessionJob({ root, tier: job.tier, runner, model: 'different/tier', effort: 'low' }, job);
+  assert.deepEqual([admitted.harness, admitted.model, admitted.effort], ['pi', 'private/finder', 'xhigh']);
+  const kept = take(named);
+  assert.equal(kept.keep, true);
+  const started = await startKeptSession({ root, tier: kept.tier, hobkins: { start: request => request } }, kept);
+  assert.deepEqual(started.engine, { kind: 'claude', model: 'opus', effort: 'max' });
+});
+
+test('specialty errors never dispatch a tier job, a different role or a substitute model', async t => {
+  const root = dataFolder(t);
+  const home = dataFolder(t);
+  const runtime = join(root, 'runtime');
+  const run = (...flags) => main(['session', '--home', root, '--specialty', ...flags], { write() {} }, { env: {}, input: Readable.from(['Go.']) });
+  assert.match(sessionHelp(root), /--specialty <slug>/);
+  assert.throws(() => parseArguments(['status', '--specialty', 'debug']), /Unknown or incomplete option/);
+  assert.throws(() => parseArguments(['session', '--specialty']), /Unknown or incomplete option/);
+  assert.throws(() => parseArguments(['session', '--specialty', 'coding', '--specialty', 'debug']), /Duplicate session option/);
+  for (const flags of [['--tier', 'high'], ['--machine', 'any'], ['--engine', 'antigravity'], ['--effort', 'low']]) {
+    await assert.rejects(run('coding', ...flags), /--specialty/);
+  }
+  await assert.rejects(run('coding'), /Hobkin must be running/);
+  mkdirSync(runtime, { recursive: true });
+  const release = await lockHome(runtime, { sessionEnginePins: true, teamsHome: home });
+  t.after(() => release());
+  const valid = { model: 'private/finder', thinking: 'medium' };
+  const roles = [
+    { id: 'coding', label: 'Coding', models: [{ harness: 'missing' }, valid] },
+    { id: 'design', label: 'Design', models: [valid] },
+    { id: 'bad_slug', label: 'Bad slug', models: [valid] },
+    { id: 'lead', label: 'Lead', models: [valid, { ...valid, model: 'private/other' }] },
+    { id: 'debug', label: 'Debug', models: [{ harness: 'broken' }] },
+    { id: 'writing', label: 'Writing', models: [{ model: 'private/large', thinking: 'unsupported' }] },
+  ];
+  atomicJson(teamsSettingsFile(home), {
+    specialists: { mode: 'specialists', balance: false, roles },
+    externalHarnesses: { broken: { kind: 'claude', args: ['--model', 'opus', '--effort'] } },
+  });
+  await assert.rejects(run('coding'), /coding/);
+  await assert.rejects(run('debug'), /debug/);
+  await assert.rejects(run('writing'), /writing/);
+  await assert.rejects(run('design', '--model', 'other'), /other/);
+  await assert.rejects(run('general'), /general/);
+  await assert.rejects(run('bad_slug'), /specialty/);
+  await assert.rejects(run('lead'), /lead/);
+  atomicJson(teamsSettingsFile(home), { specialists: { mode: 'tiers', balance: false, roles } });
+  await assert.rejects(run('design'), /specialists mode/i);
+  assert.deepEqual(readdirSync(runtime), ['lock-holder.json']);
 });
 
 test('without --engine, --model and --effort are the tier\'s', () => {

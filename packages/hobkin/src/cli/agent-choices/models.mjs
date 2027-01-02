@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig } from '../config.mjs';
 import { readVersioned } from '../file-version.mjs';
-import { teamsSettingsFile } from '../teams-tiers.mjs';
+import { readTeamsSettings, teamsSettingsFile } from '../teams-tiers.mjs';
 import { antigravityModelPattern, claudeLevels, claudeModels, piLevels, tierBinding, tierNames } from '../tiers.mjs';
 
 /**
@@ -94,6 +94,11 @@ export function tierModels({ root, home, tier }) {
   const settings = home ? readJson(teamsSettingsFile(home)) : {};
   const profiles = isObject(settings.externalHarnesses) ? settings.externalHarnesses : {};
   const listed = Array.isArray(settings.tiers?.[tier]) ? settings.tiers[tier] : [];
+  return listedModels(listed, profiles, own);
+}
+
+/** Roles use the same short names as tiers, but never inherit a tier's own model. */
+function listedModels(listed, profiles, own) {
   const models = [];
   const add = (binding, given, isOwn) => {
     if (!binding || models.some(model => sameModel(model, binding))) return;
@@ -104,9 +109,76 @@ export function tierModels({ root, home, tier }) {
     const name = [short, full, `${full}-${binding.effort}`].find(candidate => !taken(candidate));
     if (name) models.push({ name, engine: binding.engine, model: binding.model, effort: binding.effort, id, subscription: subscriptionOf(id), own: isOwn });
   };
-  add(own, listed.find(entry => sameModel(bindingOf(entry, profiles) ?? {}, own))?.name, true);
+  if (own) add(own, listed.find(entry => sameModel(bindingOf(entry, profiles) ?? {}, own))?.name, true);
   for (const entry of listed) add(bindingOf(entry, profiles), entry?.name, false);
   return models;
+}
+
+const specialtyId = /^[a-z][a-z0-9-]{0,47}$/;
+
+/** Stricter than legacy tier profiles: every route must also start identically in Teams. */
+export function specialtyBinding(entry, profiles) {
+  if (!isObject(entry)) return null;
+  const binding = bindingOf(entry, profiles);
+  if (!binding) return null;
+  if (binding.engine === 'pi') {
+    return entry.harness === undefined && entry.managedEffort === undefined && binding.model.length <= 200 ? binding : null;
+  }
+  if (entry.model !== undefined || entry.thinking !== undefined) return null;
+  const profile = profiles[entry.harness];
+  if (profile.nativeFallback || !Array.isArray(profile.args) || profile.args.some(arg => typeof arg !== 'string')) return null;
+  const { args } = profile;
+  if (binding.engine === 'antigravity') {
+    if (binding.model === 'default' || args[0] !== '--model' || args[1] !== binding.model) return null;
+    if (entry.managedEffort === true) return args.length === 2 ? binding : null;
+    if (entry.managedEffort !== undefined || args.length !== 4 || args[2] !== '--effort' || args[3] !== binding.effort) return null;
+  } else {
+    if (entry.managedEffort !== undefined || !argument(args, '--effort')) return null;
+    for (const flag of ['--model', '--effort']) {
+      const flags = args.filter(arg => arg === flag || arg.startsWith(`${flag}=`));
+      if (flags.length > 1 || (flags.length && !argument(args, flag))) return null;
+    }
+  }
+  return binding;
+}
+
+/** Read only the live host's Teams settings, never a project file. A broken first choice cannot promote the next. */
+export function specialistChoices(home) {
+  if (!home) return null;
+  const { settings, problem } = readTeamsSettings(teamsSettingsFile(home));
+  if (problem) throw Error(`Teams settings ${problem}.`);
+  const config = settings.specialists;
+  if (config?.mode !== 'specialists') return null;
+  const profiles = settings.externalHarnesses ?? {};
+  const listed = Array.isArray(config.roles) ? config.roles : [];
+  const roles = [];
+  for (const [id, matches] of Map.groupBy(listed, role => role?.id)) {
+    if (typeof id !== 'string' || !specialtyId.test(id) || matches.length !== 1) continue;
+    const [role] = matches;
+    const entries = Array.isArray(role.models) ? role.models : [];
+    const valid = entries.length > 0 && entries.length <= 12 && entries.every(entry => specialtyBinding(entry, profiles))
+      && (id !== 'lead' || (entries.length === 1 && !entries[0].harness));
+    const label = typeof role.label === 'string' ? role.label.trim().replace(/\s+/g, ' ') : '';
+    const models = valid ? listedModels(entries, profiles) : [];
+    const preferred = valid && models.length === entries.length;
+    roles.push({ id, label, models: preferred ? models : [], preferred });
+  }
+  return { balance: config.balance === true, roles };
+}
+
+export function namedSpecialtyModel({ home, specialty, name }) {
+  if (typeof specialty !== 'string' || !specialtyId.test(specialty)) throw Error('--specialty needs a lowercase role slug.');
+  const choices = specialistChoices(home);
+  if (!choices) throw Error('Use --specialty only in specialists mode.');
+  const role = choices.roles.find(role => role.id === specialty);
+  if (!role) throw Error(`Unknown specialty "${specialty}". See hobkin tiers models for configured roles.`);
+  if (name === undefined) {
+    if (!role.preferred) throw Error(`The ${specialty} specialty has no usable preferred model.`);
+    return role.models[0];
+  }
+  const chosen = role.models.find(model => model.name === name.trim().toLowerCase());
+  if (!chosen) throw Error(`The ${specialty} specialty has no model named "${name}". Choices: ${role.models.map(model => model.name).join(', ') || 'none'}.`);
+  return chosen;
 }
 
 /** The models of each tier beside its own, for the window that edits them, or nothing without a home to keep them in. */

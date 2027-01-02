@@ -6,7 +6,7 @@ import { lastPlans, readPlans as askPlans } from '../plan-usage.mjs';
 import { teamsSettingsFile } from '../teams-tiers.mjs';
 import { tierNames } from '../tiers.mjs';
 import { ChoiceLog, lessons } from './log.mjs';
-import { shortName, tierModels } from './models.mjs';
+import { shortName, specialistChoices, tierModels } from './models.mjs';
 import { openWindowsOf, planKey, planLine } from './outlook.mjs';
 
 const REFRESH_MS = 5 * 60000;
@@ -29,7 +29,7 @@ function mayAsk(root, file) {
 }
 
 /**
- * Everything the main chat gets for choosing who does a job: the models of each tier, what is left of each
+ * Everything the main chat gets for choosing who does a job: the models of each tier or specialty, what is left of each
  * subscription, and what went wrong before. It decides; nothing here picks for it. No model is called for any of it.
  */
 export class AgentChoices {
@@ -37,6 +37,7 @@ export class AgentChoices {
     Object.assign(this, { root, home, now, readPlans, refreshPlans });
     this.log = home ? new ChoiceLog(choicesFolder(home)) : null;
     this.running = new Map();
+    this.specialistsSeen = false;
     this.refreshing = null;
     this.refreshedAt = -Infinity;
   }
@@ -54,17 +55,18 @@ export class AgentChoices {
 
   facts() {
     const now = this.now();
-    const tiers = Object.fromEntries(tierNames.map(tier => [tier, this.models(tier)]));
-    const models = tierNames.flatMap(tier => tiers[tier]);
+    const specialists = specialistChoices(this.home);
+    const tiers = specialists ? null : Object.fromEntries(tierNames.map(tier => [tier, this.models(tier)]));
+    const models = specialists ? specialists.roles.flatMap(role => role.models) : tierNames.flatMap(tier => tiers[tier]);
     const { plans, samples } = this.readPlans(this.root, now);
     const spent = new Set(models.map(model => model.subscription));
     const known = new Set(models.map(model => model.id));
     const nameOf = id => models.find(model => model.id === id)?.name ?? shortName(id);
     return {
-      now, tiers, models, samples,
+      now, tiers, specialists, models, samples,
       plans: plans.filter(plan => spent.has(plan.id) && now - Date.parse(plan.at) <= TOO_OLD_MS && openWindowsOf(plan, now).length),
       unavailablePlans: plans.filter(plan => spent.has(plan.id) && plan.problem && (now - Date.parse(plan.at) > TOO_OLD_MS || !openWindowsOf(plan, now).length)),
-      // A warning about a model no tier uses any more helps nobody.
+      // A warning about a model no longer offered helps nobody.
       learned: this.log ? lessons(this.log.jobs(now).filter(job => known.has(job.model)), now, nameOf) : [],
     };
   }
@@ -73,10 +75,12 @@ export class AgentChoices {
   note() {
     try {
       const facts = this.facts();
-      const { now, tiers, plans, unavailablePlans = [], samples, learned } = facts;
-      if (tierNames.every(tier => tiers[tier].length < 2) && !learned.length) return null;
+      const { now, tiers, specialists, plans, unavailablePlans = [], samples, learned } = facts;
+      // A switch back to tiers must supersede the earlier specialist note even with one model per tier.
+      if (specialists) this.specialistsSeen = true;
+      if (!this.specialistsSeen && tierNames.every(tier => tiers[tier].length < 2) && !learned.length) return null;
       const key = JSON.stringify([
-        tierNames.map(tier => tiers[tier].map(model => model.name)),
+        specialists ?? tierNames.map(tier => tiers[tier].map(model => model.name)),
         plans.map(plan => planKey(plan, samples, now)),
         unavailablePlans.map(plan => `${plan.id}:unavailable`),
         learned.map(lesson => lesson.key),
@@ -88,16 +92,32 @@ export class AgentChoices {
     }
   }
 
-  describe({ now, tiers, models, plans, unavailablePlans = [], samples, learned }) {
+  describe({ now, tiers, specialists, models, plans, unavailablePlans = [], samples, learned }) {
     const planName = id => plans.find(plan => plan.id === id)?.name;
-    const lines = ['Agent choices, for the next jobs you start with `hobkin session`. You decide the tier and the model.'];
+    const lines = [specialists
+      ? 'Agent choices, for the next local jobs you start with `hobkin session`: specialists mode. Choose `--specialty <slug>` by work type instead of `--tier`. Use one lead for coordination, not a swarm.'
+      : 'Agent choices, for the next jobs you start with `hobkin session`. You decide the tier and the model.'];
     if (plans.length || unavailablePlans.length) {
       lines.push('', 'Subscriptions:',
         ...plans.map(plan => `- ${planLine(plan, samples, now)}`),
         ...unavailablePlans.map(plan => `- ${plan.name}: unavailable (${plan.problem})`));
     }
-    lines.push('', 'Models by tier, for `--tier` and `--model`. The first is used when you name none:', ...tierNames.map(tier =>
-      `- ${tier}: ${tiers[tier].map(({ name, subscription }) => `${name}${planName(subscription) ? ` (${planName(subscription)})` : ''}`).join(', ')}`));
+    if (specialists) {
+      lines.push('', 'Models by specialty. The first is preferred. Honor an explicit choice with `--model` and never substitute.',
+        specialists.balance
+          ? 'Balancing on: to spare a low subscription, you may name another suitable model in this specialty with known spare subscription quota. Never switch to a paid API key for balance.'
+          : 'Balancing off: use the preferred model unless the user names another.');
+      for (const { id, label, models, preferred } of specialists.roles) {
+        const names = models.map(({ name, engine, model, effort, subscription }) =>
+          `${name} (${engine}: ${model}, ${effort}, ${planName(subscription) ?? 'quota unknown'})`);
+        if (!preferred) names.unshift('preferred model unavailable');
+        lines.push(`- ${id}${label && label.toLowerCase() !== id ? ` (${label})` : ''}: ${names.join(', ')}`);
+      }
+      if (!specialists.roles.length) lines.push('No specialties are configured.');
+    } else {
+      lines.push('', 'Models by tier, for `--tier` and `--model`. The first is used when you name none:', ...tierNames.map(tier =>
+        `- ${tier}: ${tiers[tier].map(({ name, subscription }) => `${name}${planName(subscription) ? ` (${planName(subscription)})` : ''}`).join(', ')}`));
+    }
     const asking = [['claude', 'Claude Code', 'claude-code.json'], ['antigravity', 'Antigravity', 'antigravity.json']].flatMap(([engine, program, file]) => {
       const names = [...new Set(models.filter(model => model.engine === engine).map(model => model.name))];
       return names.length && mayAsk(this.root, file) ? [`${names.join(', ')} (${program})`] : [];
@@ -128,8 +148,9 @@ export class AgentChoices {
     if (replaces) this.redone(replaces);
     try {
       const models = this.models(tier);
+      const matches = ({ engine, model }) => engine === selection.engine && model === (selection.model ?? 'default');
       const model = selection
-        ? models.find(({ engine, model }) => engine === selection.engine && model === (selection.model ?? 'default'))
+        ? models.find(matches) ?? specialistChoices(this.home)?.roles.flatMap(role => role.models).find(matches)
         : models.find(({ own }) => own);
       if (model) this.running.set(name, { tier, model: model.id, subscription: model.subscription, startedAt: this.now(), left: this.weekLeft(model.subscription) });
     } catch {

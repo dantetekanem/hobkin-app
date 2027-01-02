@@ -1,4 +1,4 @@
-import { bindingOf, shortName } from './models.mjs';
+import { shortName, specialtyBinding } from './models.mjs';
 import { readTeamsSettingsSnapshot, teamsProjectionVersion } from '../teams-tiers.mjs';
 import { saveSpecialistLists } from './tier-lists.mjs';
 
@@ -32,7 +32,7 @@ function checkedTeam(team, bindingOfEntry) {
 export function storedSpecialists(settings) {
   if (settings?.specialists === undefined) return undefined;
   try {
-    return checkedTeam(settings.specialists, entry => bindingOf(entry, settings.externalHarnesses ?? {}));
+    return checkedTeam(settings.specialists, entry => specialtyBinding(entry, settings.externalHarnesses ?? {}));
   } catch {
     return undefined;
   }

@@ -56,6 +56,14 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 - Each tier's card in the Models window lists the other models Hobkin can pick. A row opens to its thinking levels and Remove, and Add a model opens the same list as the tier's own model.
 - Home keeps the Subscriptions widget, one line a subscription: five hours on the left half, seven days on the right. A bar is green from 50% left, orange under it and red under 20%. The colored part is what is left. Nothing is written under the bars, unless a subscription cannot be read and so has no line. `hobkin usage` says how old a number is. Antigravity also carries Claude and GPT models, in a separate pool. Home and `hobkin usage` show both, as Antigravity Gemini and Antigravity others, whether or not a tier spends them (the user, 2026-12-23: "i want to see the gemini antigravity quota here too, in the dashboard"). A pool Antigravity gives no limits for gets no bar.
 
+### Specialists and delegation updates
+
+- **Settings → Models** switches between **Tiers** and **Specialists**. These are separate lists in the global Teams file. The main conversation keeps its own model. Existing jobs, scheduled work and reviews keep their routes. A lead starts one Pi conversation, not a batch of agents.
+- The model picker lists known releases newest first, keeps selected models on top and puts unknown dates last. Each specialty has a preferred model and up to eleven alternatives with individual efforts. A single Pi model leads. Model names in the saved list are unique within their specialty.
+- Command+N and iPhone New Agent start the preferred binding. The phone sends only the role and the offer key; a change on the Mac invalidates that choice. No Models settings are exposed on iPhone.
+- Use `hobkin session --specialty <id> [--model <name>]` for a local job or add `--keep` for a durable conversation. The main chat may name an alternative when balancing is enabled. On Pi, `spawn_agent` and `spawn_swarm_agents` also take `specialty` instead of `tier`, including authorized read-only helpers. Teams filters incompatible choices before optional quota balancing. A named model never changes to fit an assignment.
+- **Upgrade order:** publish and verify the Teams patch first. For new installations, move only the `pi-extended-teams` pin in `shared/setup/pi-packages.ts` to the verified npm version. Existing installations update the package Pi actually loads, not a second copy. Reopen Models: the host checks that package for `hobkinSpecialists: 1` and, for Antigravity, `agy-acp-v1`. No migration or minimum-version guess is needed. If the selected package is older, Tiers still works and disabling Specialists preserves the saved lists.
+
 ## Out of scope
 
 - Moving a running agent to another model. Buying credit. Choosing the main chat's model.

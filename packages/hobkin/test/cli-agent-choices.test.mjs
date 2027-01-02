@@ -77,6 +77,51 @@ test('the note has a new key only when the choice may change: ten points, runnin
   assert.notEqual(choices.note().key, first);
 });
 
+test('specialist notes limit choices to the configured roles and reflect balance, effort and mode changes', t => {
+  const teams = {
+    tiers: { mid: [{ model: 'private/tier-only', thinking: 'low' }] },
+    externalHarnesses: { opus: claudeArgs('--model', 'opus', '--effort', 'max') },
+    specialists: { mode: 'specialists', balance: true, roles: [
+      { id: 'code-review', label: 'Review a patch', models: [
+        { model: 'openai-codex/gpt-6.2-sol', thinking: 'high', name: 'inspect' },
+        { harness: 'opus', name: 'review' },
+        { model: 'private/large', thinking: 'low' },
+      ] },
+      { id: 'research', label: 'Research', models: [{ harness: 'missing' }] },
+    ] },
+  };
+  const { choices, home, log } = fixture(t, { teams, plans: [
+    plan('openai', 'OpenAI', week(20, 100)), plan('claude', 'Claude', week(88, 39)), plan('gemini', 'Gemini', week(95, 72)),
+  ] });
+  const first = choices.note();
+  assert.match(first.text, /--specialty <slug>/);
+  assert.match(first.text, /code-review \(Review a patch\): inspect .*high, OpenAI.*review .*max, Claude.*large .*quota unknown/);
+  assert.match(first.text, /research: preferred model unavailable/);
+  assert.match(first.text, /Balancing on:.*paid API key/);
+  assert.doesNotMatch(first.text, /tier-only|astra|Gemini/);
+  const run = session('hobkin-review-0001', { selection: { ...opus, effort: 'max' } });
+  choices.started(run);
+  choices.ended(run, { status: 'completed' });
+  assert.equal(JSON.parse(readFileSync(join(log, readdirSync(log)[0]), 'utf8')).model, 'claude/opus');
+  const update = () => {
+    atomicJson(teamsSettingsFile(home), teams);
+    return choices.note();
+  };
+  teams.specialists.balance = false;
+  const second = update();
+  assert.notEqual(second.key, first.key);
+  assert.match(second.text, /Balancing off/);
+  teams.specialists.roles[0].models[0].thinking = 'minimal';
+  const third = update();
+  assert.notEqual(third.key, second.key);
+  assert.match(third.text, /minimal, OpenAI/);
+  teams.specialists.roles = [{ id: 'lead', label: 'Lead', models: [{ model: 'private/solo', thinking: 'high' }] }];
+  assert.match(update().text, /lead: solo/, 'even a single choice tells the main agent to delegate by specialty');
+  teams.specialists.mode = 'tiers';
+  teams.tiers = {};
+  assert.match(update().text, /Models by tier/, 'supersedes the previous specialist note even with just one model per tier');
+});
+
 test('a job that ends leaves one line that names no job, folder or person, in the folder pi-extended-teams keeps', t => {
   const { choices, clock, log } = fixture(t, { plans: [plan('claude', 'Claude', week(88, 39))] });
   choices.started(session('hobkin-secret-plan-ab12', { selection: opus }));

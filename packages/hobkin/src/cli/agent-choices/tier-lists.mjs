@@ -3,7 +3,7 @@ import { atomicJson } from '../config.mjs';
 import { fileVersion } from '../file-version.mjs';
 import { ownedProfile, readTeamsSettings, specialistEntries, teamsProjectionVersion, teamsSettingsFile } from '../teams-tiers.mjs';
 import { tierNames } from '../tiers.mjs';
-import { bindingOf, ownModel, sameModel } from './models.mjs';
+import { bindingOf, ownModel, sameModel, specialtyBinding } from './models.mjs';
 
 /**
  * Writes the models of each tier into the list pi-extended-teams reads (`tiers` in its settings), so the main chat and
@@ -11,8 +11,9 @@ import { bindingOf, ownModel, sameModel } from './models.mjs';
  */
 
 /** A profile that starts `binding`: the user's when there is one, else Hobkin's own, marked as such beside it. */
-function profileFor(binding, profiles, managed) {
-  const known = Object.keys(profiles).find(name => sameModel(bindingOf({ harness: name }, profiles) ?? {}, binding));
+function profileFor(binding, profiles, managed, specialist) {
+  const read = specialist ? specialtyBinding : bindingOf;
+  const known = Object.keys(profiles).find(name => sameModel(read({ harness: name, ...specialist }, profiles) ?? {}, binding));
   if (known) return known;
   const { engine, model, effort } = binding;
   const base = `hobkin-tier-${engine === 'claude' ? 'claude' : 'agy'}-${model}-${effort}`;
@@ -25,9 +26,11 @@ function profileFor(binding, profiles, managed) {
   return name;
 }
 
-function entryFor(binding, profiles, managed) {
+function entryFor(binding, profiles, managed, specialist = false) {
   if (binding.engine === 'pi') return { model: binding.model, thinking: binding.effort };
-  return { harness: profileFor(binding, profiles, managed) };
+  // A missing --effort is only intentional for a specialty that explicitly says the model manages it.
+  const marker = specialist ? (binding.engine === 'antigravity' && binding.effort === 'default' ? { managedEffort: true } : {}) : undefined;
+  return { harness: profileFor(binding, profiles, managed, marker), ...marker };
 }
 
 /** Each binding once, as the user wrote it when it is in the list already. What Hobkin cannot start itself stays at the end. */
@@ -59,7 +62,7 @@ function writeLists(home, lists, team, version) {
   }
   const specialists = team ? {
     ...team,
-    roles: team.roles.map(({ id, label, models }) => ({ id, label, models: models.map(binding => ({ ...entryFor(binding, profiles, managed), name: binding.name })) })),
+    roles: team.roles.map(({ id, label, models }) => ({ id, label, models: models.map(binding => ({ ...entryFor(binding, profiles, managed, true), name: binding.name })) })),
   } : settings.specialists;
   if (team) {
     if (teamsProjectionVersion(home) !== version) return { problem: 'Teams settings changed; reopen Models and try again' };

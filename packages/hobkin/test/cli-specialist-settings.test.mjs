@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { atomicJson, initialize, loadConfig } from '../src/cli/config.mjs';
+import { namedSpecialtyModel } from '../src/cli/agent-choices/models.mjs';
 import { readTiers, updateTiers } from '../src/cli/settings.mjs';
 import { teamsSettingsFile, teamsTiers, writeTeamsTiers } from '../src/cli/teams-tiers.mjs';
 
@@ -60,7 +61,7 @@ test('one native list for all depths, unique choices, exact levels, no change to
 });
 
 test('managed Antigravity effort never becomes a synthetic level or the account default model', async t => {
-  const { save, read } = fixture(t);
+  const { save, read, root } = fixture(t);
   const model = 'gemini-pro-orchestrator';
   const managed = { ...team, roles: [team.roles[0], { id: 'research', label: 'Research', models: [{ ...neon, model, effort: 'default' }] }] };
   const saved = await save(managed, { antigravityModels: async () => [{ id: model, efforts: [] }] });
@@ -68,6 +69,31 @@ test('managed Antigravity effort never becomes a synthetic level or the account 
   const settings = read();
   const entry = settings.specialists.roles[1].models[0];
   assert.deepEqual(settings.externalHarnesses[entry.harness].args, ['--model', model]);
+  assert.equal(entry.managedEffort, true);
+  assert.equal(namedSpecialtyModel({ home: root, specialty: 'research' }).effort, 'default');
+});
+
+test('specialty pins never inherit a user profile fallback, conflicting flag or assumed effort', async t => {
+  const { save, root, previous, file, read } = fixture(t);
+  const profiles = {
+    fallback: { kind: 'claude', args: ['--model', 'opus', '--effort', 'high'], nativeFallback: true },
+    implicit: { kind: 'claude', args: ['--model', 'opus'] },
+    duplicate: { kind: 'claude', args: ['--model', 'opus', '--effort', 'high', '--effort=low'] },
+    noncanonical: { kind: 'agy', args: ['--model=gemini-4-neon', '--effort=xhigh'] },
+  };
+  atomicJson(file, { ...previous, externalHarnesses: profiles });
+  const design = { id: 'design', label: 'Design', models: [opus, { ...opus, model: 'sonnet', effort: 'medium' }, neon] };
+  const requested = { ...team, roles: [team.roles[0], design] };
+  assert.deepEqual((await save(requested)).specialists, requested);
+  const settings = read();
+  const entries = settings.specialists.roles[1].models;
+  for (const entry of entries) assert.equal(Object.hasOwn(profiles, entry.harness), false);
+  for (const [name, profile] of Object.entries(profiles)) assert.deepEqual(settings.externalHarnesses[name], profile);
+  for (const name of Object.keys(profiles)) {
+    entries[0].harness = name;
+    atomicJson(file, settings);
+    assert.throws(() => namedSpecialtyModel({ home: root, specialty: 'design' }), /unavailable|usable|specialty/);
+  }
 });
 
 test('tier model and favorite reconciliation preserve retained specialty profiles; removal collects only owned ones', async t => {

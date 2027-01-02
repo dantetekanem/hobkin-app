@@ -24,7 +24,7 @@ Init == /\ original \in Bindings /\ tiers = original /\ team \in Bindings
 \* words: A new or older delegation extension becomes the one selected for this home.
 Package == /\ supported' = ~supported
            /\ UNCHANGED <<original, tiers, team, enabled, seen, started, refused>>
-\* code: packages/hobkin/src/cli/agent-choices/tier-lists.mjs:77
+\* code: packages/hobkin/src/cli/agent-choices/tier-lists.mjs:80
 \* words: A validated Apply replaces the specialty route, not the previous four tiers or an existing launch.
 Save(b) == /\ supported /\ enabled' = TRUE /\ team' = b
            /\ UNCHANGED <<original, tiers, supported, seen, started, refused>>

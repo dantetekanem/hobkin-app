@@ -7,7 +7,7 @@ import { taskClassIn } from './autonomy.mjs';
 import { loadConfig } from './config.mjs';
 import { injectedLessons } from './learning/store.mjs';
 import { recordSessionStart } from './session-log.mjs';
-import { namedTierModel } from './agent-choices/models.mjs';
+import { namedSpecialtyModel, namedTierModel } from './agent-choices/models.mjs';
 import { antigravityLevels, assertPiEffort, assertTier, claudeLevels, claudeModels, piLevels, sessionSelection, tierBinding } from './tiers.mjs';
 
 const MAX_TITLE_LENGTH = 20;
@@ -162,6 +162,15 @@ function tierModel(root, tier, name) {
   return { name: short, ...(own ? {} : { selection: sessionSelection({ engine, model, effort }) }) };
 }
 
+/** The tier is metadata only. Pin even a specialty's first model so a tier change cannot replace it. */
+function specialtyModel(root, specialty, name) {
+  const home = readLiveHomeLock(join(root, 'runtime'))?.teamsHome;
+  if (!home) throw Error('Hobkin must be running with Teams settings to use --specialty.');
+  const { engine, model, effort, name: short } = namedSpecialtyModel({ home, specialty, name });
+  const tier = specialty === 'lead' ? 'max' : specialty === 'research' ? 'mid' : 'high';
+  return { name: short, tier, selection: sessionSelection({ engine, model, effort }) };
+}
+
 /** Read-only discovery for the same home the command would dispatch to. */
 export function sessionHelp(root) {
   const runtimeDir = join(root, 'runtime');
@@ -178,11 +187,13 @@ export function sessionHelp(root) {
     ? 'This host supports Antigravity and durable (--keep) engine pins. CLI installation and account access are not verified here.'
     : ENGINE_PIN_HOST_NEEDED;
   return `Usage: hobkin session [--tier fast|mid|high|max] [--model name] [--effort ${piLevels.join('|')}] [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
+  hobkin session --specialty <slug> [--model name] [--keep | --wake] [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
+  --specialty  in specialists mode, use a local role instead of --tier. See \`hobkin tiers models\` for roles and short names. Uses the role's first model and effort unless you name another of its models. No --engine, --effort or --machine.
   --effort  override only this local Pi job's effort (also with --keep; no --machine); uses the selected tier's Pi model without changing saved tiers, other agents or the current chat; unsupported levels fail without fallback
-  --model  one of the tier's models by its short name, as \`hobkin tiers models\` lists them with what is left of each subscription; the tier's first when left out (no --machine or --effort)
+  --model  one of the tier's or specialty's models by its short name, as \`hobkin tiers models\` lists them with what is left of each subscription; the first when left out (no --machine or --effort)
   --replaces name  the earlier job this one does again because it did not do the work, so the next choice knows
   --wake  give the main chat a turn with the job's report
-  --keep  start a durable conversation instead of a one-off job (no --wake); follows tier overrides (Antigravity / Claude Code) or explicit --engine
+  --keep  start a durable conversation instead of a one-off job (no --wake); follows tier overrides (Antigravity / Claude Code), the specialty selection or explicit --engine
   --machine name|any [--needs tool,...] [--revision rev]  send a tier job to a paired worker
   --engine claude --model ${claudeModels.join('|')} --effort ${claudeLevels.join('|')} [--keep]
     Pin one local job or durable conversation to Claude Code (all three flags required; no --machine). Host permissions and global tiers stay unchanged.
@@ -211,13 +222,16 @@ function requestJob(root, request) {
  * durable Hobkin (`hobkins.mjs`) that waits for the user when a turn ends, and the command's `note` says so. `wake` gives the
  * main agent a turn as soon as the session ends, so it can carry on without checking for the report on a timer. `tier` names
  * the model the work needs (`tiers.mjs`); a session with none is ordinary work. `effort` overrides only this local Pi job's
- * thinking level using the selected tier's model without modifying persistent tiers. `model` is one of the tier's
+ * thinking level using the selected tier's model without modifying persistent tiers. `model` is one of the tier's or specialty's
  * models by its short name (`agent-choices/models.mjs`), and `replaces` the earlier job this one does again. `machine` sends it to a machine in the
  * user's compute pool instead (`pool/sessions.mjs`, 085-compute-pool): a paired one by name, or `any`, with the tools
  * it `needs` there and, with `revision`, the checkout's code at that commit. Without it nothing here changes.
  */
-export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, model, replaces, effort, selection, now = Date.now(), env = process.env, machine, needs, revision, supportedEfforts }) {
+export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, specialty, model, replaces, effort, selection, now = Date.now(), env = process.env, machine, needs, revision, supportedEfforts }) {
   if (!brief.trim()) throw Error('A session needs a brief: pipe in what to do, what is known and what finished looks like.');
+  if (specialty !== undefined && [tier, effort, selection, machine].some(value => value !== undefined)) {
+    throw Error('--specialty takes an optional --model, not --tier, --effort, --engine or --machine.');
+  }
   if (tier !== undefined) assertTier(tier);
   if (keep && wake) throw Error('--wake is for work handed off to end with a report, and --keep is for a conversation the user carries on in, so leave one of them out.');
   const pooled = machine !== undefined;
@@ -225,9 +239,11 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
   if (!pooled && (needs?.length || revision)) throw Error('--needs and --revision say what a session sent to another machine needs, so they go with --machine.');
   if (effort !== undefined && selection !== undefined) throw Error('Use either --effort for a local Pi tier job or --engine claude/antigravity.');
   if (selection?.engine === 'pi') throw Error('A job of its own engine is --engine claude or --engine antigravity. A model on Pi is one of its tier\'s: --tier with --model.');
-  if (model !== undefined && (tier === undefined || effort !== undefined || selection !== undefined || pooled)) throw Error('--model names one of the tier\'s models, so it goes with --tier and without --effort, --engine or --machine.');
+  if (specialty === undefined && model !== undefined && (tier === undefined || effort !== undefined || selection !== undefined || pooled)) throw Error('--model names one of the tier\'s models, so it goes with --tier and without --effort, --engine or --machine.');
   if (replaces !== undefined && !SESSION_NAME.test(replaces)) throw Error('--replaces takes the name of an earlier job, as this command gave it.');
-  const chosen = model === undefined ? undefined : tierModel(root, tier, model);
+  const chosen = specialty !== undefined ? specialtyModel(root, specialty, model)
+    : model === undefined ? undefined : tierModel(root, tier, model);
+  if (chosen?.tier) tier = chosen.tier;
   const pin = chosen ? chosen.selection : selection === undefined ? undefined : sessionSelection(selection);
   const effortOverride = effort === undefined ? undefined : assertPiEffort(effort);
   if (pin && pooled) throw Error('A per-job engine is for local jobs or durable conversations only; it cannot go with --machine.');
@@ -259,6 +275,6 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
     ...(keep ? { keep } : {}), ...(tier ? { tier } : {}), ...(replaces ? { replaces } : {}),
   });
   const watch = "Hobkin's agents list, where it shows within a second while Hobkin runs";
-  const requested = { ...(chosen ? { model: chosen.name } : {}), ...(effortOverride ? { requestedEffort: effortOverride } : {}) };
+  const requested = { ...(specialty ? { specialty } : {}), ...(chosen ? { model: chosen.name } : {}), ...(effortOverride ? { requestedEffort: effortOverride } : {}) };
   return keep ? { name, watch, note: KEPT, ...requested } : { name, report, watch, ...requested };
 }
