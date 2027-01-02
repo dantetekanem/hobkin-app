@@ -27,7 +27,7 @@ export interface PiPackageConfig {
 
 export const PI_PACKAGES: readonly PiPackage[] = [
   // Work's harness waits for the agents it starts (hobkin's `src/cli/harnesses.mjs`).
-  { name: 'pi-extended-teams', source: 'npm:pi-extended-teams@2.8.1', adds: 'Helper agents: an agent can start others and gets their reports back.' },
+  { name: 'pi-extended-teams', source: 'npm:pi-extended-teams@2.10.1', adds: 'Helper agents: an agent can start others and gets their reports back.' },
   // Change Review reads its search facts, and works with weaker ones without it (032-change-review).
   { name: 'pi-agentic-search', source: 'npm:pi-agentic-search@0.8.0', adds: 'Ranked code search for agents, and the search facts Change Review reads.' },
   // The task lists agents keep, which the window shows (`ui/src/features/agent-activity/tasks.ts`).
