@@ -304,7 +304,7 @@ function signInNeed(models: ModelsState | null, pi: PiSetup | null): SetupNeed {
 async function gitNeed(ask: Ask, which: (name: string) => string | null, platform: NodeJS.Platform, presses: Presses): Promise<SetupNeed> {
   const git = await gitState(ask, { which, platform })
   // Apple's installer is the Mac's own, so only a Mac gets the press.
-  const fix = platform === 'darwin' ? installOr(presses, 'git', SAYS.git, GIT_BY_HAND) : command(GIT_BY_HAND)
+  const fix = platform === 'darwin' ? installOr(presses, 'git', SAYS.git, GIT_BY_HAND) : command('https://git-scm.com/downloads/linux')
 
   if (git.found) return found(GIT, git.version)
   if (git.why === 'no-tools') return missing(GIT, 'Needs the command line tools', fix)

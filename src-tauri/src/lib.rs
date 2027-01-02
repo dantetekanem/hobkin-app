@@ -8,9 +8,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, RunEvent, Wry, WindowEvent};
+#[cfg(target_os = "macos")]
+use tauri::Wry;
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 mod app_nap;
@@ -419,11 +422,6 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     )
 }
 
-#[cfg(not(target_os = "macos"))]
-fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    Menu::default(app)
-}
-
 /// Goes up with every move or resize of the window, so a drag is written once, when it rests.
 static WINDOW_CHANGES: AtomicU64 = AtomicU64::new(0);
 /// Whether a write of the window's place is already waiting for it to rest.
@@ -453,16 +451,25 @@ fn keep_window_place(app: &AppHandle) {
 }
 
 pub fn run() {
-    let app = tauri::Builder::default()
-        .menu(|app| app_menu(app))
-        .on_menu_event(|_app, _event| {
-            #[cfg(target_os = "macos")]
-            if matches!(_event.id().as_ref(), "file-close-window" | "window-close-window") {
-                if let Some(window) = _app.get_focused_window() {
-                    let _ = window.close();
-                }
+    let builder = tauri::Builder::default();
+    // Elsewhere the menu would be a bar inside the window.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(|app| app_menu(app)).on_menu_event(|app, event| {
+        if matches!(event.id().as_ref(), "file-close-window" | "window-close-window") {
+            if let Some(window) = app.get_focused_window() {
+                let _ = window.close();
             }
-        })
+        }
+    });
+    // macOS keeps one app open by itself. On Linux a second start brings the first one's window forward.
+    #[cfg(all(target_os = "linux", not(debug_assertions)))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Some(window) = app.get_window(browser::MAIN) {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    let app = builder
         // Reopens the main window at the size, position and maximized state it was last left in.
         // Background canvas and routine browser windows stay unmanaged so they never pop visible on create.
         .plugin(tauri_plugin_window_state::Builder::default().with_filter(|label| label == browser::MAIN).build())
@@ -570,8 +577,13 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             // Closing the main window keeps Hobkin working in the background; secondary/handed-off windows close normally.
             WindowEvent::CloseRequested { api, .. } if window.label() == browser::MAIN => {
-                let _ = window.hide();
                 api.prevent_close();
+                if cfg!(target_os = "linux") {
+                    // No Dock icon would bring a hidden window back, so closing quits.
+                    window.app_handle().exit(0);
+                } else {
+                    let _ = window.hide();
+                }
             }
             // Where the main window is and how big is written as it changes, not only when the app quits.
             WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == browser::MAIN => keep_window_place(window.app_handle()),

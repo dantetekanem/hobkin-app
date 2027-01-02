@@ -9,8 +9,8 @@ import { checksumOf, type NodeFetch } from '../pi/node.ts'
 import { download, failure, ran, realFetch, realRun } from './run.ts'
 
 /**
- * A gh of hobkin's own (025-onboarding), for a Mac without GitHub's command line tool, so no one needs Homebrew or
- * Terminal. hobkin downloads GitHub's official macOS build of the gh version it was tried with, for this Mac's chip,
+ * A gh of hobkin's own (025-onboarding), for a computer without GitHub's command line tool, so no one needs Homebrew or
+ * Terminal. hobkin downloads GitHub's official build of the gh version it was tried with, for this system and chip,
  * from the cli/cli release on GitHub, checks it against the checksums file of that same release, and unpacks it into
  * its own home. Then its `bin` folder goes on the host's PATH, where Change Review and everything else hobkin starts
  * find it. It needs no admin password and changes nothing else on the Mac.
@@ -37,14 +37,15 @@ export interface GhBuild {
   sums: string
 }
 
-/** GitHub's macOS build of a gh version for this Mac's chip, or null when GitHub has none for this computer. */
+/** GitHub's build of a gh version for this computer, or null when hobkin installs none on it. */
 export function ghBuild(version = GH_VERSION, platform: string = process.platform, arch: string = process.arch): GhBuild | null {
-  if (platform !== 'darwin') return null
+  const [system, packed] = { darwin: ['macOS', 'zip'], linux: ['linux', 'tar.gz'] }[platform] ?? []
+  if (!system) return null
   const chip = { arm64: 'arm64', x64: 'amd64' }[arch]
   if (!chip) return null
   const release = `https://github.com/cli/cli/releases/download/v${version}/`
-  const folder = `gh_${version}_macOS_${chip}`
-  return { version, file: `${folder}.zip`, folder, url: `${release}${folder}.zip`, sums: `${release}gh_${version}_checksums.txt` }
+  const folder = `gh_${version}_${system}_${chip}`
+  return { version, file: `${folder}.${packed}`, folder, url: `${release}${folder}.${packed}`, sums: `${release}gh_${version}_checksums.txt` }
 }
 
 const isProgram = (file: string) => {
@@ -86,7 +87,7 @@ export async function installGh({
   carried = dirname(process.execPath),
 }: GhInstallOptions): Promise<void> {
   const build = ghBuild(version, platform, arch)
-  if (!build) throw new Unavailable('hobkin installs its own gh only on a Mac, with Apple silicon or an Intel chip.')
+  if (!build) throw new Unavailable('hobkin has no gh to install for this computer.')
 
   const sums = await download(fetcher, build.sums, 'GitHub', DOWNLOAD_MS, (answer) => answer.text())
   const expected = checksumOf(sums, build.file)
@@ -103,7 +104,8 @@ export async function installGh({
     const unpacked = join(work, 'unpacked')
     writeFileSync(file, archive)
     mkdirSync(unpacked)
-    const unzipped = await ran(run, '/usr/bin/unzip', ['-q', file, '-d', unpacked], UNPACK_MS)
+    const [unpack, args] = file.endsWith('.zip') ? ['/usr/bin/unzip', ['-q', file, '-d', unpacked]] : ['tar', ['-xzf', file, '-C', unpacked]]
+    const unzipped = await ran(run, unpack, args, UNPACK_MS)
     if (unzipped.error) throw failure('The gh download could not be unpacked, so nothing was installed.', unzipped, UNPACK_MS)
     const made = join(unpacked, build.folder)
     if (!isProgram(join(made, 'bin', 'gh'))) throw Error(`The unpacked gh download has no bin/gh in ${build.folder}, so nothing was installed.`)

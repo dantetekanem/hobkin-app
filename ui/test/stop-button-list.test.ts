@@ -1,3 +1,4 @@
+import { keyLabel } from '../src/lib/platform.ts'
 import assert from 'node:assert/strict'
 import { after, mock, test } from 'node:test'
 import { cloneElement, createElement, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
@@ -79,7 +80,7 @@ test('in the main chat Stop stops the turn, and each other entry sends the words
     await view.change(() => useChat.getState().change({ type: 'typed', text: 'Only weekdays' }))
     for (const label of [...SENDING, 'Stop']) await view.change(() => entry(view.container, label).click())
     assert.deepEqual(calls, [['send'], ['send during', 'follow-up'], ['send during', 'interrupt'], ['stop']], 'Enter steers, Alt+Enter follows up, Control+Command+Enter interrupts')
-    assert.equal(entry(view.container, 'Stop and send now').childNodes[1]?.textContent, '⌃⌘↵')
+    assert.equal(entry(view.container, 'Stop and send now').childNodes[1]?.textContent, keyLabel('⌃⌘↵'))
   } finally {
     await view.unmount()
     useChat.setState(actions)

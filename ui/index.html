@@ -23,8 +23,8 @@
         try { saved = localStorage.getItem('hobkin-theme'); } catch (e) {}
         var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
         document.documentElement.classList.add(dark ? 'dark' : 'light');
-        // In the Tauri window the traffic lights sit over the top bar, so its content starts after them.
-        if (window.__TAURI_INTERNALS__) document.documentElement.style.setProperty('--titlebar-inset', '88px');
+        // In the Mac window the traffic lights sit over the top bar, so its content starts after them.
+        if (window.__TAURI_INTERNALS__ && navigator.platform.startsWith('Mac')) document.documentElement.style.setProperty('--titlebar-inset', '88px');
       })();
     </script>
   </head>

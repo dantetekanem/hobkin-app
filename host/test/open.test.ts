@@ -57,6 +57,16 @@ test('HTML opens as a file URL in the macOS default web app, not the default fil
   await assert.rejects(openHtmlInBrowser('/tmp/index.html', unavailable, 'darwin'), /default browser/i)
 })
 
+test('on Linux an HTML file opens with xdg-open', async () => {
+  const calls: [string, string[]][] = []
+  const run = ((cmd: string, args: string[], done: (error: Error | null) => void) => {
+    calls.push([cmd, args])
+    done(null)
+  }) as never
+  await openHtmlInBrowser('/tmp/One # Two.html', run, 'linux')
+  assert.deepEqual(calls, [['xdg-open', ['/tmp/One # Two.html']]])
+})
+
 test('system.open opens only what the opener is handed, and refuses other addresses', { timeout: 30000 }, async (t) => {
   const opened: string[] = []
   const host = await hostFor(t, { openSystem: (url) => opened.push(url) })

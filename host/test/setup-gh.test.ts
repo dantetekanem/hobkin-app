@@ -53,7 +53,7 @@ async function failureOf(install: Promise<void>): Promise<Error> {
   return error
 }
 
-test("hobkin's gh is GitHub's macOS build of the gh it was tried with, for this Mac's chip, from the cli/cli release", () => {
+test("hobkin's gh is GitHub's build of the gh it was tried with, for this computer, from the cli/cli release", () => {
   assert.deepEqual(ghBuild(VERSION, 'darwin', 'arm64'), {
     version: VERSION,
     file: FILE,
@@ -62,7 +62,8 @@ test("hobkin's gh is GitHub's macOS build of the gh it was tried with, for this 
     sums: `${RELEASE}gh_${VERSION}_checksums.txt`,
   })
   assert.equal(ghBuild(VERSION, 'darwin', 'x64')?.url, `${RELEASE}gh_${VERSION}_macOS_amd64.zip`)
-  assert.equal(ghBuild(VERSION, 'linux', 'x64'), null)
+  assert.equal(ghBuild(VERSION, 'linux', 'x64')?.url, `${RELEASE}gh_${VERSION}_linux_amd64.tar.gz`)
+  assert.equal(ghBuild(VERSION, 'win32', 'x64'), null)
   assert.equal(ghBuild(VERSION, 'darwin', 'ia32'), null)
   assert.equal(ghBuild(undefined, 'darwin', 'arm64')?.version, GH_VERSION)
   assert.equal(ghFolder('/h.invalid'), '/h.invalid/client/gh')
@@ -151,10 +152,27 @@ test('no network, or GitHub not answering as it should, is said in plain words, 
   assert.deepEqual(clientFolder(root), [])
 })
 
-test("only a Mac gets a gh of hobkin's own, and at a live host's start it goes on the PATH when it is there", async (t) => {
+test('on Linux the build is unpacked with tar', async (t) => {
+  const root = temporaryDirectory(t)
+  const folder = `gh_${VERSION}_linux_amd64`
+  const served = { [`${RELEASE}gh_${VERSION}_checksums.txt`]: `${sha(ARCHIVE)}  ${folder}.tar.gz\n`, [`${RELEASE}${folder}.tar.gz`]: ARCHIVE }
+  const programs: string[] = []
+  const untar: PiRun = (file, args, _options, done) => {
+    programs.push(file)
+    const bin = join(args[args.indexOf('-C') + 1]!, folder, 'bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\n', { mode: 0o755 })
+    done(null, '', '')
+  }
+  await installGh({ root, version: VERSION, platform: 'linux', arch: 'x64', fetch: fakeFetch(served), run: untar, env: {}, carried: CARRIED })
+  assert.deepEqual(programs, ['tar'])
+  assert.ok(existsSync(join(ghBin(root), 'gh')))
+})
+
+test("Windows gets no gh of hobkin's own, and at a live host's start it goes on the PATH when it is there", async (t) => {
   const root = temporaryDirectory(t)
   const asked: string[] = []
-  const refused = await failureOf(installGh({ root, version: VERSION, platform: 'linux', arch: 'x64', fetch: fakeFetch(GITHUB, asked), run: fakeUnzip(), env: {}, carried: CARRIED }))
+  const refused = await failureOf(installGh({ root, version: VERSION, platform: 'win32', arch: 'x64', fetch: fakeFetch(GITHUB, asked), run: fakeUnzip(), env: {}, carried: CARRIED }))
   assert.ok(refused instanceof Unavailable)
   assert.deepEqual(asked, [])
 

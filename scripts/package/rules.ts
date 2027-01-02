@@ -2,7 +2,7 @@
  * The rules that decide what goes into the packaged host, kept apart from the file system so a test can pin them.
  * `stage.ts` and `check.ts` do the reading, copying and running.
  */
-import { BUILD_CHIPS, isBuildChip, type Chip } from './feed.ts'
+import { BUILD_CHIPS, type Chip } from './feed.ts'
 
 export function assertLockedSubset(pinned: Record<string, unknown>, reduced: Record<string, unknown>): void {
   for (const [name, entry] of Object.entries(reduced)) {
@@ -190,7 +190,7 @@ export const STAGE_USAGE =
  * The stage's arguments. A folder and its commit come together: a folder made by `git archive` has no history to
  * read the commit from, and the working tree is not the commit somebody names.
  */
-export function stageArguments(args: readonly string[]): StageArguments {
+export function stageArguments(args: readonly string[], chips: readonly Chip[] = BUILD_CHIPS): StageArguments {
   const values = new Map<string, string>()
   const rest = [...args]
   while (rest.length) {
@@ -209,8 +209,9 @@ export function stageArguments(args: readonly string[]): StageArguments {
     if (dir === undefined || commit === undefined) throw Error(`--${name} and --${name}-commit go together: the folder, and the commit it holds.\n${STAGE_USAGE}`)
     return { dir, commit }
   }
-  const chip = values.get('--chip') ?? BUILD_CHIPS[0]
-  if (!isBuildChip(chip)) throw Error(`--chip is ${BUILD_CHIPS.join(' or ')}, not ${chip}.`)
+  const named = values.get('--chip') ?? chips[0]
+  const chip = chips.find((one) => one === named)
+  if (!chip) throw Error(`--chip is ${chips.join(' or ')}, not ${named}.`)
   return {
     time: time === null ? null : new Date(time).toISOString(),
     client: source('client'),
