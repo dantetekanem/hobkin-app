@@ -97,7 +97,15 @@ export function profileOptions(state: ModelsState, provider?: string) {
 
 export type ProfileOptions = NonNullable<ReturnType<typeof profileOptions>>
 export type ProfileComparison = ProfileOptions & { review: 'chat' | 'checked' | 'declined' | 'unavailable' }
-export type ProfileAdvice = ProfileComparison & { current: Pick<HostTiers, 'lead' | 'tiers'> }
+/** Distinguish a first offer from an intentional return to tiers. Never send custom roles to the catalog reviewer. */
+export function profileRouting({ specialistsSupported, specialists }: Pick<HostTiers, 'specialistsSupported' | 'specialists'>) {
+  if (specialistsSupported !== true) return 'unsupported'
+  if (!specialists) return 'available'
+  return specialists.mode === 'specialists' ? 'active' : 'tiers'
+}
+
+export type ProfileRouting = ReturnType<typeof profileRouting>
+export type ProfileAdvice = ProfileComparison & { current: Pick<HostTiers, 'lead' | 'tiers'>; routing: ProfileRouting }
 
 /** A reviewer can point only to offered rows. It cannot invent a model, set an effort, or return instructions. */
 export function checkedProfiles(options: ProfileOptions, choices: unknown) {

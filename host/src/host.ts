@@ -139,7 +139,7 @@ import { piMcpSourceFor } from './integrations-pi.ts'
 import { PiExtensions } from './pi-extensions.ts'
 import { piExtensionSourceFor, piSkillSourceFor } from './pi-resources.ts'
 import { Skills } from './skills.ts'
-import { profileOptions } from '#shared/tiers/profiles.ts'
+import { profileOptions, profileRouting } from '#shared/tiers/profiles.ts'
 import { checkCatalog, compareProfiles } from './model-profiles.ts'
 import { whyNotUsable } from './main-model.ts'
 import { folderPickHandlers } from './folder-pick.ts'
@@ -1526,7 +1526,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const profilesFor = (signal?: AbortSignal): NonNullable<HostHandlers['models.profiles']> => async ({ provider }) => {
     const execution = owner.captureExecution()
     const main = (owner.snapshot as Pick<WireSnapshot, 'main'> | null)?.main?.model
-    const [{ lead, tiers }] = await Promise.all([owner.tiers(), signIn.refresh()])
+    const [settings] = await Promise.all([owner.tiers(), signIn.refresh()])
     const catalog = signIn.models
     const options = catalog && profileOptions(catalog, provider)
     if (!options) throw new Unavailable('No usable models on that account. Check the connection before comparing.')
@@ -1539,7 +1539,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       signal, current, confirm,
       check: (reviewer, rows, deadline) => checkCatalog(runtime, options, reviewer, rows, deadline, current),
     } : undefined, main)
-    return { ...comparison, current: { lead, tiers } }
+    return { ...comparison, current: { lead: settings.lead, tiers: settings.tiers }, routing: profileRouting(settings) }
   }
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.revision() }),

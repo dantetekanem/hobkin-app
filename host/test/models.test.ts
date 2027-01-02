@@ -6,6 +6,7 @@ import type { SignInState } from '#shared/protocol/signin.ts'
 import type { PiAuthInteraction } from '../src/pi.ts'
 import { afterTest, Client, FAKE_SECRETS, fakeModelAccess, hostFor, type FakeAccessOptions, type View } from './support.ts'
 import type { HostTiers } from '#shared/tiers/tiers.ts'
+import type { ProfileAdvice } from '#shared/tiers/profiles.ts'
 
 const AUTH_URL = 'https://auth.example.test/authorize?state=public-state'
 
@@ -38,7 +39,8 @@ test('profile advice reaches chat with current bindings, not a save or a paid pr
   const pi = await modelsHost(t, { stored: ['openai'] })
   await pi.client.live()
   const before = await pi.client.run<HostTiers>('tiers.read', {})
-  const result = await pi.client.run<{ profiles: object; current: Pick<HostTiers, 'lead' | 'tiers'>; review: string }>('models.profiles', { provider: 'openai' })
+  const result = await pi.client.run<ProfileAdvice>('models.profiles', { provider: 'openai' })
+  assert.equal(result.routing, 'unsupported', 'a scripted home cannot offer the live Mac’s team')
   assert.deepEqual(Object.keys(result.profiles), ['Light', 'Balanced', 'Heavy'])
   assert.equal(result.review, 'chat')
   assert.deepEqual(result.current, { lead: before.lead, tiers: before.tiers })

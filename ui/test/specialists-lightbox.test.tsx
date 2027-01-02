@@ -71,11 +71,11 @@ const observed = { host: host.getState(), status: agyStatus }
 const { useTiers } = await import('../src/features/tiers/store.ts')
 const { TiersLightbox } = await import('../src/features/tiers/TiersLightbox.tsx')
 
-async function open(tiers: HostTiers) {
+async function open(tiers: HostTiers, focus?: 'specialists') {
   kept = tiers
   applied.length = selected.length = 0
   useTiers.getState().receiveHostTiers(tiers, 'here')
-  useTiers.getState().openTiers()
+  useTiers.getState().openTiers(focus)
   const page = await mountView(() => <TiersLightbox />, true)
   const find = (selector: string) => page.container.querySelector(selector)
   const button = (words: string) => page.container.querySelectorAll('button').find((node) => node.textContent.startsWith(words))!
@@ -89,6 +89,49 @@ async function open(tiers: HostTiers) {
     async close() { await page.change(() => useTiers.getState().closeTiers()); await page.unmount() },
   }
 }
+
+test('the setup shortcut previews the live team, never saves on open or cancel and only applies the team', async () => {
+  const preview = await open(answer(), 'specialists')
+  try {
+    assert.ok(preview.find('[data-specialist="lead"]'))
+    assert.equal(preview.button('Apply').disabled, false)
+    assert.equal(useTiers.getState().specialists, undefined)
+    await preview.click(preview.find('[data-mode="tiers"]'))
+    assert.equal(preview.button('Apply').disabled, true)
+  } finally { await preview.close() }
+  assert.equal(applied.length, 0)
+  const page = await open(answer(), 'specialists')
+  try {
+    await page.click(page.button('Apply'))
+    assert.equal(applied.length, 1)
+    assert.deepEqual(Object.keys(applied[0]!), ['specialists'])
+    assert.equal(applied[0]!.specialists?.mode, 'specialists')
+    assert.equal(applied[0]!.specialists?.roles.length, 7)
+    assert.deepEqual(applied[0]!.specialists?.roles[1]?.models[0], { engine: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' })
+    assert.deepEqual(selected, [])
+  } finally { await page.close() }
+})
+
+test('a setup draft belongs to the host that offered it, even after editing a role', async () => {
+  const page = await open(answer(), 'specialists')
+  try {
+    await page.click(page.find('[role="switch"]'))
+    await page.change(() => useTiers.setState({ source: null }))
+    await page.change(commandEnter)
+    assert.deepEqual(applied, [])
+    assert.equal(useTiers.getState().open, false)
+  } finally { await page.close() }
+})
+
+test('a setup shortcut cannot override saved tiers or show a team after an extension downgrade', async () => {
+  for (const old of [{ ...answer(), specialistsSupported: false }, { ...answer(), specialists: { mode: 'tiers' as const, balance: false, roles: [] } }]) {
+    const page = await open(old, 'specialists')
+    try {
+      assert.equal(page.find('[data-specialist="lead"]'), null)
+      assert.ok(page.button('Apply').disabled)
+    } finally { await page.close() }
+  }
+})
 
 test('the tiers are as they were until the user switches, and while specialists show no model control can be read', async () => {
   const page = await open(answer())

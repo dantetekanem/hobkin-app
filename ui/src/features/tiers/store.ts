@@ -11,9 +11,9 @@ interface TiersState extends TiersView {
   models: ModelChoice[]
   open: boolean
   /** The card the lightbox opens on, when it was opened from one tier's label. */
-  focus: TierTarget | null
+  focus: TierTarget | 'specialists' | null
 
-  openTiers: (focus?: TierTarget) => void
+  openTiers: (focus?: TierTarget | 'specialists') => void
   closeTiers: () => void
   /** Keeps tiers in the window only, as without a host, and closes the lightbox. */
   applyTiers: (config: TiersConfig, review?: ReviewTiers, edits?: TierModelEdits | null, specialists?: HostTiers['specialists']) => void

@@ -518,7 +518,7 @@ export const COMMANDS = {
     hobkin: true,
   },
   'models.profiles': {
-    description: 'Compare Light, Balanced and Heavy setups for a connected account without saving. Include the new provider ID if known. In chat, a large API catalog can get one separate reasoning-model check only with native approval.',
+    description: 'Compare Light, Balanced and Heavy for a connected account without saving. The routing field says whether Specialists are available, active, turned off (tiers) or unsupported. Include the new provider ID if known. In chat, a large API catalog can get one separate reasoning-model check only with native approval.',
     runs: 'host',
     args: Type.Object({ provider: Type.Optional(provider.properties.provider) }, { additionalProperties: false }),
     hobkin: true,
@@ -557,7 +557,7 @@ export const COMMANDS = {
   },
   'tiers.read': {
     description:
-      "Read Hobkin's tiers for delegated work from its config.json: the main chat's model, each of fast, mid, high and max as it runs now (its own model and effort, or the setting it follows until it has one), the other models each offers an agent, the child read and write slots with whether each can run, and the tier each of a change review's two roles uses, Reviewer and Quick.",
+      "Read Hobkin's saved specialist team, support for Specialists, and tiers for delegated work: the main chat's model, each of fast, mid, high and max as it runs now (its own model and effort, or the setting it follows until it has one), the other models each offers an agent, the child read and write slots with whether each can run, and the tier each of a change review's two roles uses, Reviewer and Quick.",
     runs: 'host',
     args: nothing,
     hobkin: true,

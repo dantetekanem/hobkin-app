@@ -214,14 +214,22 @@ function TiersForm({ picking, setPicking, layer, setLayer }: TiersFormProps) {
   }, [models, specialistAgy, claudeForAll, draft.lead])
   // The suggestions are kept as they were when the user first changed something, so a list that comes later changes no card under them.
   const [specialistEdits, setSpecialistEdits] = useState<{ from: SpecialistSettings; now: SpecialistSettings } | null>(null)
-  const specialists = specialistEdits?.now ?? savedSpecialists ?? suggested
-  const specialistChange = specialistEdits && specialistsChange(savedSpecialists ?? specialistEdits.from, specialistEdits.now)
-  const byRole = specialists.mode === 'specialists'
   // Agents can be started by specialty only with a delegation package that knows how. Without one the switch leads back to the tiers only.
   const supported = useTiers((state) => state.specialistsSupported)
   const currentRouting = !hasHost || hostTiersSource?.identity === hostIdentity
   const canUseSpecialists = !hasHost || (currentRouting && supported === true)
-  const setSpecialists = (now: SpecialistSettings) => setSpecialistEdits({ from: specialistEdits?.from ?? specialists, now })
+  // First-run setup opens the same unsaved draft as choosing Specialists here. Until the first edit,
+  // suggestions can still pick up a connected account that finished loading while the dialog opened.
+  const preview = focus === 'specialists' && canUseSpecialists && !savedSpecialists && hostTiersSource?.hasLead
+  const setupSource = useRef(preview ? hostTiersSource : null).current
+  useLayoutEffect(() => {
+    if (setupSource && (!preview || hostTiersSource !== setupSource)) useTiers.getState().closeTiers()
+  }, [setupSource, preview, hostTiersSource])
+  const baseline = savedSpecialists ?? specialistEdits?.from ?? suggested
+  const specialists: SpecialistSettings = specialistEdits?.now ?? (preview ? { ...suggested, mode: 'specialists' } : baseline)
+  const specialistChange = specialistEdits || preview ? specialistsChange(baseline, specialists) : null
+  const byRole = specialists.mode === 'specialists'
+  const setSpecialists = (now: SpecialistSettings) => setSpecialistEdits({ from: baseline, now })
   const changed =
     offerChange !== null ||
     specialistChange !== null ||
@@ -245,7 +253,7 @@ function TiersForm({ picking, setPicking, layer, setLayer }: TiersFormProps) {
   // taken off it go to the host's Claude Code settings. When the host refuses any, its reason shows here and the window
   // stays open on the draft.
   const apply = async () => {
-    if (applying || picking || layer) return
+    if (applying || picking || layer || (setupSource && useTiers.getState().source !== setupSource)) return
     observation.current = null
     setProblem(null)
     if (!hasHost) return applyTiers(draft, review, offerChange, specialistChange ?? undefined)

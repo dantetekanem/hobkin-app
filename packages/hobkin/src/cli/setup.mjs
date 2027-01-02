@@ -5,6 +5,9 @@ import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { loadConfig } from './config.mjs';
+import { readLiveHomeLock } from './home-lock.mjs';
+import { readTeamsSettingsSnapshot } from './teams-tiers.mjs';
+import { storedSpecialists } from './agent-choices/specialist-settings.mjs';
 import { parseLauncherModels, piCommand, piEnvironment } from './launcher.mjs';
 import { PI_VERSION, piSdkVersion as installedPiSdk } from './pi-installation.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
@@ -288,6 +291,21 @@ async function tlcRow(proofTools, root) {
   return ready('tlc', `TLC ${TLA2TOOLS.version} on Java ${java.version}. ${TLC_ADDS}${proofs}`);
 }
 
+// Only a running host identifies the Teams settings that belong to this home. Saved mode is
+// not proof that the selected extension supports it; the Models window checks that before Apply.
+function routingRows(root) {
+  const owner = readLiveHomeLock(join(root, 'runtime'))?.teamsHome;
+  if (typeof owner !== 'string' || !owner) return [];
+  const { settings, problem } = readTeamsSettingsSnapshot(owner);
+  const team = storedSpecialists(settings);
+  const name = 'Agent routing';
+  if (problem || (settings?.specialists !== undefined && !team)) {
+    return [optional(name, 'Could not verify the saved team.', 'Check pi-extended-teams settings before changing routing.')];
+  }
+  if (team) return [ready(name, team.mode === 'specialists' ? 'Specialists selected. Four tiers retained.' : 'Four tiers selected. Specialist choices retained.')];
+  return [ready(name, 'Four tiers by default.', 'To choose models and effort by task, open Settings → Models → Specialists. A compatible pi-extended-teams is required.')];
+}
+
 const grouped = (rows, group) => rows.map(item => ({ ...item, group }));
 
 /** Reads only, so it is safe at any time, on a home that does not exist yet too. */
@@ -323,6 +341,7 @@ export async function setupChecks(root, {
       schedulesRow(home),
     ]),
     Promise.all([
+      ...routingRows(root),
       qmdRow(ask),
       tlcRow(proofTools, root),
     ]),

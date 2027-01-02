@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { ProviderAccess } from '#shared/protocol/models.ts'
 import { pickFirstModels } from '#shared/tiers/first-models.ts'
+import type { ProfileRouting } from '#shared/tiers/profiles.ts'
 import type { HostState } from '@/lib/host/state.ts'
 import { useHost } from '@/lib/host/index.ts'
 
@@ -43,7 +44,14 @@ export function showWelcome(first: boolean, unavailable: boolean, cards: number,
 /** A normal editable question. Never interpolate a launch command or a provider's free-form label. */
 const question = (forWhom: string) => `Compare Light, Balanced and Heavy for ${forWhom}. Which setup fits me best, and why?`
 export const SETUP_PROMPT = question('me')
-export function setupQuestion({ account }: Visit) {
+export function setupQuestion({ account }: Visit, routing?: ProfileRouting) {
+  const comparison = accountQuestion(account)
+  if (routing === 'available') return `${comparison} Should I keep four tiers or set up Specialists? Suggest a lead, models and effort levels. Don’t change anything yet.`
+  if (routing === 'active') return `${comparison} Keep my existing specialists.`
+  return comparison
+}
+
+function accountQuestion(account: Account | undefined) {
   if (!account || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(account.id)) return SETUP_PROMPT
   const { id, connectedBy } = account
   if (id === 'openai-codex' && connectedBy === 'sign-in') return question('my ChatGPT subscription')

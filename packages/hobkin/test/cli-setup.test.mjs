@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { piCommand } from '../src/cli/launcher.mjs';
 import { initialize } from '../src/cli/config.mjs';
+import { lockHome } from '../src/cli/home-lock.mjs';
+import { teamsSettingsFile } from '../src/cli/teams-tiers.mjs';
 import { failureLine, main } from '../src/cli/main.mjs';
 import { askWith, formatSetup, ghState, gitState, setupChecks, setupGuide } from '../src/cli/setup.mjs';
 
@@ -116,6 +118,37 @@ test('a ready machine reads as ok, and setup only asks tools about themselves', 
     'pi --version',
     'qmd --version',
   ]);
+});
+
+test('setup reports only the live home’s saved routing and never changes it or prints private role names', async t => {
+  const root = home(t);
+  const owner = emptyHome(t);
+  const runtime = join(root, 'runtime');
+  mkdirSync(runtime, { recursive: true });
+  assert.equal((await checks(root))['Agent routing'], undefined);
+  const release = await lockHome(runtime, { teamsHome: owner });
+  t.after(() => release());
+  const file = teamsSettingsFile(owner);
+  const defaults = (await checks(root))['Agent routing'];
+  assert.equal(defaults.group, 'optional');
+  assert.match(defaults.detail, /four tiers/i);
+  assert.match(defaults.fix, /Settings.*Models.*Specialists/);
+  assert.ok(!existsSync(file));
+  mkdirSync(join(owner, '.pi', 'agent', 'pi-extended-teams'), { recursive: true });
+  const lead = { id: 'lead', label: 'Private lead', models: [{ model: 'openai/sol', thinking: 'medium', name: 'sol' }] };
+  for (const mode of ['specialists', 'tiers']) {
+    const raw = JSON.stringify({ specialists: { mode, balance: false, roles: [lead] } });
+    writeFileSync(file, raw);
+    const routing = (await checks(root))['Agent routing'];
+    assert.equal(routing.state, 'ok');
+    assert.match(routing.detail, mode === 'specialists' ? /specialists/i : /four tiers/i);
+    assert.equal(routing.fix, null);
+    assert.ok(!JSON.stringify(routing).includes('Private lead'));
+    assert.equal(readFileSync(file, 'utf8'), raw);
+  }
+  writeFileSync(file, '{');
+  assert.equal((await checks(root))['Agent routing'].state, 'optional');
+  assert.equal(readFileSync(file, 'utf8'), '{');
 });
 
 test('Pi: missing, on the pinned version, or on another version', async t => {

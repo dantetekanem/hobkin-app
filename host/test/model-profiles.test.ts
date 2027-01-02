@@ -3,13 +3,22 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import type { ModelChoice, ModelsState, ProviderAccess } from '#shared/protocol/models.ts'
-import { profileOptions } from '#shared/tiers/profiles.ts'
+import { profileOptions, profileRouting } from '#shared/tiers/profiles.ts'
 import { compareProfiles, checkCatalog, type ProfileReview } from '../src/model-profiles.ts'
 import { createClientTool } from '../src/client-tool.ts'
 import { confirmationSheet } from '../src/confirm-sheet.ts'
 import { Questions } from '../src/questions.ts'
 import { whyNotUsable } from '../src/main-model.ts'
 import type { PiModel } from '../src/pi.ts'
+
+test('setup advice distinguishes a new team from a saved choice without sharing custom names or models', () => {
+  const team = { balance: false, roles: [{ id: 'books', label: 'Private role', models: [] }] }
+  assert.equal(profileRouting({}), 'unsupported')
+  assert.equal(profileRouting({ specialistsSupported: false, specialists: { ...team, mode: 'specialists' } }), 'unsupported')
+  assert.equal(profileRouting({ specialistsSupported: true }), 'available')
+  assert.equal(profileRouting({ specialistsSupported: true, specialists: { ...team, mode: 'specialists' } }), 'active')
+  assert.equal(profileRouting({ specialistsSupported: true, specialists: { ...team, mode: 'tiers' } }), 'tiers')
+})
 
 const key: ProviderAccess = { id: 'openai', name: 'OpenAI', connected: true, connectedBy: 'key',
   apiKey: { label: 'Key', env: ['NEVER_IN_A_REVIEW'] }, signIn: { label: 'Subscription', subscription: true }, defaultModel: 'gpt-6-sol' }

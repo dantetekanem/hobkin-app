@@ -15,6 +15,9 @@ import { screenCapturesOf, useScreenCaptures } from '@/features/voice/screen-cap
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { hostStore, useHost } from '@/lib/host/index.ts'
 import { setupQuestion, useFirstVisit, useSetupOffer, welcomeStillFits } from '@/features/onboarding/welcome.ts'
+import { tierSource } from '@/features/tiers/host-tiers.ts'
+import { useTiers } from '@/features/tiers/store.ts'
+import { profileRouting } from '#shared/tiers/profiles.ts'
 import { quotesOf, useQuotes } from '@/features/selection/quotes.ts'
 import { launchBlogIllustration } from '@/lib/host/client.ts'
 import { isBlogIllustrationCommand } from '#shared/protocol/blog-illustration.ts'
@@ -131,6 +134,9 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   const report = useReportReply((reply) => reply.report)
   const dropReport = useReportReply((reply) => reply.clear)
   const welcome = useSetupOffer()
+  const setupRouting = (tiers: ReturnType<typeof useTiers.getState>) =>
+    welcome && tiers.source?.hasLead && tiers.source.identity === tierSource(welcome) ? profileRouting(tiers) : undefined
+  const routing = useTiers(setupRouting)
   const quoted = useQuotes(state => quotesOf(state, 'main').length > 0)
   const freeToSuggest = ready && !turnRunning && !sent.length && !text && !attachments.length && !report && !quoted
     && !dictating && !audioBusy && !audio.ready && !screenCaptures.length
@@ -140,7 +146,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
     useFirstVisit.setState(null, true)
     input.current?.focus({ preventScroll: true })
   }
-  const takeSuggestion = () => {
+  const takeSuggestion = (action: 'ask' | 'configure') => {
     // A reply, a reconnect or an edit may have arrived since the button was drawn.
     const host = hostStore.getState()
     const { draft, outbox } = useChat.getState()
@@ -151,7 +157,13 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
     const note = audioNoteState('main')
     const mic = useDictation.getState()
     if (note.ready || note.recording || note.sending || (mic.target === 'main' && mic.phase !== 'idle')) return
-    change({ type: 'typed', text: setupQuestion(welcome) })
+    const tiers = useTiers.getState()
+    if (tiers.open || setupRouting(tiers) !== routing) return
+    if (action === 'configure') {
+      if (routing === 'available') tiers.openTiers('specialists')
+      return
+    }
+    change({ type: 'typed', text: setupQuestion(welcome, routing) })
     dismissSuggestion()
   }
 
@@ -309,11 +321,19 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
     <div className="mx-auto w-full max-w-[672px] shrink-0 pb-2">
       {welcome && freeToSuggest && (
         <div className="mx-3 mb-2 flex items-start gap-1">
-          <button type="button" data-setup-suggestion="" onClick={takeSuggestion}
-            className="min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 py-2 text-left text-[13px] leading-snug hover:bg-accent">
-            <span className="mb-1 block text-xs text-muted-foreground">Try asking · Edit before sending</span>
-            {setupQuestion(welcome)}
-          </button>
+          <div className="min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-surface text-[13px] leading-snug">
+            <button type="button" data-setup-suggestion="" onClick={() => takeSuggestion('ask')}
+              className="w-full px-3 py-2 text-left hover:bg-accent">
+              <span className="mb-1 block text-xs text-muted-foreground">Try asking · Edit before sending</span>
+              {setupQuestion(welcome, routing)}
+            </button>
+            {routing === 'available' && (
+              <button type="button" data-setup-specialists="" onClick={() => takeSuggestion('configure')}
+                className="w-full border-t border-border px-3 py-2 text-left font-medium hover:bg-accent">
+                Set up specialists <span className="ml-1 font-normal text-muted-foreground">Review models and effort before applying</span>
+              </button>
+            )}
+          </div>
           <button type="button" aria-label="Dismiss suggestion" onClick={dismissSuggestion}
             className="rounded-full p-2 text-muted-foreground hover:bg-accent">
             <X size={15} />
