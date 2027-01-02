@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Settings stays open when Pi is missing or you need to sign in. Reconnect your existing accounts without reinstalling Hobkin.
+- Hobkin checks for new versions in the background, but asks before it downloads or installs one. Choose **Update** or **Not now**.
+
 ## 0.8.1 Beta — 2027-01-01
 
 - Choose a model and effort for each specialist on your team. Setup can suggest a team, and new installations use Teams 2.10.1.

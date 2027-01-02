@@ -16,7 +16,7 @@ Hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and u
 
 [Download Hobkin 0.8.1 Beta for Apple silicon](https://github.com/dantetekanem/hobkin-app/releases/download/v0.8.1/hobkin-macos-arm-0.8.1.dmg)
 
-Hobkin is in beta until 1.0. The download and automatic updates use the same release.
+Hobkin is in beta until 1.0. The download and in-app update check use the same release.
 
 Open the `.dmg`, drag **Hobkin** into **Applications**, and launch it.
 
@@ -83,13 +83,19 @@ The command builds committed HEAD, checks the locally signed installer, and open
 
 ### Updates
 
-**Official releases and local QA:** Hobkin checks GitHub once about 15 seconds after launch, then two hours after each completed check. It sleeps between checks. It verifies and installs the signed app in the background. Choose **Restart** when you’re ready. You don’t need Git, a GitHub account, or another DMG.
+**Official releases and local QA:** Hobkin checks GitHub for a version number about 15 seconds after launch, then two hours after each completed check. It sleeps between checks. When a newer version is available, Hobkin asks **New version released, update?** Only **Update** downloads, verifies and installs that version. Choose **Restart** when you’re ready.
 
-**Settings → Privacy & System → Check for Updates** runs the same check right away or joins one in progress. An unavailable feed is not confirmation that your copy is up to date.
+**Not now** dismisses that version. To reconsider, use **Settings → Privacy & System → Check for Updates**. This checks right away or joins a check in progress. Checking never authorizes installation.
 
-A QA build older than the current release upgrades in place. It does not create or publish an update.
+**Older copies:** The published 0.8.0 and 0.8.1 apps still install updates in the background. The prompt applies only once you’re running a build that includes it.
+
+**Local QA** can upgrade in place to a newer official release. It does not create or publish an update.
 
 **Running from Git:** When the window says “New version available”, press **Update**. An agent updates your checkout and installs its packages. Hobkin restarts once nothing is running. If your copy is on another branch or has changes of its own, the agent asks before touching them.
+
+### Reconnect after an upgrade
+
+In builds with Pi recovery, open **Settings → Models & Providers → Models → Check Pi**. Choose **Look again** if Pi is already on your Mac. If Hobkin can’t find it, **Install Pi for Hobkin** adds a private copy and checks your existing accounts. You don’t need to reinstall Hobkin.
 
 ## Edit window preferences as JSON
 
