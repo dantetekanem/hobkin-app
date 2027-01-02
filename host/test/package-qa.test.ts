@@ -31,19 +31,21 @@ test('local packaging passes a small environment and cannot request production u
   }
 })
 
-test('QA keeps the release layout but never ships a production updater endpoint', () => {
+test('QA uses the release feed and verification key with a manual-only worker, not a publishable archive', () => {
   const source = join(import.meta.dirname, '../..')
   const base = ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config']
   const target = ['--target', 'aarch64-apple-darwin']
   assert.deepEqual(tauriArguments(source, 'aarch64-apple-darwin', 'release'), [...base, 'scripts/package/tauri.release.conf.json', ...target])
   const args = tauriArguments(source, 'aarch64-apple-darwin', 'qa')
   const config = args[base.length]!
-  assert.deepEqual(args, [...base, config, '--ci', ...target, '--', '--offline', '--locked'])
+  assert.deepEqual(args, [...base, config, '--features', 'qa-manual-updates', '--ci', ...target, '--', '--offline', '--locked'])
   const qa = JSON.parse(config)
   assert.deepEqual(qa.app, release.app)
   assert.deepEqual(qa.bundle, { ...release.bundle, createUpdaterArtifacts: false })
-  assert.equal(qa.plugins?.updater, undefined)
-  assert.ok(!config.includes(release.plugins.updater.endpoints[0]!))
+  assert.deepEqual(qa.plugins.updater, release.plugins.updater)
+  assert.equal(qa.plugins.updater.requireSignedVersion, true)
+  assert.ok(qa.plugins.updater.pubkey)
+  assert.equal(qa.plugins.updater.endpoints.length, 1)
 })
 
 test('a QA stage must contain both archives from the pinned commit and the expected build', () => {

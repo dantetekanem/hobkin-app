@@ -385,13 +385,10 @@ export function tauriArguments(source: string, triple: string, kind: BuildMode['
   const file = 'scripts/package/tauri.release.conf.json'
   if (kind === 'release') return [...args, file, '--target', triple]
 
-  // Disabling archive generation alone leaves the production feed embedded in the QA app.
-  // Take the pinned export's layout and resources, never its updater.
-  const qa: { bundle: { createUpdaterArtifacts: boolean }; plugins?: { updater?: unknown } } =
-    JSON.parse(readFileSync(join(source, file), 'utf8'))
-  delete qa.plugins?.updater
+  // QA consumes signed releases on request, but never produces an update or starts a timer.
+  const qa: { bundle: { createUpdaterArtifacts: boolean } } = JSON.parse(readFileSync(join(source, file), 'utf8'))
   qa.bundle.createUpdaterArtifacts = false
-  return [...args, JSON.stringify(qa), '--ci', '--target', triple, '--', '--offline', '--locked']
+  return [...args, JSON.stringify(qa), '--features', 'qa-manual-updates', '--ci', '--target', triple, '--', '--offline', '--locked']
 }
 
 /** Shared packaging ends at the signed app. The release caller alone can open, notarize or publish it. */

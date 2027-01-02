@@ -1,36 +1,36 @@
 ---- MODULE NativeInstalledUpdate ----
 \* models: src-tauri/src/updates.rs, ui/src/features/update/watch.ts, ui/src/features/update/release.ts, scripts/package/build.ts
-\* words: A timer and Settings share one native worker. A reply can arrive after the install event, but cannot undo it.
+\* words: QA waits for Settings. Only a release can also trigger the same updater worker on a timer.
 EXTENDS TLAPS
 
-\* eligible means a non-debug build with updater settings and a registered plugin.
+\* Eligible triggers: none in development or without a plugin, manual in QA, both in a release.
 \* jobs records which trigger started an outstanding check, not the number of people
 \* waiting on it. Track one manual caller; other listeners get the same result.
 VARIABLES eligible, phase, jobs, caller, reply, view, installed, ready, restarted
 vars == <<eligible, phase, jobs, caller, reply, view, installed, ready, restarted>>
 Active == phase \in {"check", "download", "publish"}
-Init == /\ eligible \in BOOLEAN /\ phase = "startup" /\ jobs = {}
+Init == /\ eligible \in {{}, {"manual"}, {"manual", "timer"}} /\ phase = "startup" /\ jobs = {}
         /\ caller = FALSE /\ reply = "none" /\ view = "idle"
         /\ installed = FALSE /\ ready = FALSE /\ restarted = FALSE
 
-\* code: src-tauri/src/updates.rs:107
-Disable == /\ phase = "startup" /\ ~eligible /\ phase' = "disabled"
+\* code: src-tauri/src/updates.rs:116
+Disable == /\ phase = "startup" /\ eligible = {} /\ phase' = "disabled"
            /\ UNCHANGED <<eligible, jobs, caller, reply, view, installed, ready, restarted>>
-\* code: src-tauri/src/updates.rs:114
-Start == /\ phase = "startup" /\ eligible /\ phase' = "wait"
+\* code: src-tauri/src/updates.rs:123
+Start == /\ phase = "startup" /\ eligible # {} /\ phase' = "wait"
          /\ UNCHANGED <<eligible, jobs, caller, reply, view, installed, ready, restarted>>
-\* code: src-tauri/src/updates.rs:79
-Timer == /\ phase = "wait" /\ phase' = "check" /\ jobs' = jobs \cup {"timer"}
+\* code: src-tauri/src/updates.rs:88
+Timer == /\ "timer" \in eligible /\ phase = "wait" /\ phase' = "check" /\ jobs' = jobs \cup {"timer"}
          /\ UNCHANGED <<eligible, caller, reply, view, installed, ready, restarted>>
 CanAsk == ~caller /\ reply = "none" /\ view # "ready"
-\* code: src-tauri/src/updates.rs:59
+\* code: src-tauri/src/updates.rs:63
 Manual == /\ phase = "wait" /\ CanAsk /\ phase' = "check"
           /\ jobs' = jobs \cup {"manual"} /\ caller' = TRUE /\ view' = "checking"
           /\ UNCHANGED <<eligible, reply, installed, ready, restarted>>
-\* code: src-tauri/src/updates.rs:67
+\* code: src-tauri/src/updates.rs:71
 Join == /\ Active /\ CanAsk /\ caller' = TRUE /\ view' = "checking"
         /\ UNCHANGED <<eligible, phase, jobs, reply, installed, ready, restarted>>
-\* code: src-tauri/src/updates.rs:165
+\* code: src-tauri/src/updates.rs:174
 Found == /\ phase = "check" /\ phase' = "download"
          /\ UNCHANGED <<eligible, jobs, caller, reply, view, installed, ready, restarted>>
 
@@ -42,15 +42,15 @@ Finish(result) ==
     /\ reply' = IF caller THEN result ELSE reply
     /\ UNCHANGED <<eligible, view, installed, restarted>>
 
-\* code: src-tauri/src/updates.rs:161
+\* code: src-tauri/src/updates.rs:169
 NoUpdate == phase = "check" /\ Finish("current")
-\* code: src-tauri/src/updates.rs:121
+\* code: src-tauri/src/updates.rs:130
 Fail == phase \in {"check", "download"} /\ Finish("failed")
 \* The download, signature check and speech-protected install all succeeded.
-\* code: src-tauri/src/updates.rs:169
+\* code: src-tauri/src/updates.rs:178
 Install == /\ phase = "download" /\ phase' = "publish" /\ installed' = TRUE
            /\ UNCHANGED <<eligible, jobs, caller, reply, view, ready, restarted>>
-\* code: src-tauri/src/updates.rs:93
+\* code: src-tauri/src/updates.rs:102
 Publish == phase = "publish" /\ Finish("ready")
 
 \* The event, late status or a check after installation reads the same retained version.
@@ -62,35 +62,36 @@ Receive == /\ reply # "none" /\ reply' = "none"
            /\ view' = IF view = "checking" THEN reply ELSE view
            /\ UNCHANGED <<eligible, phase, jobs, caller, installed, ready, restarted>>
 \* The independent audio and draft holds can delay this step (SpeechUpdateHold).
-\* code: src-tauri/src/updates.rs:210
+\* code: src-tauri/src/updates.rs:219
 Restart == /\ view = "ready" /\ ready /\ restarted' = TRUE
            /\ UNCHANGED <<eligible, phase, jobs, caller, reply, view, installed, ready>>
 
 Next == Disable \/ Start \/ Timer \/ Manual \/ Join \/ Found \/ NoUpdate
         \/ Fail \/ Install \/ Publish \/ Observe \/ Receive \/ Restart
 Spec == Init /\ [][Next]_vars
-TypeOK == /\ eligible \in BOOLEAN /\ installed \in BOOLEAN /\ ready \in BOOLEAN
+TypeOK == /\ eligible \in {{}, {"manual"}, {"manual", "timer"}} /\ installed \in BOOLEAN /\ ready \in BOOLEAN
           /\ restarted \in BOOLEAN /\ caller \in BOOLEAN
           /\ phase \in {"startup", "disabled", "wait", "check", "download", "publish", "done"}
           /\ reply \in {"none", "current", "failed", "ready"}
           /\ view \in {"idle", "checking", "current", "failed", "ready"}
-ReleaseOnly == ~eligible => phase \in {"startup", "disabled"}
+ConfiguredOnly == eligible = {} => phase \in {"startup", "disabled"}
+AllowedTrigger == jobs \subseteq eligible
 OneWorker == IF Active THEN jobs \in {{"manual"}, {"timer"}} ELSE jobs = {}
 SharedAttempt == caller => Active /\ reply = "none" /\ view = "checking"
 ReadyOnlyInstalled == ready <=> phase = "done"
 NoRepeatedInstall == installed <=> phase \in {"publish", "done"}
 RetainReady == (view = "ready" \/ reply = "ready" \/ restarted) => ready
-Inv == TypeOK /\ ReleaseOnly /\ OneWorker /\ SharedAttempt /\ ReadyOnlyInstalled
+Inv == TypeOK /\ ConfiguredOnly /\ AllowedTrigger /\ OneWorker /\ SharedAttempt /\ ReadyOnlyInstalled
        /\ NoRepeatedInstall /\ RetainReady
 
 THEOREM Initial == Init => Inv
-BY DEF Init, Inv, TypeOK, ReleaseOnly, OneWorker, Active, SharedAttempt,
+BY DEF Init, Inv, TypeOK, ConfiguredOnly, AllowedTrigger, OneWorker, Active, SharedAttempt,
        ReadyOnlyInstalled, NoRepeatedInstall, RetainReady
 
 THEOREM Preserve == Inv /\ [Next]_vars => Inv'
 <1> SUFFICES ASSUME Inv, [Next]_vars PROVE Inv'
   OBVIOUS
-<1> USE DEF Inv, TypeOK, ReleaseOnly, OneWorker, Active, SharedAttempt,
+<1> USE DEF Inv, TypeOK, ConfiguredOnly, AllowedTrigger, OneWorker, Active, SharedAttempt,
             ReadyOnlyInstalled, NoRepeatedInstall, RetainReady
 <1>1. CASE Disable
   BY <1>1 DEF Disable

@@ -3,7 +3,7 @@ import { checkForUpdates, restartForUpdate, useReleaseUpdate } from '@/features/
 import { appVersion } from '@/lib/build-version.ts'
 
 const descriptions = {
-  idle: 'Hobkin checks for updates automatically.',
+  idle: 'Checking installs the latest signed release if it’s newer. You choose when to restart.',
   checking: 'You can leave Settings while Hobkin checks and installs any update.',
   current: 'Hobkin is up to date.',
 }
