@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, symlinkSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { initialize, updateConfig } from 'hobkin/src/cli/config.mjs'
+import { piCliPath } from 'hobkin/src/cli/pi-installation.mjs'
+import type { PiSetup } from '#shared/protocol/setup.ts'
+import { DesktopPi } from '../src/pi/desktop.ts'
+import { privatePiInstaller, privatePiProject } from '../src/pi/private.ts'
+import { withEnvironment } from './pi-folder.ts'
 import type { FirstModels } from '#shared/tiers/first-models.ts'
 import { profileOptions } from '#shared/tiers/profiles.ts'
 import { compareProfiles, checkCatalog } from '../src/model-profiles.ts'
-import { Client, fakeModelAccess, fakeModelServer, hostFor, piFolderFor, temporaryDirectory } from './support.ts'
+import { afterTest, Client, fakeModelAccess, fakeModelServer, hostFor, piFolderFor, temporaryDirectory } from './support.ts'
 
 // Pi reads keys from the environment. This file runs in a process of its own, so taking them out here touches nothing else.
 for (const name of Object.keys(process.env)) {
@@ -21,6 +28,46 @@ globalThis.fetch = async (input, init) => {
   if (url.hostname !== '127.0.0.1') throw Error(`This test reaches nothing but this machine, not ${url.origin}.`)
   return realFetch(input, init)
 }
+
+test('an upgrade without bundled Pi can reconnect the saved model in place after one explicit install', { timeout: 20000 }, async t => {
+  const home = temporaryDirectory(t)
+  const root = join(home, '.hobkin')
+  const server = await fakeModelServer(t, request => ({ text: `Back on ${request.model}.` }))
+  const agent = piFolderFor(t, server.baseUrl)
+  withEnvironment(t, { HOME: home, PI_CODING_AGENT_DIR: agent, HOBKIN_PI_HOME: privatePiProject(root) })
+  initialize(root, { cwd: root })
+  const config = updateConfig(root, current => ({ ...current, main: { ...current.main, model: 'deepseek/deepseek-v4-pro', effort: 'high' } }))
+  const auth = readFileSync(join(agent, 'auth.json'))
+  let installs = 0
+  const desktopPi = new DesktopPi({ root, find: () => null, local: () => piCliPath() ? 'private' : null })
+  const installPi = privatePiInstaller(root, async (_bun, _args, stage) => {
+    installs++
+    // Use the pinned SDK and CLI already in the checkout. No network, npm or global Pi.
+    const runtime = dirname(fileURLToPath(import.meta.resolve('hobkin/package.json')))
+    symlinkSync(join(runtime, 'node_modules'), join(stage, 'node_modules'), 'dir')
+  })
+  const host = await hostFor(t, { root, live: true, desktopPi, installPi, openUrl: () => assert.fail('unexpected login') })
+  const client = await Client.connect(host)
+  afterTest(t, () => client.close())
+  const view = await client.until(v => v.signIn?.status === 'signed-out', 'the signed-out Mac')
+  assert.deepEqual(view.models, { providers: [], models: [], piMissing: true })
+  await client.run('models.update')
+  assert.equal(client.view.models?.piMissing, true)
+  assert.equal(installs, 0)
+  const installed = await client.run<PiSetup>('setup.install-pi')
+  assert.equal(installed.source, 'private')
+  assert.equal(installed.matches, true)
+  await client.live()
+  assert.equal(client.view.signIn?.status, 'signed-in')
+  assert.equal(client.view.models?.piMissing, undefined)
+  assert.equal(installs, 1)
+  assert.deepEqual(await client.run('tiers.first', { provider: 'deepseek' }), { set: false, why: 'chosen' })
+  await client.run('conversation.send', { text: 'hello' })
+  await client.until(v => v.messages.some(m => m.role === 'assistant' && m.content === 'Back on deepseek-v4-pro.'), 'a reply on the old model')
+  assert.deepEqual(server.requests.map(r => r.model), ['deepseek-v4-pro'])
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8')).main, config.main)
+  assert.ok(readFileSync(join(agent, 'auth.json')).equals(auth), 'the existing account stayed untouched')
+})
 
 test("on a new home the setup's account step sets Hobkin's model and tiers from the account once, and the first chat runs on them", async (t) => {
   const server = await fakeModelServer(t, (request) => ({ text: `Reply from ${request.model}.` }))

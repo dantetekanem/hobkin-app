@@ -44,6 +44,8 @@ export interface ModelChoice {
 export interface ModelsState {
   providers: ProviderAccess[]
   models: ModelChoice[]
+  /** Desktop discovery found neither a Pi command nor a local copy. An empty catalog alone never authorizes an install. */
+  piMissing?: true
 }
 
 /**

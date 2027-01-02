@@ -153,8 +153,12 @@ export async function launcherDefaults(state: ModelsState, active: PiModel): Pro
 }
 
 /** A launcher owns the entire catalog and its credentials. Never open or mix in the personal SDK. */
-export function launcherAccess(launcher?: LauncherModels): ModelAccess {
-  const state = (found?: LauncherAnswer | null): ModelsState => ({ providers: found ? [found.account] : [], models: found?.models ?? [] })
+export function launcherAccess(source: LauncherModels | 'blocked' | 'missing'): ModelAccess {
+  const launcher = typeof source === 'string' ? undefined : source
+  const state = (found?: LauncherAnswer | null): ModelsState => ({
+    providers: found ? [found.account] : [], models: found?.models ?? [],
+    ...(source === 'missing' ? { piMissing: true } : {}),
+  })
   const managed = async (): Promise<never> => {
     throw new Unavailable(launcher ? 'This launcher manages its own sign-in.' : 'Check your Pi command in setup first.')
   }

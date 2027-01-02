@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import type { ModelsUpdate } from '#shared/protocol/models.ts'
 import { Button } from '@/components/ui/button.tsx'
-import { runCommand } from '@/lib/host/client.ts'
+import { useView } from '@/app/view-store.ts'
+import { piRecovery } from '@/features/signin/connect.ts'
+import { runCommand, useHost } from '@/lib/host/index.ts'
 
 const SHOWN = 3
 
@@ -20,6 +22,14 @@ export function updateLine(result: ModelsUpdate): string {
 export function UpdateModels() {
   const [state, setState] = useState<{ running: boolean; line: string | null }>({ running: false, line: null })
 
+  // Home hosts the connection screen even when Settings came from Work or another protected screen.
+  const recovery = useHost(host => {
+    if (host.link !== 'open') return null
+    if (host.signIn.status === 'signing-in') return 'Continue sign-in'
+    if (host.signIn.status !== 'signed-out') return null
+    return piRecovery(host) ? 'Check Pi' : 'Connect a model'
+  })
+
   const update = () => {
     if (state.running) return
     setState({ running: true, line: null })
@@ -31,6 +41,7 @@ export function UpdateModels() {
 
   return (
     <div className="flex flex-col gap-1">
+      {recovery && <Button data-stop="" onClick={() => useView.getState().openScreen('home')}>{recovery}</Button>}
       <Button variant="outline" className="w-fit" data-stop="" disabled={state.running} onClick={update}>
         {state.running ? 'Updating models…' : 'Update models'}
       </Button>

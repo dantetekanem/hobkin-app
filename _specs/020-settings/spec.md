@@ -18,6 +18,7 @@ Settings is a screen on the canvas that looks like Hobkin's desk, not a form. Ea
 
 - Audio & Voice offers optional local Hex dictation even with Voice mode off. Search for Hex goes to its install control, not screenshot settings. Checking local files is read-only. Only Install Hex or Retry starts a download. Its percentage, verification and completion are shared with [setup](../025-onboarding/spec.md).
 - Settings opens with Cmd+comma and from a button in the chat's header. It is a canvas screen, so the conversation stays beside it. While it is open it has an item in the screen menu. Closing it, or Escape, returns the canvas to the screen it showed before.
+- Settings and the pages under it remain accessible without Pi, during sign-in and while the first-model note is pending. The Models tile leads back to Pi recovery or account sign-in. Check this Mac's sign-in action opens the connection screen rather than only closing the dialog.
 - The screen is a grid of tiles. A tile has a name, the current value in words, and a scene. Tiles arrive one after another.
 - First tiles:
 

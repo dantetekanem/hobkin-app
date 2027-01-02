@@ -14,9 +14,8 @@ import { SignInScreen } from './SignInScreen.tsx'
  */
 export function useNeedsSignIn(): boolean {
   const screen = useView((view) => view.screen)
-  const needed = useHost((state) => needsSignInCanvas(state, screen))
   const noting = useFirstModelsNote((note) => note.state !== 'idle')
-  return needed || noting
+  return useHost((state) => needsSignInCanvas(state, screen, noting))
 }
 
 interface Box {

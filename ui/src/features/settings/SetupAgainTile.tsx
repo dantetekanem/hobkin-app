@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Rise } from '@/app/Reveal.tsx'
+import { useView } from '@/app/view-store.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { NeedsReview } from '@/features/onboarding/NeedsReview.tsx'
@@ -47,8 +48,10 @@ export function SetupAgainTile() {
           <DialogHeader>
             <DialogTitle>What Hobkin needs</DialogTitle>
           </DialogHeader>
-          {/* Without a model the app shows Connect a model in its canvas, under this dialog. */}
-          <NeedsReview onSignIn={() => setChecking(false)} listClassName="max-h-[60vh]" />
+          <NeedsReview onSignIn={() => {
+            setChecking(false)
+            useView.getState().openScreen('home')
+          }} listClassName="max-h-[60vh]" />
         </DialogContent>
       </Dialog>
     </Rise>

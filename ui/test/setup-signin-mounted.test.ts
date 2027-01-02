@@ -4,12 +4,11 @@ import { createElement, type ComponentProps } from 'react'
 import { mountView, readViews, stillMotion } from './view-draws.ts'
 import { observeSetupSignin } from '../src/app/setup-signin-focus.ts'
 import type { UiDriveObservation } from '../src/app/ui-drive.ts'
-import type { HostState } from '../src/lib/host/state.ts'
+import { canUseModel, type HostState } from '../src/lib/host/state.ts'
 import type { FirstModelsNote } from '../src/features/signin/first-models.ts'
 
 const state:Pick<HostState,'home'|'epoch'|'model'|'link'|'signIn'|'models'>={home:'/fixture',epoch:1,model:'live',link:'open',signIn:{status:'signing-in',provider:'fixture',authUrl:'https://example.invalid/private-code',lines:['private instructions']},models:null}
 let note:FirstModelsNote={state:'idle'}
-let noPi = false
 let setupOpened = 0
 const effects={start:0,answer:0,cancel:0,browser:0,save:0}
 readViews({
@@ -20,7 +19,7 @@ readViews({
   'components/ui/button.tsx':{Button:(props:ComponentProps<'button'>)=>createElement('button',props)},
   'lib/host/index.ts':{
     useHost:(pick:(s:typeof state)=>unknown)=>pick(state),
-    useModels:()=>noPi ? { providers: [], models: [], ready: true } : ({providers:[{id:'fixture',name:'Private account'}],models:[{provider:'fixture',name:'Unused option',id:'unused',thinking:['high']}],ready:true}),
+    useModels:()=>({ ...(state.models ?? {providers:[{id:'fixture',name:'Private account'}],models:[{provider:'fixture',name:'Unused option',id:'unused',thinking:['high']}] }), ready:canUseModel(state) }),
     runCommand:async (name:string)=>{if(name==='signin.start')effects.start++;if(name==='signin.answer')effects.answer++;if(name==='signin.cancel')effects.cancel++},
   },
   'features/signin/first-models.ts':{useFirstModelsNote:(pick:(s:FirstModelsNote)=>unknown)=>pick(note),readFirstModelsNote:()=>{effects.save++}},
@@ -30,10 +29,10 @@ const {SignInScreen}=await import('../src/features/signin/SignInScreen.tsx')
 test('an upgraded home without Pi can reopen setup instead of facing an empty provider list', async () => {
   const before = state.signIn
   state.signIn = { status: 'signed-out' }
-  noPi = true
+  state.models = { providers: [], models: [], piMissing: true }
   const view = await mountView(() => createElement<{ face?: boolean }>(SignInScreen, { face: false }))
   try {
-    const open = view.container.querySelector('button')
+    const open = view.container.querySelectorAll('button').find(button => button.textContent === 'Open setup')
     assert.ok(open)
     assert.equal(setupOpened, 0)
     open.click()
@@ -41,7 +40,7 @@ test('an upgraded home without Pi can reopen setup instead of facing an empty pr
     assert.equal(effects.start, 0)
   } finally {
     state.signIn = before
-    noPi = false
+    state.models = null
     await view.unmount()
   }
 })

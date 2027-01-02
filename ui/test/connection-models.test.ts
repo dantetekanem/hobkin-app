@@ -94,6 +94,21 @@ test('model loss keeps Stop and agent canvases available without allowing a mess
   assert.equal(availability.canStopConversation({ ...state, owner: null }), false)
 })
 
+test('Settings and its subpages remain reachable when an upgrade leaves no Pi or an account needs attention', () => {
+  const state: HostState = {
+    ...initialHostState, link: 'open', home: '/home', models: { models: [], providers: [], piMissing: true }, signIn: { status: 'signed-out' },
+  }
+  assert.equal(availability.needsSignInCanvas(state, 'home'), true)
+  const chat = availabilityOf(state)
+  assert.ok(!chat.ready && chat.reason.includes('Pi'))
+  for (const screen of ['settings', 'extensions', 'integrations', 'skills', 'memory']) {
+    assert.equal(availability.needsSignInCanvas(state, screen), false, screen)
+    assert.equal(availability.needsSignInCanvas({ ...state, signIn: { status: 'signing-in', provider: 'example', lines: [] } }, screen), false)
+    assert.equal(availability.needsSignInCanvas({ ...state, models: MODELS, signIn: { status: 'signed-in' } }, screen, true), false)
+  }
+  assert.equal(availability.needsSignInCanvas({ ...state, models: MODELS, signIn: { status: 'signed-in' } }, 'home', true), true)
+})
+
 test('Stop dispatches without a model and reports a disconnected refusal', { timeout: 2000 }, async (t) => {
   const { useChat } = await import('../src/features/chat/chat-store.ts')
   const { hostStore } = await import('../src/lib/host/client.ts')

@@ -175,7 +175,7 @@ export class SignIn {
   /** Pi's own catalog refresh, then the slice carries the new list. Throws what Pi said when it ran out of time. */
   async updateModels(): Promise<ModelsUpdate> {
     const updated = await (await this.pi()).update()
-    this.models = { providers: updated.providers, models: updated.models }
+    this.models = { providers: updated.providers, models: updated.models, ...(updated.piMissing ? { piMissing: true } : {}) }
     if (!this.attempt) this.settle()
     else this.options.onChange()
     return updated

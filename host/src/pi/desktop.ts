@@ -59,7 +59,8 @@ export class DesktopPi {
   private readonly run: LauncherRun
   private readonly catalog: LauncherModels
   private readonly external: ModelAccess
-  private readonly empty = launcherAccess()
+  private readonly blocked = launcherAccess('blocked')
+  private readonly missing = launcherAccess('missing')
   private readonly personal = retryableAccess(() => {
     this.options.activate?.()
     return piModelAccess({}, config(this.options.root)?.providerExtensions)
@@ -119,8 +120,8 @@ export class DesktopPi {
 
   async access(): Promise<ModelAccess> {
     const checked = await this.select(false)
-    if (checked) return checked.problem ? this.empty : this.external
-    return this.options.local() ? this.personal() : this.empty
+    if (checked) return checked.problem ? this.blocked : this.external
+    return this.options.local() ? this.personal() : this.missing
   }
 
   async read(): Promise<PiSetup> {

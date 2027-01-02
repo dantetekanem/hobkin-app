@@ -203,7 +203,7 @@ test('a live empty Mac offers a private install but never calls it from discover
   assert.equal(status.source, 'missing')
   assert.equal(status.canInstall, true)
   assert.equal(status.installed, false)
-  assert.deepEqual(await client.run('models.list', {}), { providers: [], models: [] })
+  assert.deepEqual(await client.run('models.list', {}), { providers: [], models: [], piMissing: true })
   assert.equal(installs, 0)
   found = true
   assert.equal((await client.command('setup.install-pi', {})).ok, false)
@@ -212,4 +212,5 @@ test('a live empty Mac offers a private install but never calls it from discover
   const blocked = await client.run<PiSetup>('setup.pi', {})
   assert.equal(blocked.source, 'path')
   assert.equal(blocked.canInstall, false)
+  assert.deepEqual(await client.run('models.list'), { providers: [], models: [] }, 'a failed launcher is not a missing Pi')
 })

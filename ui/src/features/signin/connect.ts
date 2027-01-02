@@ -58,6 +58,12 @@ export function connectSections({ providers }: ModelsState, routes: readonly Con
 /** The models slice as the host last sent it, or null before it sent one. */
 type Seen = { models: ModelsState | null; signIn?: SignInState }
 
+/** An empty, settled catalog needs attention. Only discovery can distinguish no Pi from a command that failed. */
+export function piRecovery({ models, signIn }: Seen): 'missing' | 'check' | null {
+  if (signIn?.status !== 'signed-out' || !models || models.providers.length || models.models.length) return null
+  return models.piMissing ? 'missing' : 'check'
+}
+
 const fromChat = (signIn?: SignInState) => signIn?.status === 'signing-in' && signIn.chat === true
 
 /** Only a usable route is news. A credential may arrive a snapshot before its models. */
