@@ -133,7 +133,7 @@ export function specialtyBinding(entry, profiles) {
     if (entry.managedEffort === true) return args.length === 2 ? binding : null;
     if (entry.managedEffort !== undefined || args.length !== 4 || args[2] !== '--effort' || args[3] !== binding.effort) return null;
   } else {
-    if (entry.managedEffort !== undefined || !argument(args, '--effort')) return null;
+    if (entry.managedEffort !== undefined || !argument(args, '--effort') || args.some(arg => /^--fallback-model(?:=|$)/.test(arg))) return null;
     for (const flag of ['--model', '--effort']) {
       const flags = args.filter(arg => arg === flag || arg.startsWith(`${flag}=`));
       if (flags.length > 1 || (flags.length && !argument(args, flag))) return null;

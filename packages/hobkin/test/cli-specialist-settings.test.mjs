@@ -77,6 +77,7 @@ test('specialty pins never inherit a user profile fallback, conflicting flag or 
   const { save, root, previous, file, read } = fixture(t);
   const profiles = {
     fallback: { kind: 'claude', args: ['--model', 'opus', '--effort', 'high'], nativeFallback: true },
+    alternate: { kind: 'claude', args: ['--model', 'opus', '--effort', 'high', '--fallback-model=haiku'] },
     implicit: { kind: 'claude', args: ['--model', 'opus'] },
     duplicate: { kind: 'claude', args: ['--model', 'opus', '--effort', 'high', '--effort=low'] },
     noncanonical: { kind: 'agy', args: ['--model=gemini-4-neon', '--effort=xhigh'] },
