@@ -298,7 +298,7 @@ declare module 'hobkin/src/cli/application.mjs' {
      * Resolves when the turn is accepted, not when it ends. During a turn the message steers it, or with `queue: 'follow-up'` waits until
      * the turn would end. `sentAt` is when the user sent it, on the window's clock.
      */
-    send(text: string, report?: unknown, images?: ImageHandle[], timing?: { sentAt?: number; queue?: 'steer' | 'follow-up' }): Promise<{ id: string; queued?: boolean }>
+    send(text: string, report?: unknown, images?: ImageHandle[], timing?: { sentAt?: number; queue?: 'steer' | 'follow-up'; fromPhone?: boolean }): Promise<{ id: string; queued?: boolean }>
     /** Absent in a runtime from before. What waits for the running turn, as the user typed it, taken out of Pi's queue; the turn goes on. */
     dequeue?(): Promise<string[]>
     /** Absent in a runtime from before. Sends Continue as the user's message, only while the last main turn is one the user stopped. */
@@ -452,6 +452,7 @@ declare module 'hobkin/src/cli/paste-image.mjs' {
 }
 
 declare module 'hobkin/src/cli/decisions.mjs' {
+  export const QUESTION_WAIT_MS: number
   /** A question on file. `shown` turns true once it has had its moment on screen. */
   export interface Decision {
     id: string

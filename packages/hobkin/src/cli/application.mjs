@@ -68,7 +68,7 @@ import { templateNews, templateNotice } from './routine-templates.mjs';
 import { cardActionNotice, cardActionsToPost, cardActionsToTell, markCardActionsHeard, markCardActionsPosted, recordCardAction } from './work/card-actions.mjs';
 import { askReminders, inboxNews, inboxNotice, inboxToPost, inboxToTell, markInboxHeard, markInboxPosted } from './inbox.mjs';
 import { clientNotice, clientNoticesToPost, markClientNoticesPosted, mergedClientNotices } from './client-notices.mjs';
-import { finishedLine, foldFinishedLines, withoutWorkNote, workNote } from './work/chat.mjs';
+import { finishedLine, foldFinishedLines, PHONE_NOTE, withoutWorkNote, workNote } from './work/chat.mjs';
 import { WorkDirector } from './work/director.mjs';
 import { workStatus } from './work/commands.mjs';
 import { actOnExactFinished, askAgent, declineItem, deleteItemBranch, fixRisk, markDone, mergeExplicit, mergeItem, openPullRequest, pauseWork, publishItem, requestReview, resumeWork, riskStays, triggerRow } from './work/controls.mjs';
@@ -1358,11 +1358,11 @@ export class HobkinApplication {
 
   // Messages go out in the order they were typed, and one the conversation cannot take yet waits here. During a turn `queue` says how it
   // waits for that turn: `steer`, or `follow-up` once the turn would end.
-  send(text, report, images = [], { sentAt, queue, bound } = {}) {
+  send(text, report, images = [], { sentAt, queue, bound, fromPhone } = {}) {
     // Where the turn's clock starts, read before the message waits its place: the user's Enter when the window said when that was.
     const turn = turnFrom(sentAt);
     this.sending++;
-    const sent = this.outgoing.then(() => this.deliver(text, report, images, turn, queue, bound)).finally(() => { this.sending--; });
+    const sent = this.outgoing.then(() => this.deliver(text, report, images, turn, queue, bound, fromPhone)).finally(() => { this.sending--; });
     this.outgoing = sent.catch(() => {});
     return sent;
   }
@@ -1388,7 +1388,7 @@ export class HobkinApplication {
       report: savedReportPath(this.runtime.directory, id), partialResult: Boolean(run.result.text) };
   }
 
-  async deliver(text, report, images = [], turn, queue, bound) {
+  async deliver(text, report, images = [], turn, queue, bound, fromPhone) {
     if (bound) {
       // Bound native user chat cannot reopen, steer, or wait for another turn. Preserve the exact words.
       bound.check();
@@ -1409,7 +1409,8 @@ export class HobkinApplication {
     const mainStopped = actions.filter(action => action.mainStop);
     const handedOver = inboxToTell(this.runtime.directory, this.now()).filter(({ id }) => !waiting.inbox.has(id));
     const note = workNote({ ...workStatus(this.runtime.directory, this.director.outlook()), sessions, userDid, mainStopped, handed: inboxNews(handedOver) }, this.director.answerCommands());
-    const opening = note === this.workNoteSeen || waiting.notes.has(note) ? '' : note;
+    const update = note === this.workNoteSeen || waiting.notes.has(note) ? '' : note;
+    const opening = fromPhone ? PHONE_NOTE + update : update;
     const learned = this.learner.note(this.runtime.messages());
     // "brief me" brings what a brief is written from, ahead of the words, in the room the work note and the words leave, and Chat shows only the words.
     const room = MAX_MESSAGE_BYTES - Buffer.byteLength(`${opening}${message}`);

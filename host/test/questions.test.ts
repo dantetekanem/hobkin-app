@@ -132,6 +132,29 @@ test("an agent's question keeps its sender and summary and gets no recommendatio
   assert.equal(await asked, undefined)
 })
 
+test('Companion questions expire on the host even when no window responds', { timeout: 1000 }, async t => {
+  const request = { question: QUESTION, choices: CHOICES, inChat: true }
+  const options = { onChange: () => {}, canShow: () => true, typing: () => false }
+  const normal = new Questions(options)
+  t.after(() => normal.close())
+  const pending = normal.ask(request)
+  const shown = normal.current()!
+  assert.equal(shown.expiresAt! - shown.askedAt, 30_000)
+  normal.close()
+  assert.equal(await pending, undefined)
+
+  const host = new Questions({ ...options, maxWaitMs: 10 })
+  t.after(() => host.close())
+  const first = host.ask(request)
+  const stale = host.current()!
+  assert.equal(await first, null, 'timeout means Later, not permission')
+  assert.equal(host.current(), null)
+  const next = host.ask(request)
+  assert.throws(() => host.answer(stale.id, { value: 'promote' }, stale.revision))
+  host.answer(host.current()!.id, { value: 'promote' })
+  assert.equal(await next, 'promote')
+})
+
 test('a question times out to action items and an answer resolves it', async (t) => {
   // Hobkin keeps a question up for 30 seconds. The test does not wait that long.
   const { client, asked, gone, file, waiting } = await questionHost(t, 400)

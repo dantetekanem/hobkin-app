@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { QuestionAnswer, QuestionRequest } from 'hobkin/src/cli/application.mjs'
-import type { Decision } from 'hobkin/src/cli/decisions.mjs'
+import { QUESTION_WAIT_MS, type Decision } from 'hobkin/src/cli/decisions.mjs'
 import {
   cardFacts,
   stepReplyProblem,
@@ -160,7 +160,9 @@ export class Questions {
 
     return new Promise((resolve) => {
       const askedAt = Date.now()
-      const waitMs = request.waitMs ? Math.min(request.waitMs, this.options.maxWaitMs ?? Infinity) : null
+      // Companion may be waiting on a hidden or suspended Mac window. Its timer must run here too.
+      const requested = request.waitMs ?? (request.inChat ? QUESTION_WAIT_MS : null)
+      const waitMs = requested ? Math.min(requested, this.options.maxWaitMs ?? Infinity) : null
       const open: Open = {
         question: {
           id: request.requestId ?? randomUUID(),

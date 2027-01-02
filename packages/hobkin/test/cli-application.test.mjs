@@ -1653,6 +1653,38 @@ test('the live view carries memory size and report attention, and reads reach te
   }
 });
 
+test('Companion sees the iPhone source on each phone message, not in chat or on the next Mac turn', async t => {
+  const h = fixture(t);
+  const app = await h.openApp({ intervalMs: 60000 });
+  const main = app.runtime.main;
+  const control = h.fake.controls.get(main.sessionId);
+  control.gate = Promise.withResolvers();
+  t.after(async () => { control.gate.resolve(); await app.close(); });
+  const phone = { fromPhone: true };
+  const report = { id: 'phone-report', title: 'A report', body: 'Details', at: '2026-10-30T15:01:00Z' };
+  await app.send('First', report, [], phone);
+  const first = app.runtime.messages().find(message => message.role === 'user').content;
+  assert.match(first, /iPhone.*ask_question/);
+  assert.match(first, /First$/);
+  const shown = (await app.refresh()).messages.find(message => message.role === 'user');
+  assert.equal(shown.content, 'First');
+  assert.equal(shown.about, 'A report');
+
+  const queued = [];
+  main.steer = async text => { queued.push(text); };
+  main.clearQueue = async () => ({ steering: queued, followUp: [] });
+  main.isStreaming = true;
+  assert.equal((await app.send('Second', undefined, [], phone)).queued, true);
+  assert.match(queued[0], /iPhone.*ask_question/);
+  assert.deepEqual(await app.dequeue(), ['Second']);
+  main.isStreaming = false;
+  control.gate.resolve();
+  await app.runtime.idle();
+  await app.send('On the Mac');
+  await app.runtime.idle();
+  assert.doesNotMatch(app.runtime.messages().findLast(message => message.role === 'user').content, /iPhone/);
+});
+
 test('a message about a report gives the model the report and shows the chat only what was typed', async t => {
   const h = fixture(t);
   const app = await h.openApp();

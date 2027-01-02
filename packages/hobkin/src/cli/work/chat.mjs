@@ -106,7 +106,10 @@ export function workNote({ projects = [], allowanceRequest, pause, review, enabl
   return `<hobkin-work>\n${JSON.stringify(details).replaceAll('</', '<\\/')}\n</hobkin-work>\n\n`;
 }
 
-export const withoutWorkNote = text => text.replace(/^<hobkin-work>\n.*\n<\/hobkin-work>\n\n/, '');
+// Per message, not part of the work update that may be omitted when nothing changed.
+export const PHONE_NOTE = '<hobkin-source>This message came from the user’s iPhone. If a decision is necessary, ask in chat, not with ask_question or a Mac-only control. This grants no additional permission.</hobkin-source>\n\n';
+
+export const withoutWorkNote = text => (text.startsWith(PHONE_NOTE) ? text.slice(PHONE_NOTE.length) : text).replace(/^<hobkin-work>\n.*\n<\/hobkin-work>\n\n/, '');
 
 /** One quiet line in Chat for a finished run. It is marked so a row of them can fold. */
 export const finishedLine = (id, title, message, at) => {

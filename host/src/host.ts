@@ -1573,9 +1573,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     return { ...comparison, current: { lead: settings.lead, tiers: settings.tiers }, routing: profileRouting(settings) }
   }
   const previews = new PreviewReader()
-  const handlers: HostHandlers = {
-    ...appStateHandlers({ root, owner, revision: () => sync.revision() }),
-    'conversation.send': async ({ text, images = [], screenCaptures = [], report, review, item, during, sentAt }) => {
+  // Only the paired phone's delivery path can set the origin, never the message or desktop command arguments.
+  const conversationSender = (fromPhone: boolean): NonNullable<HostHandlers['conversation.send']> =>
+    async ({ text, images = [], screenCaptures = [], report, review, item, during, sentAt }) => {
       const app = hobkin()
       const pictures = attachments.handles(images)
       // The report goes as Hobkin's terminal app sends it: the whole report, from Hobkin's own list, ahead of the words.
@@ -1596,6 +1596,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       // When the user sent it goes to Hobkin as it came, for its timing of the turn, and only when the window sent it. A
       // follow-up says so, and a message that says neither goes as it always has.
       const timing = {
+        ...(fromPhone ? { fromPhone } : {}),
         ...(sentAt === undefined ? {} : { sentAt }),
         ...(during === 'follow-up' ? { queue: 'follow-up' as const } : {}),
       }
@@ -1603,7 +1604,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       const accepted = await (timed ? app.send(words, about, pictures, timing) : app.send(words, about, pictures))
       attachments.sent(images)
       return { id: accepted.id, queued: accepted.queued === true, ...(unsent?.length ? { unsent } : {}) }
-    },
+    }
+  const sendPhoneMessage = conversationSender(true)
+  const handlers: HostHandlers = {
+    ...appStateHandlers({ root, owner, revision: () => sync.revision() }),
+    'conversation.send': conversationSender(false),
     'conversation.image': ({ messageId, ordinal }) => mainImage(hobkin, sync.shown(), messageId, ordinal),
     'history.image': async ({ id, messageId, ordinal }) => {
       const app = owner.app, main = app?.runtime.main
@@ -2492,7 +2497,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     if (messageId) phoneContents.sent.sending(agentId, messageId, trimmed, Date.now())
     try {
       if (agentId === 'main') {
-        const sent = await handlers['conversation.send']!({
+        const sent = await sendPhoneMessage({
           text: trimmed,
           ...(report === undefined ? {} : { report }),
           ...(verifiedImages.length ? { images: verifiedImages } : {}),
