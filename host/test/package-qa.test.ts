@@ -31,14 +31,14 @@ test('local packaging passes a small environment and cannot request production u
   }
 })
 
-test('QA uses the release feed and verification key with a manual-only worker, not a publishable archive', () => {
+test('QA uses the release worker, feed and verification key but never creates a publishable archive', () => {
   const source = join(import.meta.dirname, '../..')
   const base = ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config']
   const target = ['--target', 'aarch64-apple-darwin']
   assert.deepEqual(tauriArguments(source, 'aarch64-apple-darwin', 'release'), [...base, 'scripts/package/tauri.release.conf.json', ...target])
   const args = tauriArguments(source, 'aarch64-apple-darwin', 'qa')
   const config = args[base.length]!
-  assert.deepEqual(args, [...base, config, '--features', 'qa-manual-updates', '--ci', ...target, '--', '--offline', '--locked'])
+  assert.deepEqual(args, [...base, config, '--ci', ...target, '--', '--offline', '--locked'])
   const qa = JSON.parse(config)
   assert.deepEqual(qa.app, release.app)
   assert.deepEqual(qa.bundle, { ...release.bundle, createUpdaterArtifacts: false })

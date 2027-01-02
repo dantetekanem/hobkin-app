@@ -385,10 +385,10 @@ export function tauriArguments(source: string, triple: string, kind: BuildMode['
   const file = 'scripts/package/tauri.release.conf.json'
   if (kind === 'release') return [...args, file, '--target', triple]
 
-  // QA consumes signed releases on request, but never produces an update or starts a timer.
+  // QA runs the release updater, but never produces a publishable update.
   const qa: { bundle: { createUpdaterArtifacts: boolean } } = JSON.parse(readFileSync(join(source, file), 'utf8'))
   qa.bundle.createUpdaterArtifacts = false
-  return [...args, JSON.stringify(qa), '--features', 'qa-manual-updates', '--ci', '--target', triple, '--', '--offline', '--locked']
+  return [...args, JSON.stringify(qa), '--ci', '--target', triple, '--', '--offline', '--locked']
 }
 
 /** Shared packaging ends at the signed app. The release caller alone can open, notarize or publish it. */

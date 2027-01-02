@@ -1,5 +1,8 @@
-//! Installed builds share one updater worker between Settings and the release timer.
-//! QA has no timer. Only the main webview may ask; it gets no plugin capabilities.
+//! Installed QA and release builds use one worker for both the timer and Settings.
+//! Only the main webview may ask; it gets no plugin capabilities.
+
+#[cfg(target_os = "macos")]
+mod wake;
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -13,22 +16,34 @@ use tauri_plugin_updater::UpdaterExt;
 use crate::browser::{from_main, MAIN};
 
 const FIRST_LOOK: Duration = Duration::from_secs(15);
-const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const EVERY: Duration = Duration::from_secs(2 * 60 * 60);
 const DISABLED: &str = "This build does not use release updates.";
 type Answer = Result<Option<String>, String>;
-
-fn scheduled_delay(delay: Duration) -> Option<Duration> {
-    (!cfg!(feature = "qa-manual-updates")).then_some(delay)
-}
 
 #[derive(Default)]
 enum Phase {
     #[default]
     Disabled,
-    Waiting,
+    Waiting(SystemTime),
     // Each manual caller gets the result of this attempt, even if the next one starts immediately.
     Checking(Vec<Sender<Answer>>),
     Ready(String),
+}
+
+impl Phase {
+    /// Only the worker takes a due deadline. A wake alone never starts a check.
+    fn next_wait(&mut self, now: SystemTime) -> Option<Duration> {
+        let Self::Waiting(deadline) = *self else {
+            return None;
+        };
+        let remaining = deadline.duration_since(now).unwrap_or_default();
+        if remaining.is_zero() {
+            *self = Self::Checking(Vec::new());
+            None
+        } else {
+            Some(remaining)
+        }
+    }
 }
 
 #[derive(Default)]
@@ -39,8 +54,8 @@ impl Updates {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn enable(&self) {
-        *self.phase() = Phase::Waiting;
+    fn enable(&self, now: SystemTime) {
+        *self.phase() = Phase::Waiting(now + FIRST_LOOK);
     }
 
     fn status(&self) -> Answer {
@@ -59,7 +74,7 @@ impl Updates {
             Phase::Ready(version) => {
                 let _ = reply.try_send(Ok(Some(version.clone())));
             }
-            Phase::Waiting => {
+            Phase::Waiting(_) => {
                 *phase = Phase::Checking(vec![reply]);
                 self.1.notify_one();
             }
@@ -75,32 +90,21 @@ impl Updates {
     }
 
     /// Only the worker calls this. A click can arrive before, during or after the wait.
-    fn begin(&self, delay: Option<Duration>) -> bool {
-        let deadline = delay.map(|delay| SystemTime::now() + delay);
+    fn begin(&self) -> bool {
         let mut phase = self.phase();
-        while matches!(*phase, Phase::Waiting) {
-            let Some(deadline) = deadline else {
-                // QA waits for a request, even across sleep or a spurious wakeup.
-                phase = self.1.wait(phase).unwrap_or_else(PoisonError::into_inner);
-                continue;
-            };
-            let Ok(left) = deadline.duration_since(SystemTime::now()) else {
-                *phase = Phase::Checking(Vec::new());
-                break;
-            };
-            // Revisit wall time after sleep: a Mac asleep for six hours should check soon after wake.
+        while let Some(remaining) = phase.next_wait(SystemTime::now()) {
             (phase, _) = self
                 .1
-                .wait_timeout(phase, left.min(Duration::from_secs(60)))
+                .wait_timeout(phase, remaining)
                 .unwrap_or_else(PoisonError::into_inner);
         }
         matches!(*phase, Phase::Checking(_))
     }
 
-    fn finish(&self, result: &Answer) {
+    fn finish(&self, result: &Answer, now: SystemTime) {
         let next = match result {
             Ok(Some(version)) => Phase::Ready(version.clone()),
-            _ => Phase::Waiting,
+            _ => Phase::Waiting(now + EVERY),
         };
         let previous = std::mem::replace(&mut *self.phase(), next);
         if let Phase::Checking(callers) = previous {
@@ -120,14 +124,17 @@ pub fn start(app: &AppHandle) {
         note(app, &format!("The updater could not start: {error}"));
         return;
     }
-    app.state::<Updates>().enable();
+    app.state::<Updates>().enable(SystemTime::now());
     let app = app.clone();
     std::thread::spawn(move || {
         let updates = app.state::<Updates>();
-        let mut delay = FIRST_LOOK;
-        while updates.begin(scheduled_delay(delay)) {
+        // The relative wait may pause during sleep. Recheck the same wall deadline
+        // on a Mac wake instead of cutting a two-hour wait into minute-long polls.
+        #[cfg(target_os = "macos")]
+        let _wake = wake::observe(app.clone());
+        while updates.begin() {
             let result = tauri::async_runtime::block_on(look(&app));
-            updates.finish(&result);
+            updates.finish(&result, SystemTime::now());
             match result {
                 Ok(Some(version)) => {
                     note(
@@ -144,7 +151,6 @@ pub fn start(app: &AppHandle) {
                 Ok(None) => {}
                 Err(message) => note(&app, &message),
             }
-            delay = EVERY;
         }
     });
 }
@@ -236,81 +242,112 @@ mod tests {
         let updates = Updates::default();
         assert!(updates.status().is_err());
         assert!(updates.request().is_err());
-        assert!(!updates.begin(Some(Duration::ZERO)));
+        assert!(!updates.begin());
+    }
+
+    fn at(seconds: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
     }
 
     #[test]
-    fn release_checks_are_timed_but_qa_has_no_startup_or_retry_deadline() {
-        for delay in [FIRST_LOOK, EVERY] {
-            #[cfg(feature = "qa-manual-updates")]
-            assert_eq!(scheduled_delay(delay), None);
-            #[cfg(not(feature = "qa-manual-updates"))]
-            assert_eq!(scheduled_delay(delay), Some(delay));
-        }
-    }
-
-    #[test]
-    fn manual_only_accepts_a_click_before_waiting_and_needs_another_after_failure() {
+    fn startup_runs_once_then_each_completed_attempt_sleeps_two_hours() {
         let updates = Updates::default();
-        updates.enable();
-        assert_eq!(updates.status(), Ok(None));
-        let mut first = updates.request().unwrap();
-        assert!(updates.begin(None));
-        let mut joined = updates.request().unwrap();
-        let error = Err("offline".to_string());
-        updates.finish(&error);
-        assert_eq!(first.try_recv(), Ok(error.clone()));
-        assert_eq!(joined.try_recv(), Ok(error));
-        assert!(matches!(*updates.phase(), Phase::Waiting));
+        updates.enable(at(0));
+        let wait = |seconds| updates.phase().next_wait(at(seconds));
+        assert_eq!(wait(0), Some(Duration::from_secs(15)));
+        assert_eq!(wait(14), Some(Duration::from_secs(1)));
+        assert_eq!(wait(15), None);
+        assert!(updates.begin());
 
-        let mut retry = updates.request().unwrap();
-        assert!(updates.begin(None));
-        let installed = Ok(Some("0.8.0".to_string()));
-        updates.finish(&installed);
-        assert_eq!(retry.try_recv(), Ok(installed.clone()));
-        assert_eq!(updates.status(), installed);
-        assert!(!updates.begin(None));
+        for (end, result) in [(20, Ok(None)), (7240, Err("offline".to_string()))] {
+            updates.finish(&result, at(end));
+            assert_eq!(wait(end), Some(Duration::from_secs(7200)));
+            assert_eq!(wait(end + 15), Some(Duration::from_secs(7185)));
+            assert_eq!(wait(end + 7199), Some(Duration::from_secs(1)));
+            assert_eq!(wait(end + 7200), None);
+            assert!(updates.begin());
+        }
+        updates.finish(&Ok(Some("1.2.3".into())), at(14500));
+        assert!(!updates.begin());
+    }
+
+    #[test]
+    fn a_click_before_launch_check_replaces_it_and_sleep_skips_missed_intervals() {
+        let updates = Updates::default();
+        updates.enable(at(0));
+        let mut manual = updates.request().unwrap();
+        assert!(updates.begin());
+        updates.finish(&Ok(None), at(1));
+        assert_eq!(manual.try_recv(), Ok(Ok(None)));
+        let wait = |seconds| updates.phase().next_wait(at(seconds));
+        assert_eq!(wait(15), Some(Duration::from_secs(7186)));
+        assert_eq!(wait(86400), None);
+        assert!(updates.begin());
+        let mut joined = updates.request().unwrap();
+        updates.finish(&Ok(None), at(86401));
+        assert_eq!(joined.try_recv(), Ok(Ok(None)));
+        assert_eq!(wait(86401), Some(Duration::from_secs(7200)));
+    }
+
+    #[test]
+    fn a_day_without_updates_has_twelve_checks_and_no_intermediate_timer_ticks() {
+        let updates = Updates::default();
+        updates.enable(at(0));
+        let (mut elapsed, mut checks, mut timers) = (0, 0, 0);
+        while elapsed < 86400 {
+            let next = updates.phase().next_wait(at(elapsed));
+            if let Some(delay) = next {
+                assert!(delay.as_secs() > 0);
+                elapsed += delay.as_secs();
+                timers += 1;
+            } else {
+                assert!(updates.begin());
+                checks += 1;
+                updates.finish(&Ok(None), at(elapsed));
+            }
+        }
+        assert_eq!((checks, timers), (12, 13)); // the last timer extends into day two
     }
 
     #[test]
     fn manual_requests_wake_the_worker_and_share_one_result_with_the_timer() {
         let updates = Updates::default();
-        updates.enable();
+        updates.enable(SystemTime::UNIX_EPOCH);
         let mut early = updates.request().unwrap();
-        assert!(updates.begin(Some(Duration::from_secs(1)))); // the click preceded the worker's wait
+        assert!(updates.begin()); // the click preceded the worker's wait
         let mut also = updates.request().unwrap();
         assert_eq!(updates.status(), Ok(None));
-        updates.finish(&Ok(None));
+        updates.finish(&Ok(None), SystemTime::UNIX_EPOCH);
         assert_eq!(early.try_recv(), Ok(Ok(None)));
         assert_eq!(also.try_recv(), Ok(Ok(None)));
 
-        assert!(updates.begin(Some(Duration::ZERO))); // a scheduled check already started
+        assert!(updates.begin()); // a scheduled check already started
         let mut joined = updates.request().unwrap();
         let failure = Err("offline".to_string());
-        updates.finish(&failure);
+        updates.finish(&failure, SystemTime::now());
         assert_eq!(joined.try_recv(), Ok(failure));
         assert_eq!(updates.status(), Ok(None));
 
         let mut retry = updates.request().unwrap();
-        assert!(updates.begin(Some(Duration::from_secs(1))));
+        assert!(updates.begin());
         let installed = Ok(Some("1.2.3".to_string()));
-        updates.finish(&installed);
+        updates.finish(&installed, SystemTime::now());
         assert_eq!(retry.try_recv(), Ok(installed.clone()));
         assert_eq!(updates.status(), installed);
         assert_eq!(updates.request().unwrap().try_recv(), Ok(installed));
-        assert!(!updates.begin(Some(Duration::ZERO)));
+        assert!(!updates.begin());
     }
 
     #[test]
     fn a_dropped_window_never_holds_up_the_install_or_the_next_check() {
         let updates = Updates::default();
-        updates.enable();
-        assert!(updates.begin(Some(Duration::ZERO)));
+        updates.enable(SystemTime::UNIX_EPOCH);
+        assert!(updates.begin());
         for _ in 0..32 {
             drop(updates.request().unwrap());
         }
         let mut current = updates.request().unwrap();
-        updates.finish(&Ok(None));
+        updates.finish(&Ok(None), SystemTime::UNIX_EPOCH);
         assert_eq!(current.try_recv(), Ok(Ok(None)));
     }
 }

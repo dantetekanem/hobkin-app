@@ -81,11 +81,11 @@ The command builds committed HEAD, checks the locally signed installer, and open
 
 ### Updates
 
-**Official release:** Hobkin checks GitHub for a newer release about 15 seconds after launch and every six hours after that. It verifies and installs the signed app in the background. Choose **Restart** when you’re ready. You don’t need Git, a GitHub account, or another DMG.
+**Official releases and local QA:** Hobkin checks GitHub once about 15 seconds after launch, then two hours after each completed check. It sleeps between checks. It verifies and installs the signed app in the background. Choose **Restart** when you’re ready. You don’t need Git, a GitHub account, or another DMG.
 
-In releases with **Settings → Privacy & System → Check for Updates**, you can run the same check right away. An unavailable feed is not confirmation that your copy is up to date.
+**Settings → Privacy & System → Check for Updates** runs the same check right away or joins one in progress. An unavailable feed is not confirmation that your copy is up to date.
 
-**Local QA:** Only **Check for Updates** contacts the release feed. It verifies and installs a newer signed release in place. After restart, that release checks automatically.
+A QA build older than the current release upgrades in place. It does not create or publish an update.
 
 **Running from Git:** When the window says “New version available”, press **Update**. An agent updates your checkout and installs its packages. Hobkin restarts once nothing is running. If your copy is on another branch or has changes of its own, the agent asks before touching them.
 
