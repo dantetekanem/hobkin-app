@@ -39,28 +39,28 @@ static AGENT_VOICE_KEY: Mutex<Option<tauri::ipc::Channel<bool>>> = Mutex::new(No
 #[tauri::command]
 fn agent_end_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
     browser::from_main(&webview)?;
-    *AGENT_END_KEY.lock().unwrap() = receiver.map(|id| id.channel_on(webview));
+    *AGENT_END_KEY.lock().unwrap_or_else(|e| e.into_inner()) = receiver.map(|id| id.channel_on(webview));
     Ok(())
 }
 
 #[tauri::command]
 fn agent_voice_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
     browser::from_main(&webview)?;
-    *AGENT_VOICE_KEY.lock().unwrap() = receiver.map(|id| id.channel_on(webview));
+    *AGENT_VOICE_KEY.lock().unwrap_or_else(|e| e.into_inner()) = receiver.map(|id| id.channel_on(webview));
     Ok(())
 }
 
 #[tauri::command]
 fn audio_note_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
     browser::from_main(&webview)?;
-    *AUDIO_NOTE_KEY.lock().unwrap() = receiver.map(|id| id.channel_on(webview));
+    *AUDIO_NOTE_KEY.lock().unwrap_or_else(|e| e.into_inner()) = receiver.map(|id| id.channel_on(webview));
     Ok(())
 }
 
 #[tauri::command]
 fn voice_toggle_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
     browser::from_main(&webview)?;
-    *VOICE_TOGGLE_KEY.lock().unwrap() = receiver.map(|id| id.channel_on(webview));
+    *VOICE_TOGGLE_KEY.lock().unwrap_or_else(|e| e.into_inner()) = receiver.map(|id| id.channel_on(webview));
     Ok(())
 }
 
@@ -220,11 +220,11 @@ fn stop_leftover(pid: u32) {
         }
         false
     };
-    let _ = Command::new("kill").arg("-TERM").arg(&pid).status();
+    let _ = Command::new("/bin/kill").arg("-TERM").arg(&pid).status();
     if gone(Duration::from_secs(10)) {
         return;
     }
-    let _ = Command::new("kill").arg("-KILL").arg(&pid).status();
+    let _ = Command::new("/bin/kill").arg("-KILL").arg(&pid).status();
     gone(Duration::from_secs(3));
 }
 
@@ -322,7 +322,7 @@ fn keep_host(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(500));
         let state = app.state::<Host>();
-        let mut host = state.0.lock().unwrap();
+        let mut host = state.0.lock().unwrap_or_else(|e| e.into_inner());
         let ended = match host.as_mut() {
             Some(child) => matches!(child.try_wait(), Ok(Some(_))),
             None => false,
@@ -333,11 +333,15 @@ fn keep_host(app: tauri::AppHandle) {
     });
 }
 
+/// Grace window after SIGTERM before SIGKILL so the Bun host can cleanly reap all detached
+/// agent process groups and release its home lock.
+const STOP_HOST_GRACE: Duration = Duration::from_secs(12);
+
 /// Stops the host the way it expects, with SIGTERM, so Hobkin closes cleanly and frees its home.
-/// One that has not stopped after a few seconds is stopped outright.
+/// One that has not stopped after the grace window is stopped outright.
 fn stop_host(child: &mut Child) {
-    let _ = Command::new("kill").arg("-TERM").arg(child.id().to_string()).status();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let _ = Command::new("/bin/kill").arg("-TERM").arg(child.id().to_string()).status();
+    let deadline = Instant::now() + STOP_HOST_GRACE;
     while Instant::now() < deadline {
         if let Ok(Some(_)) = child.try_wait() {
             return;
@@ -531,10 +535,10 @@ pub fn run() {
         // A window that loads its page again no longer drives the browser it opened, so that browser goes.
         .on_page_load(|webview, payload| {
             if webview.label() == browser::MAIN && payload.event() == PageLoadEvent::Started {
-                *AGENT_END_KEY.lock().unwrap() = None;
-                *AGENT_VOICE_KEY.lock().unwrap() = None;
-                *VOICE_TOGGLE_KEY.lock().unwrap() = None;
-                *AUDIO_NOTE_KEY.lock().unwrap() = None;
+                *AGENT_END_KEY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *AGENT_VOICE_KEY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *VOICE_TOGGLE_KEY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *AUDIO_NOTE_KEY.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 webview.state::<Arc<screen_capture::ScreenCaptures>>().page_changed();
                 let app = webview.app_handle().clone();
                 for id in webview.state::<speech_updates::SpeechUpdates>().page_changed() {
@@ -546,7 +550,7 @@ pub fn run() {
         .setup(|app| {
             // Opening the app starts Hobkin and its background work, as opening the terminal app does.
             let child = start_host(app.handle());
-            *app.state::<Host>().0.lock().unwrap() = child;
+            *app.state::<Host>().0.lock().unwrap_or_else(|e| e.into_inner()) = child;
             keep_host(app.handle().clone());
             app.state::<Arc<screen_capture::ScreenCaptures>>().start_sweeper();
             notices::open_on_click(app.handle());
@@ -579,8 +583,14 @@ pub fn run() {
             WindowEvent::Focused(true) if window.label() == browser::MAIN => notices::clear_delivered(),
             _ => {}
         })
-        .build(tauri::generate_context!())
-        .expect("Hobkin could not start");
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("Hobkin could not start: {error}");
+            return;
+        }
+    };
 
     app.run(|app, event| match event {
         // The Dock icon brings the window back. It is a window, not a webview window, while the canvas's browser is open in it.
@@ -594,7 +604,7 @@ pub fn run() {
         RunEvent::Exit => {
             app.state::<Arc<screen_capture::ScreenCaptures>>().shutdown();
             app.state::<app_nap::AppNapGuard>().end();
-            if let Some(mut child) = app.state::<Host>().0.lock().unwrap().take() {
+            if let Some(mut child) = app.state::<Host>().0.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 stop_host(&mut child);
             }
         }
@@ -650,5 +660,8 @@ mod tests {
         assert_eq!(words(host_arguments(true, 4242, None)), ["host/src/main.ts", "--live", "--parent", "4242"]);
     }
 
-
+    #[test]
+    fn stop_host_grace_allows_bun_host_to_reap_children_before_sigkill() {
+        assert_eq!(STOP_HOST_GRACE, Duration::from_secs(12));
+    }
 }

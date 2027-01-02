@@ -21,7 +21,7 @@ const endedDone: AgentSchedule = {
   id: 'ended-1',
   owner: { kind: 'main' },
   ownerTitle: 'Hobkin',
-  name: 'Verify Hushlings House',
+  name: 'Verify Example Studio',
   does: 'wake',
   note: 'Already woke once.',
   state: 'done',
@@ -71,6 +71,6 @@ test('the sidebar schedule dropdown opens downward and shows only active schedul
   assert.doesNotMatch(html, /bottom-full/)
   assert.doesNotMatch(html, /ended/i)
   assert.doesNotMatch(html, /Ended lately/)
-  assert.doesNotMatch(html, /Verify Hushlings House/)
+  assert.doesNotMatch(html, /Verify Example Studio/)
   assert.doesNotMatch(html, /Expired Quota Check/)
 })

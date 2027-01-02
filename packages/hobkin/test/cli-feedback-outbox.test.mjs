@@ -232,3 +232,31 @@ test('a report the server never took is given up after seven days', async t => {
   assert.equal(server.calls.length, 3);
   assert.deepEqual(listFeedback(h.root).reports[0].error, { status: 0, code: 'expired' });
 });
+
+test('deliverFeedback uses a single attempt, breaks on the first retryable failure across multiple due reports, and applies jitter', async t => {
+  const h = fixture(t);
+  const first = h.draft('First waiting report');
+  const second = h.draft('Second waiting report');
+  const third = h.draft('Third waiting report');
+
+  // Stage three waiting reports using isolated failing servers.
+  await sendApproved(h.root, first, { ...h.options(fakeServer(unavailable())), random: () => 0 });
+  await sendApproved(h.root, second, { ...h.options(fakeServer(unavailable())), random: () => 0 });
+  await sendApproved(h.root, third, { ...h.options(fakeServer(unavailable())), random: () => 0 });
+
+  // Verify markWaiting applied 0.5x proportional jitter on attempt 1 (60s * 0.5 = 30s).
+  const staged = JSON.parse(readFileSync(outboxFile(h.root, first.id), 'utf8'));
+  assert.equal(staged.nextAttemptAt, new Date(NOW + 30000).toISOString());
+
+  // Advance until all 3 reports are due, then run deliverFeedback against a failing server.
+  h.later(60000);
+  const failing = fakeServer(reply(429, { error: { code: 'rate_limited', message: 'rate limited' } }, { 'retry-after': '180' }));
+  const results = await deliverFeedback(h.root, { ...h.options(failing), random: () => 0 });
+
+  // Must make ONLY 1 request total (attempts: 1 AND breaks after first retryable failure, not 3*3=9).
+  assert.equal(failing.calls.length, 1);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].state, 'waiting');
+  const updated = JSON.parse(readFileSync(outboxFile(h.root, results[0].id), 'utf8'));
+  assert.equal(updated.nextAttemptAt, new Date(NOW + 60000 + 180000).toISOString(), 'honors Retry-After when larger than jittered backoff');
+});

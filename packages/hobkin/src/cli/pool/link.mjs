@@ -34,7 +34,7 @@ const MOST_COMMAND_CHARS = 1000;
 /** The link a machine is reached by, checked: `{ kind: 'ssh', destination, remoteCommand? }` or `{ kind: 'local', home }`. */
 export function checkLinkSpec(spec) {
   if (spec?.kind === 'ssh') {
-    if (!DESTINATION.test(spec.destination ?? '')) throw Error('--ssh takes a destination such as hobkin@proxmox-1, as ssh reads it.');
+    if (!DESTINATION.test(spec.destination ?? '')) throw Error('--ssh takes a destination such as hobkin@worker-1, as ssh reads it.');
     const command = spec.remoteCommand;
     if (command !== undefined && (typeof command !== 'string' || !command.trim() || command.length > MOST_COMMAND_CHARS || /[\n\r\0]/.test(command))) {
       throw Error('--remote-command takes the one line that runs hobkin worker op on that machine.');

@@ -295,7 +295,7 @@ export function answeredByUser(root, since = 0, preloadedEvents = null) {
   return readAll(root).filter(({ id, answer }) => answer !== undefined && answeredIds.has(id));
 }
 
-function fileRecord(root, { key = null, from, question, tldr, choices, answerTo = null, recommended = null, why = null, changed = null, links = [], reports = [], shown = false, workContext, ...card }, now) {
+function fileRecord(root, { key = null, from, question, tldr, choices, answerTo = null, recommended = null, why = null, changed = null, links = [], reports = [], shown = false, workContext, private: isPrivate = false, ...card }, now) {
   assertDecision({ question, choices, recommended, ...card }, now);
   if (isGenericRebasePrompt({ question, tldr, choices, key, kind: card.kind })) return suppressedRebase();
   if (card.learn && !ruleCouldAnswer({ ...card, answerTo, from })) {
@@ -319,6 +319,7 @@ function fileRecord(root, { key = null, from, question, tldr, choices, answerTo 
     ...(links.length || known?.links ? { links: links.map(shortLink) } : {}),
     ...(reports.length || known?.reports ? { reports: [...new Set([...(known?.reports ?? []), ...reports])] } : {}),
     ...(workContext ? { workContext } : {}),
+    ...(isPrivate === true || known?.private === true ? { private: true } : {}),
     at: known?.at ?? new Date(now).toISOString(),
     shown: known?.shown ?? shown,
   });

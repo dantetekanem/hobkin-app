@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { exchange, workerProgram } from '../src/cli/native-mac/ssh.mjs';
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -170,35 +170,63 @@ console.log(JSON.stringify({status: 'SUCCESS', response:'Ran fixture', conversat
  usage:{input_tokens:4,output_tokens:3,thinking_tokens:2,cache_read_tokens:1,total_tokens:8}}));`, { mode: 0o700 });
   const remote = createHash('sha256').update(JSON.stringify([hostname(), process.arch, process.getuid(), home])).digest('hex');
   const code = await workerProgram();
-  function execute(send, signal) {
+  function execute(send, signal, extraEnv = {}) {
     // Guard the subprocess too: no test may ever invoke an installed agent.
     const guard = `if (require('node:os').userInfo().homedir !== ${JSON.stringify(home)} || require('node:os').homedir() !== ${JSON.stringify(home)}) process.exit(9);`;
-    return exchange(spawn(process.execPath, ['-e', guard + code], { env: { PATH: '/usr/bin:/bin', HOME: home, USER: 'fixture' }, stdio: ['pipe', 'pipe', 'ignore'] }), remote, send, signal);
+    return exchange(spawn(process.execPath, ['-e', guard + code], { env: { PATH: '/usr/bin:/bin', HOME: home, USER: 'fixture', ...extraEnv }, stdio: ['pipe', 'pipe', 'ignore'] }), remote, send, signal);
   }
   return { execute, session };
 }
 
-test('the worker itself guards the Mac slot across lost connections and independent coordinators', async t => {
+test('the worker guards the Mac slot for live turns and reclaims dead-PID or expired corrupt slots', async t => {
   const { home } = await fixture(t);
   const base = join(home, 'Hobkin-Lab'), slot = join(base, '.agent-slot');
   mkdirSync(base, { mode: 0o700 });
-  mkdirSync(join(home, 'Poetry'));
+  mkdirSync(join(home, 'Projects'));
   const { execute } = await stubWorker(home, `
 const owner = readFileSync(join(process.env.HOME, 'Hobkin-Lab', '.agent-slot'), 'utf8');
 writeFileSync(join(process.env.HOME, 'ran'), owner);
 `);
   const ask = () => ({ v: 1, thread: randomUUID(), turn: 1, key: peer, op: 'start', revision: null, macHome: true,
     relativeCwd: '.', model: engine.model, effort: 'default', text: 'Check', sessionId: null });
+
+  // A fresh corrupt/legacy slot within the grace window stays protected as busy.
   writeFileSync(slot, 'another agent', { mode: 0o600 });
-  const refused = await execute(ask);
-  assert.equal(refused.status, 'failed');
-  assert.equal(refused.code, 'busy');
+  const refusedCorrupt = await execute(ask);
+  assert.equal(refusedCorrupt.status, 'failed');
+  assert.equal(refusedCorrupt.code, 'busy');
   assert.equal(readFileSync(slot, 'utf8'), 'another agent');
   assert.ok(!existsSync(join(home, 'ran')));
-  rmSync(slot);
-  const request = ask();
-  assert.equal((await execute(() => request)).status, 'ok');
-  assert.equal(readFileSync(join(home, 'ran'), 'utf8'), request.thread + ':1');
+
+  // A slot owned by a live PID is refused and never overwritten.
+  const liveClaim = JSON.stringify({ pid: process.pid, thread: randomUUID(), turn: 1, at: Date.now() });
+  writeFileSync(slot, liveClaim, { mode: 0o600 });
+  const refusedLive = await execute(ask);
+  assert.equal(refusedLive.status, 'failed');
+  assert.equal(refusedLive.code, 'busy');
+  assert.equal(readFileSync(slot, 'utf8'), liveClaim);
+  assert.ok(!existsSync(join(home, 'ran')));
+
+  // A slot owned by a dead PID (after crash/SIGKILL) is reclaimed automatically.
+  const exited = spawnSync(process.execPath, ['-e', '']);
+  assert.ok(Number.isSafeInteger(exited.pid) && exited.pid > 0);
+  writeFileSync(slot, JSON.stringify({ pid: exited.pid, thread: randomUUID(), turn: 1, at: Date.now() }), { mode: 0o600 });
+  const reclaimed = ask();
+  assert.equal((await execute(() => reclaimed)).status, 'ok');
+  const recorded = JSON.parse(readFileSync(join(home, 'ran'), 'utf8'));
+  assert.ok(Number.isSafeInteger(recorded.pid) && recorded.pid > 0);
+  assert.equal(recorded.thread, reclaimed.thread);
+  assert.equal(recorded.turn, 1);
+  assert.ok(Number.isSafeInteger(recorded.at) && recorded.at > 0);
+  assert.ok(!existsSync(slot));
+
+  // An empty/corrupt slot past the grace window is also reclaimed automatically.
+  writeFileSync(slot, '', { mode: 0o600 });
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(slot, past, past);
+  const reclaimedCorrupt = ask();
+  assert.equal((await execute(() => reclaimedCorrupt)).status, 'ok');
+  assert.equal(JSON.parse(readFileSync(join(home, 'ran'), 'utf8')).thread, reclaimedCorrupt.thread);
   assert.ok(!existsSync(slot));
 });
 
@@ -258,14 +286,14 @@ test('Home is an explicit native destination, not a fallback from a bad checkout
   assert.equal(result.status, 'failed');
 });
 
-test('Home on a Mac: no source, agent chooses from Poetry, only private outputs return, same session after recovery', async t => {
+test('Home on a Mac: no source, agent chooses from workspace, only private outputs return, same session after recovery', async t => {
   const { h, home, args, cwd } = await fixture(t, { durable: true });
-  const poetry = join(home, 'Poetry');
-  mkdirSync(join(poetry, 'right-project'), { recursive: true });
-  writeFileSync(join(poetry, 'right-project/original.txt'), 'shared');
-  writeFileSync(join(poetry, 'unrelated.txt'), 'not a result');
+  const projects = join(home, 'Projects');
+  mkdirSync(join(projects, 'right-project'), { recursive: true });
+  writeFileSync(join(projects, 'right-project/original.txt'), 'shared');
+  writeFileSync(join(projects, 'unrelated.txt'), 'not a result');
   const { execute, session } = await stubWorker(home, `
-if (process.cwd() !== join(process.env.HOME, 'Poetry') || !process.argv.includes('--sandbox')) process.exit(10);
+if (process.cwd() !== join(process.env.HOME, 'Projects') || !process.argv.includes('--sandbox')) process.exit(10);
 const out = process.argv[process.argv.indexOf('--add-dir') + 1];
 if (!out.startsWith(join(process.env.HOME, 'Hobkin-Lab') + '/') || !process.argv.at(-1).includes(out)) process.exit(11);
 if (readFileSync('right-project/original.txt', 'utf8') !== 'shared') process.exit(12);
@@ -277,7 +305,7 @@ writeFileSync(join(out, '.hobkin-evidence/result.png'), Buffer.from('iVBORw0KGgo
 `);
   const { id } = await h.startOnCompute({ ...args, cwd: '~', text: undefined });
   const send = h.bindChat(id);
-  assert.equal(JSON.parse(send.description).project, '~/Poetry');
+  assert.equal(JSON.parse(send.description).project, '~/Projects');
   const { run } = await send('Choose the right project', undefined, () => {});
   const calls = [];
   const transport = (_, write, signal) => execute(send => write(body => { calls.push(body); send(body); }), signal);
@@ -293,7 +321,7 @@ writeFileSync(join(out, '.hobkin-evidence/result.png'), Buffer.from('iVBORw0KGgo
   assert.equal(Object.hasOwn(calls[0], 'source'), false);
   assert.ok(!JSON.stringify(calls[0]).includes(cwd));
   assert.equal(result.sessionId, session);
-  assert.match(result.text, /~\/Poetry/);
+  assert.match(result.text, /~\/Projects/);
   const folder = result.nativeMac.folder;
   const saved = JSON.parse(readFileSync(join(folder, 'receipt.json')));
   assert.equal(saved.revision, null);
@@ -301,7 +329,7 @@ writeFileSync(join(out, '.hobkin-evidence/result.png'), Buffer.from('iVBORw0KGgo
   assert.deepEqual(saved.changes.map(x => x.path), ['answer.txt']);
   assert.deepEqual(saved.evidence.map(x => x.name), ['result.png']);
   assert.equal(existsSync(join(home, 'Hobkin-Lab', calls[0].thread, 'source.json')), false);
-  assert.deepEqual(readdirSync(poetry).sort(), ['right-project', 'unrelated.txt']);
+  assert.deepEqual(readdirSync(projects).sort(), ['right-project', 'unrelated.txt']);
   await assert.rejects(execute(() => calls[0]));
   const recovered = await dispatch(run);
   assert.equal(calls[1].op, 'receipt');
@@ -314,15 +342,15 @@ writeFileSync(join(out, '.hobkin-evidence/result.png'), Buffer.from('iVBORw0KGgo
   assert.equal(second.sessionId, session);
   assert.equal(readFileSync(join(second.nativeMac.folder, 'changes/answer.txt'), 'utf8'), 'again');
   await h.finishTurn(id, next.run, await h.runtime.finish(next.run, second));
-  renameSync(poetry, join(home, 'old'));
-  mkdirSync(poetry);
+  renameSync(projects, join(home, 'old'));
+  mkdirSync(projects);
   const third = await h.sayOnCompute(id, { text: 'Check one more time' }, args.machine);
   const refused = await dispatch(third.run);
   assert.equal(refused.status, 'failed');
   assert.match(refused.error, /preparation/);
 });
 
-test('the Mac refuses a missing or symlinked Poetry directory and mixed source grants before execution', async t => {
+test('the Mac refuses a missing or symlinked workspace directory and mixed source grants before execution', async t => {
   const { h, home, args, state, cwd } = await fixture(t);
   const { execute } = await stubWorker(home, `writeFileSync(join(process.env.HOME, 'started'), 'not allowed');`);
   const { id, run } = await h.startOnCompute({ ...args, cwd: '~' });
@@ -331,7 +359,7 @@ test('the Mac refuses a missing or symlinked Poetry directory and mixed source g
     (_, write, signal) => execute(send => write(body => { frame = body; send(body); }), signal));
   assert.equal(failed.status, 'failed');
   assert.match(failed.error, /preparation/);
-  symlinkSync(cwd, join(home, 'Poetry'));
+  symlinkSync(cwd, join(home, 'Projects'));
   const replaced = await execute(() => ({ ...frame, thread: randomUUID() }));
   assert.equal(replaced.status, 'failed');
   assert.equal(replaced.phase, 'preparation');

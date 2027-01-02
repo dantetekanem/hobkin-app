@@ -215,6 +215,7 @@ test('remote voice brain factory enforces zero local builtin/integration tools, 
 
 for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
   test(`live E2EE remote session (${mode}) delivers think replies, quiet chat replies, and live sub-agent snapshots`, async (t) => {
+    const fullGrants = [...p.capabilities, 'approvals']
     const vault = Buffer.from(
       JSON.stringify({
         version: 1,
@@ -226,7 +227,7 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
             deviceId: phoneId,
             ed25519: p.client_ed25519.pub_hex,
             x25519: p.client_x25519.pub_hex,
-            grants: p.capabilities,
+            grants: fullGrants,
           },
         ],
         revoked: [],
@@ -364,7 +365,7 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
       deviceId: phoneId,
       signingSeed: Buffer.from(p.client_ed25519.priv_hex, 'hex'),
       staticPrivate: Buffer.from(p.client_x25519.priv_hex, 'hex'),
-      pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: p.capabilities },
+      pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: fullGrants },
     })
     ws.send(JSON.stringify({ type: 'ready', role: 'host', device_id: hostId }))
     ws.send(JSON.stringify({ ...(await client.initiatePQ(['gemini_ephemeral', 'relay_audio'])), from_device_id: phoneId }))
@@ -691,7 +692,8 @@ test('hobkin-e2ee-v2 hybrid ML-KEM-1024 + X25519 handshake enforces PQ forward s
   badHost.close()
 })
 
-test('ownerFullRemoteAccess grants full Mac VoiceBrain (no remotePrincipal guard) and non-blocking think -> [BRAIN REPLY] in relay_audio', async (t) => {
+test('ownerFullRemoteAccess grants full Mac VoiceBrain only when peer has agents_read, chat, and approvals grants', async (t) => {
+  const fullGrants = [...p.capabilities, 'approvals']
   const vault = Buffer.from(
     JSON.stringify({
       version: 1,
@@ -703,7 +705,7 @@ test('ownerFullRemoteAccess grants full Mac VoiceBrain (no remotePrincipal guard
           deviceId: phoneId,
           ed25519: p.client_ed25519.pub_hex,
           x25519: p.client_x25519.pub_hex,
-          grants: p.capabilities,
+          grants: fullGrants,
         },
       ],
       revoked: [],
@@ -802,7 +804,7 @@ test('ownerFullRemoteAccess grants full Mac VoiceBrain (no remotePrincipal guard
     deviceId: phoneId,
     signingSeed: Buffer.from(p.client_ed25519.priv_hex, 'hex'),
     staticPrivate: Buffer.from(p.client_x25519.priv_hex, 'hex'),
-    pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: p.capabilities },
+    pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: fullGrants },
   })
   ws.send(JSON.stringify({ type: 'ready', role: 'host', device_id: hostId }))
   ws.send(JSON.stringify({ ...(await client.initiatePQ(['relay_audio'])), from_device_id: phoneId }))
@@ -823,11 +825,72 @@ test('ownerFullRemoteAccess grants full Mac VoiceBrain (no remotePrincipal guard
   for (let i = 0; i < 40 && !provider.sent.some((s) => s.includes('[BRAIN REPLY]')); i++) {
     await new Promise((r) => setTimeout(r, 10))
   }
-  assert.equal(receivedRemotePrincipal, undefined, 'must use full Mac brain without remotePrincipal guard')
-  assert.equal(receivedSeat, fullSeat, 'must pass full Mac seat')
+  assert.equal(receivedRemotePrincipal, undefined, 'must use full Mac brain without remotePrincipal guard when fully granted')
+  assert.equal(receivedSeat, fullSeat, 'must pass full Mac seat when fully granted')
   assert.ok(provider.sent.some((s) => s.includes('"status":"thinking"')), 'think returns immediately')
   assert.ok(provider.sent.some((s) => s.includes('Full Mac answer: Check my calendar')), 'sends [BRAIN REPLY]')
 
   await stream.return?.()
   client.close()
+})
+
+test('without approvals grant, ownerFullRemoteAccess keeps remotePrincipal isolation and agent_send/agent_start are denied', async (t) => {
+  const { fixtureMac } = await import('./remote-relay.ts')
+  let receivedRemotePrincipal: unknown = 'unset'
+  let receivedSeat: unknown = null
+  let sendCalls = 0
+  let startCalls = 0
+  const mac = await fixtureMac(t, {
+    grants: ['agents_read', 'chat', 'voice'], // deliberately NO 'approvals'
+    ownerFullRemoteAccess: true,
+    seat: {
+      sendRemoteAgentMessage: async () => {
+        sendCalls++
+        return { status: 'sent' }
+      },
+      startRemoteAgent: async () => {
+        startCalls++
+        return { agent_id: 'beefcafe', title: 'Should Not Start' }
+      },
+    },
+    createBrain: async (opts) => {
+      receivedRemotePrincipal = opts.remotePrincipal
+      receivedSeat = opts.seat
+      return {
+        model: 'fixture/restricted',
+        effort: 'medium',
+        ask: async (input) => ({
+          answer: `Restricted reply: ${input.request}`,
+          model: 'fixture/restricted',
+          effort: 'medium',
+          durationMs: 5,
+          toolCalls: 0,
+        }),
+        dispose: () => {},
+      }
+    },
+  })
+  const session = await (await mac.phone().call(['relay_audio'])).live()
+
+  // Trigger brain creation via chat_send: remotePrincipal MUST be set (no full Mac bypass!).
+  const chatId = '11111111-1111-4111-8111-111111111111'
+  session.send({ type: 'chat_send', message_id: chatId, text: 'Hello' })
+  await session.next('chat_event', (m) => m.message_id === chatId && m.status === 'reply')
+  assert.ok(receivedRemotePrincipal && typeof receivedRemotePrincipal === 'object', 'must keep remotePrincipal isolation without approvals grant')
+  assert.notEqual(receivedSeat, (mac.bridge as unknown as { seat: unknown }).seat, 'must not expose unrestricted local seat')
+
+  // agent_send and agent_start MUST be denied without approvals grant.
+  const msgId = '22222222-2222-4222-8222-222222222222'
+  session.send({ type: 'agent_send', agent_id: 'main', message_id: msgId, text: 'Run bash' })
+  const sendRes = await session.next('agent_send_result', (m) => m.message_id === msgId)
+  assert.equal(sendRes.status, 'denied')
+  assert.equal(sendRes.error_code, 'approvals_scope_required')
+  assert.equal(sendCalls, 0)
+
+  const reqId = '33333333-3333-4333-8333-333333333333'
+  session.send({ type: 'agent_start', request_id: reqId, text: 'Start agent', cwd: '~' })
+  const startRes = await session.next('agent_start_result', (m) => m.request_id === reqId)
+  assert.equal(startRes.status, 'denied')
+  assert.equal(startRes.error_code, 'approvals_scope_required')
+  assert.equal(startCalls, 0)
 })

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catalogAt } from '../src/cli/work/verification/catalog.mjs';
 import { runProperty } from '../src/cli/work/verification/engine.mjs';
+import { checkIsolation, createSandboxWorkspace, HEGEL_SANDBOX_PROFILE, runInSandbox } from '../src/cli/work/verification/sandbox.mjs';
 import { ownSandbox } from './helpers/own-sandbox.mjs';
 
 function git(cwd, args) {
@@ -340,7 +341,7 @@ test('real sandbox-exec enforces network, home, repo-path, spawn, and env isolat
   const cleanHead = commitFiles(dir, {
     'test/prop.mjs': `
 import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { committed } from '../src/value.mjs';
 
 export default async function check() {
@@ -675,4 +676,73 @@ test('required subjects must exist in the pinned commit, even if a check never i
   const { dir, head } = makeRepo(t, { 'test/prop.mjs': 'export default () => true;' });
   const result = await runProperty({ repo: dir, head, rule: hegelRule() });
   assert.equal(result.state, 'unavailable');
+});
+
+test('runInSandbox enforces bounded timeoutMs and reaps detached sandbox process groups on parent exit', ownSandbox, async t => {
+  const isolation = checkIsolation();
+  assert.equal(isolation.ok, true);
+  const tmpBase = makeTmpBase(t);
+  const workspace = await createSandboxWorkspace(tmpBase);
+  t.after(() => workspace.cleanup());
+
+  const bunBin = realpathSync(process.execPath);
+
+  // 1. Bounded timeoutMs kills a hanging sandboxed child and reports interrupted + timedOut.
+  const started = Date.now();
+  const timedOut = await runInSandbox({
+    sandboxExecPath: isolation.sandboxExecPath,
+    profile: HEGEL_SANDBOX_PROFILE,
+    defines: [['WORK', workspace.work], ['TOOLS', workspace.toolsDir], ['BUN', bunBin]],
+    command: bunBin,
+    args: ['-e', 'await new Promise(() => {})'],
+    cwd: workspace.repoDir,
+    env: workspace.env,
+    timeoutMs: 150,
+  });
+  assert.equal(timedOut.interrupted, true);
+  assert.equal(timedOut.timedOut, true);
+  assert.ok(Date.now() - started < 5000);
+
+  // 2. Parent process exit triggers the process.once('exit') PGID reaper so detached sandbox children never survive host quit.
+  const pidFile = join(workspace.work, 'child.pid');
+  const sandboxModule = fileURLToPath(new URL('../src/cli/work/verification/sandbox.mjs', import.meta.url));
+  const script = `
+    import { checkIsolation, HEGEL_SANDBOX_PROFILE, runInSandbox } from ${JSON.stringify(sandboxModule)};
+    const { sandboxExecPath } = checkIsolation();
+    void runInSandbox({
+      sandboxExecPath,
+      profile: HEGEL_SANDBOX_PROFILE,
+      defines: [['WORK', ${JSON.stringify(workspace.work)}], ['TOOLS', ${JSON.stringify(workspace.toolsDir)}], ['BUN', ${JSON.stringify(bunBin)}]],
+      command: ${JSON.stringify(bunBin)},
+      args: ['-e', 'import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); await new Promise(() => {});'],
+      cwd: ${JSON.stringify(workspace.repoDir)},
+      env: ${JSON.stringify(workspace.env)},
+      timeoutMs: 60000,
+    });
+    const deadline = Date.now() + 5000;
+    const { existsSync } = await import('node:fs');
+    while (!existsSync(${JSON.stringify(pidFile)}) && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 25));
+    }
+    process.exit(0);
+  `;
+  const exited = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 10000 });
+  assert.equal(exited.status, 0, exited.stderr);
+  assert.equal(existsSync(pidFile), true, 'sandboxed child started and wrote its pid');
+  const childPid = Number(readFileSync(pidFile, 'utf8').trim());
+  assert.ok(Number.isInteger(childPid) && childPid > 0);
+  // Wait briefly for OS reaping of the SIGKILLed process group.
+  let stillAlive = true;
+  for (let i = 0; i < 40; i += 1) {
+    try {
+      process.kill(childPid, 0);
+      await new Promise(r => setTimeout(r, 25));
+    } catch (error) {
+      if (error.code === 'ESRCH') {
+        stillAlive = false;
+        break;
+      }
+    }
+  }
+  assert.equal(stillAlive, false, 'detached sandbox child must be reaped when parent exits');
 });

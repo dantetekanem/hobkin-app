@@ -205,7 +205,7 @@ export async function collectChanges(directory, source) {
   return changedFiles(root, new Set([...initial.keys(), ...listed.filter(safeSourcePath)]), initial);
 }
 
-// A Home turn has no checkout to diff. Only enumerate its private output directory, never the projects in Poetry.
+// A Home turn has no checkout to diff. Only enumerate its private output directory, never the remote workspace projects.
 export function collectOutputs(directory) {
   const root = workspace(directory);
   const paths = [];

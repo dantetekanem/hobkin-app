@@ -91,3 +91,41 @@ test('wrapKeychainStore migrates legacy plaintext vault to AES-256-GCM ciphertex
   unlocked = false
   await assert.rejects(wrappedStore.read('acct-1'))
 })
+
+test('RemoteIdentity.hasVault and openIfPresent do not create vault files or touch protected storage writes on a fresh boot', async t => {
+  const { RemoteIdentity } = await import('../src/remote/identity.ts')
+  const home = temporaryDirectory(t)
+
+  // Headless vault: fresh home has no vault and openIfPresent creates nothing on disk.
+  assert.equal(RemoteIdentity.hasVault({ home, headless: true }), false)
+  assert.equal(await RemoteIdentity.openIfPresent({ home, headless: true }), null)
+  assert.equal(existsSync(join(home, 'remote-auth.v1')), false, 'must not create remote-auth.v1 when unconfigured')
+
+  // Injected protectedStore: empty read returns null without writing a new vault.
+  let writes = 0
+  const entries = new Map<string, Uint8Array>()
+  const protectedStore = {
+    read: async (key: string) => entries.get(key)?.slice() ?? null,
+    write: async (key: string, bytes: Uint8Array) => {
+      writes++
+      entries.set(key, bytes.slice())
+    },
+  }
+  assert.equal(await RemoteIdentity.openIfPresent({ home, protectedStore }), null)
+  assert.equal(writes, 0)
+
+  // Once explicitly opened (configured), openIfPresent returns the existing identity without rewriting.
+  const created = await RemoteIdentity.open({ home, protectedStore })
+  assert.equal(writes, 1)
+  const reopened = await RemoteIdentity.openIfPresent({ home, protectedStore })
+  assert.ok(reopened)
+  assert.deepEqual(reopened.publicKeys, created.publicKeys)
+  assert.equal(writes, 1)
+
+  // Headless vault created via open() is detected by hasVault() and opened by openIfPresent().
+  const createdHeadless = await RemoteIdentity.open({ home, headless: true })
+  assert.equal(RemoteIdentity.hasVault({ home, headless: true }), true)
+  const reopenedHeadless = await RemoteIdentity.openIfPresent({ home, headless: true })
+  assert.ok(reopenedHeadless)
+  assert.deepEqual(reopenedHeadless.publicKeys, createdHeadless.publicKeys)
+})

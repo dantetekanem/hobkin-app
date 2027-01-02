@@ -210,12 +210,55 @@ fn page(address: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-/// Whether the browser may go somewhere: a page by the canvas's rule that is not the app's own address, or what a page
-/// uses inside itself (a blank frame, data and blob addresses). Anything else is refused: files, the app's schemes.
+fn is_loopback_host(host: &str) -> bool {
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(v4) = lower.parse::<std::net::Ipv4Addr>() {
+        return v4.is_loopback() || v4.is_unspecified();
+    }
+    if let Some(inner) = lower.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if let Ok(v6) = inner.parse::<std::net::Ipv6Addr>() {
+            return v6.is_loopback()
+                || v6.is_unspecified()
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified());
+        }
+    }
+    false
+}
+
+fn is_own_or_app_port(url: &Url, own: Option<&Url>) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let loopback = is_loopback_host(host);
+    if loopback && matches!(url.port(), Some(5187 | 4848)) {
+        return true;
+    }
+    if let Some(own) = own {
+        if own.origin() == url.origin() {
+            return true;
+        }
+        if loopback
+            && own.host_str().is_some_and(is_loopback_host)
+            && own.port_or_known_default() == url.port_or_known_default()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the browser may go somewhere: a page by the canvas's rule that is not the app's own address
+/// or loopback app/control ports (`5187`, `4848`), or what a page uses inside itself (a blank frame,
+/// data and blob addresses). Anything else is refused: files, the app's schemes.
 pub(crate) fn may_visit(url: &Url, own: Option<&Url>) -> bool {
     match url.scheme() {
         "about" | "data" | "blob" => true,
-        "http" | "https" => page(url.as_str()).is_ok() && own.is_none_or(|own| own.origin() != url.origin()),
+        "http" | "https" => page(url.as_str()).is_ok() && !is_own_or_app_port(url, own),
         _ => false,
     }
 }
@@ -283,20 +326,22 @@ fn shown_of(platform: &tauri::webview::PlatformWebview, active_label: Option<&st
         }
     }
 
-    // SAFETY: `inner` is the live WKWebView of this webview, and this runs on the main thread, as WebKit wants. URL,
-    // absoluteString and title return autoreleased objects or nil; the BOOL properties take no arguments.
+    // SAFETY: `inner` is the live WKWebView of this webview, and this runs on the main thread, as WebKit wants.
+    // `active_wk_ptr` / `Retained::retain` retains the WKWebView across message sends.
     unsafe {
         let main_wk = platform.inner() as *const AnyObject;
-        let wk = match active_label {
-            Some(label) => &*ui_delegate::active_wk_ptr(label, main_wk),
-            None => &*main_wk,
+        let Some(wk) = (match active_label {
+            Some(label) => ui_delegate::active_wk_ptr(label, main_wk),
+            None => objc2::rc::Retained::retain(main_wk as *mut AnyObject),
+        }) else {
+            return Shown::default();
         };
-        let url: *mut AnyObject = msg_send![wk, URL];
+        let url: *mut AnyObject = msg_send![&*wk, URL];
         let address: *mut AnyObject = if url.is_null() { std::ptr::null_mut() } else { msg_send![url, absoluteString] };
-        let title: *mut AnyObject = msg_send![wk, title];
-        let loading: bool = msg_send![wk, isLoading];
-        let back: bool = msg_send![wk, canGoBack];
-        let forward: bool = msg_send![wk, canGoForward];
+        let title: *mut AnyObject = msg_send![&*wk, title];
+        let loading: bool = msg_send![&*wk, isLoading];
+        let back: bool = msg_send![&*wk, canGoBack];
+        let forward: bool = msg_send![&*wk, canGoForward];
         Shown { url: string(address), title: string(title), loading, back, forward }
     }
 }
@@ -401,6 +446,7 @@ pub async fn browser_open<R: Runtime>(
         return open.show().map_err(text);
     }
     let own = app.config().build.dev_url.clone();
+    let own_new = own.clone();
     let (on_load, on_title, on_new) = (app.clone(), app.clone(), app.clone());
     let label = match session.or_else(|| scope.clone()) {
         Some(id) => format!("{LABEL}-{id}"),
@@ -413,10 +459,10 @@ pub async fn browser_open<R: Runtime>(
         .user_agent(SAFARI_USER_AGENT)
         .initialization_script(CONSOLE_CAPTURE_SCRIPT)
         .profile_identifier(DATA_STORE)
-        .on_navigation(move |next| may_visit(next, own.as_ref()) && (!scoped || !matches!(next.port(), Some(5187 | 4848))))
+        .on_navigation(move |next| may_visit(next, own.as_ref()))
         // A link that would open a window opens here instead, when it is a page the browser may show.
         .on_new_window(move |next, _features| {
-            if page(next.as_str()).is_ok() {
+            if may_visit(&next, own_new.as_ref()) {
                 let app = on_new.clone();
                 let source = source.clone();
                 tauri::async_runtime::spawn(async move {
@@ -886,11 +932,49 @@ mod tests {
         let visit = |address: &str| may_visit(&Url::parse(address).unwrap(), Some(&own));
         assert!(visit("https://example.com/"));
         assert!(visit("http://127.0.0.1:3000/"));
+        assert!(visit("http://localhost:3000/"));
         assert!(visit("about:blank"));
         assert!(visit("data:text/html,hi"));
-        assert!(!visit("http://127.0.0.1:5187/"));
-        assert!(!visit("file:///etc/passwd"));
-        assert!(!visit("tauri://localhost/"));
+        for blocked in [
+            "http://127.0.0.1:5187/",
+            "http://localhost:5187/",
+            "http://localhost.:5187/",
+            "http://0.0.0.0:5187/",
+            "http://[::1]:5187/",
+            "http://[::]:5187/",
+            "http://[::ffff:127.0.0.1]:5187/",
+            "http://[::ffff:0.0.0.0]:5187/",
+            "http://127.0.0.1:4848/",
+            "http://localhost:4848/",
+            "http://0.0.0.0:4848/",
+            "http://[::1]:4848/",
+            "http://[::]:4848/",
+            "http://[::ffff:127.0.0.1]:4848/",
+            "file:///etc/passwd",
+            "tauri://localhost/",
+        ] {
+            assert!(!visit(blocked), "{blocked} must be refused");
+            // Loopback app/control ports 5187 and 4848 must be blocked even when `own` is None.
+            assert!(
+                !may_visit(&Url::parse(blocked).unwrap(), None),
+                "{blocked} must be refused without own"
+            );
+        }
+
+        // Loopback/unspecified aliases on a custom `own` port are also refused.
+        let custom_own = Url::parse("http://127.0.0.1:9999").unwrap();
+        for alias in [
+            "http://localhost:9999/",
+            "http://0.0.0.0:9999/",
+            "http://[::1]:9999/",
+            "http://[::]:9999/",
+            "http://[::ffff:127.0.0.1]:9999/",
+        ] {
+            assert!(
+                !may_visit(&Url::parse(alias).unwrap(), Some(&custom_own)),
+                "{alias} must be refused for custom own"
+            );
+        }
     }
 
     #[cfg(target_os = "macos")]

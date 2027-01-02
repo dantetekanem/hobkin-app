@@ -126,3 +126,50 @@ test('without the agents grant, or once its lease is over, the phone follows and
     assert.deepEqual([mac.done, sent], [[], []])
   }
 })
+
+test('action_answer, routine_enable, and routine_run require the approvals grant', async () => {
+  const actions: unknown[] = []
+  const phoneSeat: PhoneSeat = {
+    read: () => ({ items: [], start: true }),
+    rows: (rows) => [...rows],
+    markRead: async () => {},
+    seen: async () => {},
+    answerAction: async (args) => void actions.push(['answerAction', args]),
+    enableRoutine: async (id, enabled) => void actions.push(['enableRoutine', id, enabled]),
+    runRoutine: async (id) => void actions.push(['runRoutine', id]),
+  }
+  const writeControls = [
+    { type: 'action_answer', id: 'dec-1', by: 'decision', value: 'yes' },
+    { type: 'routine_enable', routine_id: 'morning-brief', enabled: false },
+    { type: 'routine_run', routine_id: 'morning-brief' },
+  ]
+
+  // Without 'approvals' (even with agents_read + chat + voice), all three are refused.
+  const withoutApprovals = phoneSession({
+    lease: { id: 'lease', principal: { grants: ['voice', 'chat', 'agents_read'], signal: new AbortController().signal } } as unknown as RemoteLease,
+    seat: phoneSeat,
+    send: () => {},
+    failed: () => {},
+  })
+  for (const control of writeControls) {
+    assert.throws(() => withoutApprovals.take(control), /Approvals scope required/)
+  }
+  assert.deepEqual(actions, [])
+
+  // With 'approvals', all three proceed cleanly.
+  const withApprovals = phoneSession({
+    lease: { id: 'lease', principal: { grants: ['voice', 'chat', 'agents_read', 'approvals'], signal: new AbortController().signal } } as unknown as RemoteLease,
+    seat: phoneSeat,
+    send: () => {},
+    failed: () => {},
+  })
+  for (const control of writeControls) {
+    assert.equal(withApprovals.take(control), true)
+  }
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(actions, [
+    ['answerAction', { id: 'dec-1', by: 'decision', value: 'yes' }],
+    ['enableRoutine', 'morning-brief', false],
+    ['runRoutine', 'morning-brief'],
+  ])
+})

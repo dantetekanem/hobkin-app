@@ -6,6 +6,7 @@ import { readKeptJson } from '../store.mjs';
 import { readApprovals } from './catalog.mjs';
 import { checkpoint, directory, inspectBatch, validTrace, writeVerification } from './evidence.mjs';
 import { estimate, planBatch, PLAN_MS, summarize } from './planner.mjs';
+import { DEFAULT_SANDBOX_TIMEOUT_MS } from './sandbox.mjs';
 
 export { inspectBatch };
 
@@ -48,25 +49,46 @@ function learn(root, slug, head, rows, completed) {
   atomicJson(timingsPath(root, slug), data);
 }
 
-const execute = async args => (await import('./engine.mjs')).runProperty(args);
+const execute = async ({ signal, ...args }) => (await import('./engine.mjs')).runProperty(args, { ...(signal ? { signal } : {}) });
 const interrupted = { state: 'interrupted', reason: 'No verified outcome. Retry this rule explicitly.' };
 
-async function runOne({ repo, head, check = execute }, rule, replay) {
+async function runOne({ repo, head, check = execute, signal, timeoutMs = DEFAULT_SANDBOX_TIMEOUT_MS }, rule, replay) {
+  if (signal?.aborted) return { state: 'interrupted', reason: 'Property check interrupted.' };
+  const effectiveTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_SANDBOX_TIMEOUT_MS;
+  const controller = new AbortController();
+  const onCallerAbort = () => controller.abort(signal.reason);
+  signal?.addEventListener('abort', onCallerAbort, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error(`Property check timed out after ${effectiveTimeoutMs}ms.`));
+  }, effectiveTimeoutMs);
+  timer.unref?.();
   try {
     // Only runBatch and replayFinding call this, after rechecking the exact local approval.
     const browserConsent = rule.engine === 'bombadil' ? { granted: true, ruleId: rule.id, digest: rule.digest } : undefined;
-    const result = await check({ repo, head, rule, replay, browserConsent });
+    const result = await check({ repo, head, rule, replay, browserConsent, signal: controller.signal, timeoutMs: effectiveTimeoutMs });
+    if (timedOut) return { state: 'interrupted', reason: `Property check timed out after ${effectiveTimeoutMs}ms.` };
+    if (signal?.aborted) return { state: 'interrupted', reason: 'Property check interrupted.' };
     const { state, trace, cases, reason } = result;
     if (state === 'violated' && validTrace(trace)) return { state, trace };
     if (state === 'passed') return { state, ...(Number.isSafeInteger(cases) ? { cases } : {}) };
     if (state === 'interrupted' || state === 'unavailable') return { state, reason: reason?.slice(0, 300) };
-  } catch { /* A runner error is not a counterexample. Never persist arbitrary stderr. */ }
+  } catch {
+    if (timedOut) return { state: 'interrupted', reason: `Property check timed out after ${effectiveTimeoutMs}ms.` };
+    if (signal?.aborted) return { state: 'interrupted', reason: 'Property check interrupted.' };
+    /* A runner error is not a counterexample. Never persist arbitrary stderr. */
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onCallerAbort);
+  }
   return interrupted;
 }
 
 export function runBatch(options) {
-  const { root, slug, head, rules, now = Date.now, idle = () => true, retry = false, scope,
+  const { root, slug, head, rules, now = Date.now, idle = () => true, retry = false, scope, signal,
     approvals = () => readApprovals(root, slug) } = options;
+  if (signal?.aborted) return Promise.resolve({ ...inspectBatch(options), started: 0 });
   return exclusively(root, async () => {
     const clock = options.now ?? (() => performance.now());
     const allowed = approvals();
@@ -102,7 +124,7 @@ export function runBatch(options) {
     let started = 0;
     const completed = [];
     for (const rule of batch) {
-      if (!idle() || rule.estimateMs > remaining) break;
+      if (signal?.aborted || !idle() || rule.estimateMs > remaining) break;
       if (approvals()[rule.id] !== rule.digest) continue;
       const index = rows.findIndex(row => row.id === rule.id);
       const identity = { id: rule.id, digest: rule.digest };

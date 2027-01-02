@@ -282,7 +282,7 @@ test('approve-merge queues in background immediately, auto-spawns conflict agent
   assert.equal(reviews.list().reviews.some((r) => r.id === id1 || r.id === id2), false)
 })
 
-test('upfront conflicting GitHub PR previews without refusing, queues in background, posts user comments once, spawns conflict agent, and completes merge', async (t) => {
+test('upfront conflicting GitHub PR previews without refusing, queues in background, spawns conflict agent, and marks merged only when agent actually merged it', async (t) => {
   const id = reviewIdOf({ kind: 'pull', owner: 'acme', repo: 'shop', number: 42 })
   const head = sampleReview.change.head
   const fixedHead = 'b'.repeat(40)
@@ -311,7 +311,7 @@ test('upfront conflicting GitHub PR previews without refusing, queues in backgro
     },
     work: () => ({ workAction: async () => ({ ok: true }) }),
     card: () => null,
-    gh: async (args, input): Promise<GhOutcome> => {
+    gh: async (args): Promise<GhOutcome> => {
       if (args[0] === 'pr' && args[1] === 'view') {
         return {
           kind: 'done',
@@ -347,11 +347,7 @@ test('upfront conflicting GitHub PR previews without refusing, queues in backgro
         }
       }
       if (method === 'PUT' && path === 'repos/acme/shop/pulls/42/merge') {
-        const body = JSON.parse(input ?? '{}') as { sha?: string; merge_method?: string }
-        assert.equal(body.sha, fixedHead)
-        assert.equal(body.merge_method, 'squash')
-        prState = 'merged'
-        return { kind: 'done', stdout: JSON.stringify({ merged: true }) }
+        throw new Error('verifyAfterFix must never blindly PUT .../merge')
       }
       return { kind: 'done', stdout: '{}' }
     },
@@ -362,9 +358,9 @@ test('upfront conflicting GitHub PR previews without refusing, queues in backgro
         return { id: 'c0ffee11' }
       },
       waitFix: async () => {
-        // Agent resolved conflict and pushed fixedHead without running gh pr merge — queue finishes the merge!
-        prState = 'clean'
-        return { status: 'completed', said: 'Resolved conflicts and pushed clean branch.' }
+        // Conflict-fix agent resolved conflicts, verified checks, and merged the PR itself.
+        prState = 'merged'
+        return { status: 'completed', said: 'Resolved conflicts, checks passed, and merged PR #42.' }
       },
     },
   })
@@ -381,9 +377,148 @@ test('upfront conflicting GitHub PR previews without refusing, queues in backgro
   assert.equal(spawned.length, 1)
   assert.equal(spawned[0]!.pull?.number, 42)
   assert.equal(spawned[0]!.pull?.method, 'squash')
-  assert.ok(apiCalls.includes('PUT repos/acme/shop/pulls/42/merge'), 'queue completes final merge after fix agent pushes clean commit')
+  assert.equal(apiCalls.includes('PUT repos/acme/shop/pulls/42/merge'), false, 'never runs a blind fallback PUT .../merge')
   assert.equal(reviews.status(id).mergeAsked, undefined)
   assert.equal(store.landedAt(target) != null, true)
+})
+
+test('verifyAfterFix refuses blind fallback merge when conflict-fix agent finishes without merging (GitHub PR and local change)', async (t) => {
+  // 1) GitHub PR: agent stops cleanly with status=completed after pushing unmerged commits (e.g. failing tests).
+  const id = reviewIdOf({ kind: 'pull', owner: 'acme', repo: 'shop', number: 43 })
+  const head = sampleReview.change.head
+  const fixedHead = 'c'.repeat(40)
+  const store = reviewStore(temporaryDirectory(t))
+  const target = targetOfReviewId(id)!
+  store.write(
+    target,
+    {
+      ...sampleReview,
+      id,
+      change: { ...sampleReview.change, title: 'Fix invoices', project: 'acme/shop', branch: 'feat/invoices', head },
+    },
+    sampleFiles,
+    { preparedAt: '2026-12-31T04:00:00.000Z', storyBy: 'host', owner: { author: 'alice', mine: true, viewer: 'alice' } },
+  )
+
+  let prState: 'dirty' | 'clean' = 'dirty'
+  const apiCalls: string[] = []
+  const reviews = new Reviews({
+    store,
+    sources: {
+      change: { head: async () => null, read: async () => Promise.reject(new Error('unused')) },
+      pull: { head: async () => (prState === 'dirty' ? head : fixedHead), start: async () => sampleReview.change.base, read: async () => Promise.reject(new Error('unused')) },
+    },
+    work: () => ({ workAction: async () => ({ ok: true }) }),
+    card: () => null,
+    gh: async (args): Promise<GhOutcome> => {
+      if (args[0] === 'pr' && args[1] === 'view') {
+        return {
+          kind: 'done',
+          stdout: JSON.stringify({
+            headRefOid: head,
+            headRefName: 'feat/invoices',
+            baseRefName: 'main',
+            isDraft: false,
+            mergeable: prState === 'dirty' ? 'CONFLICTING' : 'MERGEABLE',
+            mergeStateStatus: prState === 'dirty' ? 'DIRTY' : 'CLEAN',
+            statusCheckRollup: [],
+          }),
+        }
+      }
+      const method = args.includes('--method') ? args[args.indexOf('--method') + 1] : 'GET'
+      const path = args.find((arg) => arg === 'user' || arg.startsWith('repos/')) ?? ''
+      apiCalls.push(`${method} ${path}`)
+      if (path === 'user') return { kind: 'done', stdout: JSON.stringify({ login: 'alice' }) }
+      if (path === 'repos/acme/shop') return { kind: 'done', stdout: JSON.stringify({ default_branch: 'main', allow_squash_merge: true }) }
+      if (method === 'GET' && path === 'repos/acme/shop/pulls/43') {
+        return {
+          kind: 'done',
+          stdout: JSON.stringify({
+            state: 'open',
+            merged: false,
+            draft: false,
+            mergeable: prState === 'dirty' ? false : true,
+            mergeable_state: prState === 'dirty' ? 'dirty' : 'clean',
+            user: { login: 'alice' },
+            base: { ref: 'main' },
+            head: { sha: prState === 'dirty' ? head : fixedHead, ref: 'feat/invoices' },
+          }),
+        }
+      }
+      return { kind: 'done', stdout: '{}' }
+    },
+    backgroundMerge: {
+      folderOf: async () => '/tmp/acme-shop',
+      startFix: async () => ({ id: 'dead0043' }),
+      waitFix: async () => {
+        prState = 'clean'
+        return { status: 'completed', said: 'Resolved conflicts but tests failed, so I stopped without merging.' }
+      },
+    },
+  })
+  t.after(() => reviews.close())
+
+  const preview = await reviews.preview(id, 'approve-merge', '', head)
+  await reviews.verdict(id, 'approve-merge', '', preview.confirm, head)
+  await reviews.settledMerges(id)
+
+  assert.equal(apiCalls.some((c) => c.startsWith('PUT ') || c.startsWith('POST repos/acme/shop/issues/')), false, 'must never issue blind merge PUT or merge comment')
+  assert.equal(reviews.status(id).mergeAsked?.state, 'failed')
+  assert.equal(reviews.status(id).mergeAsked?.hobkin, 'dead0043')
+  assert.match(reviews.status(id).mergeAsked?.why ?? '', /tests failed, so I stopped without merging/i)
+  assert.equal(store.landedAt(target), null)
+
+  // 2) Local Work change: agent stops cleanly without landing -> never calls workAction('merge') or workAction('mergePr').
+  const { repo, makeBranch, git } = gitRepo(t, 'shop-noblind')
+  const branch = 'hobkin/item9-noblind'
+  const h = makeBranch(branch, 'src/a.js', 'export const a = 10\n', 'Branch change')
+  // Advance main with a conflicting edit so initial merge hits conflict.
+  writeFileSync(join(repo, 'src/a.js'), 'export const a = 99\n')
+  git('add', '.')
+  git('commit', '--quiet', '-m', 'Conflicting main change')
+
+  const workActions: string[] = []
+  const localStore = reviewStore(temporaryDirectory(t))
+  const localId = 'change:shop:item9'
+  const localReviews = new Reviews({
+    store: localStore,
+    projectRepository: () => 'acme/shop',
+    sources: {
+      change: changeSource({
+        find: () => ({ project: 'shop', title: 'Change item9', branch, head: h }),
+        repoOf: () => repo,
+        baseOf: async () => 'main',
+      }),
+      pull: { head: async () => null, read: async () => Promise.reject(new Error('unused')) },
+    },
+    work: () => ({
+      workAction: async (action) => {
+        workActions.push(action)
+        return { ok: true, message: 'should not happen' }
+      },
+    }),
+    card: () => ({ landing: 'merge', yes: 'Merge it', branch, pr: null }),
+    head: () => h,
+    landing: () => null,
+    merging: (_target, change) => mergePlan({ repo, into: 'main', ...change }),
+    backgroundMerge: {
+      folderOf: async () => repo,
+      startFix: async () => ({ id: 'dead0009' }),
+      waitFix: async () => ({ status: 'completed', said: 'Rebased branch but left unmerged because tests are red.' }),
+    },
+  })
+  t.after(() => localReviews.close())
+
+  localReviews.prepare(localId)
+  await localReviews.settled(localId)
+  const localPreview = await localReviews.preview(localId, 'approve-merge', '', h)
+  await localReviews.verdict(localId, 'approve-merge', '', localPreview.confirm, h)
+  await localReviews.settledMerges(localId)
+
+  assert.deepEqual(workActions, [], 'must never blindly invoke workAction merge/mergePr when agent stopped without merging')
+  assert.equal(localReviews.status(localId).mergeAsked?.state, 'failed')
+  assert.equal(localReviews.status(localId).mergeAsked?.hobkin, 'dead0009')
+  assert.match(localReviews.status(localId).mergeAsked?.why ?? '', /tests are red/i)
 })
 
 test('persisted merging state with no in-memory queue after host restart recovers cleanly to failed instead of staying stuck', (t) => {

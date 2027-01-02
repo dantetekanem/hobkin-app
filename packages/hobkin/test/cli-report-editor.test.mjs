@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { atomicJson, initialize } from '../src/cli/config.mjs';
+import { HobkinApplication } from '../src/cli/application.mjs';
 import { buildInvocation } from '../src/cli/harnesses.mjs';
-import { editReport } from '../src/cli/report-editor.mjs';
+import { editReport, isInternalWorkRun, reportEditorBinding } from '../src/cli/report-editor.mjs';
+import { fakePi } from './helpers/pi-session.mjs';
 
 const binding = { harness: 'pi', model: 'openai/checks', effort: 'medium' };
 const draft = [
@@ -178,6 +181,77 @@ test('the editor runs with no tools, no extensions and the guide Hobkin ships', 
   const system = args[args.indexOf('--system-prompt') + 1];
   assert.match(system, /Humanizer: remove AI writing patterns/);
   assert.match(system, /Keep every number/);
+  assert.ok(Buffer.byteLength(system, 'utf8') < 2500, 'uses the concise report-editing prompt instead of the 33 KB manual');
+
+  // The full manual remains intact for callers like `brief.mjs`.
+  const fullManual = readFileSync(new URL('../src/prompts/humanizer.md', import.meta.url), 'utf8');
+  assert.ok(Buffer.byteLength(fullManual, 'utf8') > 20000);
+});
+
+test('reportEditorBinding routes to fast tier at low effort and falls back to background at low effort', () => {
+  assert.deepEqual(
+    reportEditorBinding({
+      tiers: { fast: { model: 'anthropic/claude-haiku-4-5', effort: 'medium' } },
+      background: { harness: 'pi', model: 'anthropic/claude-sonnet-4-5', effort: 'medium' },
+    }),
+    { harness: 'pi', model: 'anthropic/claude-haiku-4-5', effort: 'low' },
+  );
+  assert.deepEqual(
+    reportEditorBinding({
+      background: { harness: 'pi', model: 'anthropic/claude-sonnet-4-5', effort: 'medium' },
+    }),
+    { harness: 'pi', model: 'anthropic/claude-sonnet-4-5', effort: 'low' },
+  );
+});
+
+test('editReport skips internal Work runs and HobkinApplication wires fast/low binding and Work skip', async t => {
+  assert.equal(isInternalWorkRun({ id: 'work:proj:do:1', scheduleId: 'work.proj.do' }), true);
+  assert.equal(isInternalWorkRun({ id: 'run:1', work: { slug: 'proj', lane: 'look' } }), true);
+  assert.equal(isInternalWorkRun({ id: 'mail:1', scheduleId: 'mail-triage' }), false);
+
+  const direct = editor(t, human, { request: { id: 'work:proj:do:1', scheduleId: 'work.proj.do', work: { slug: 'proj', lane: 'do' } } });
+  assert.equal((await direct.edit(finished(draft))).text, draft);
+  assert.deepEqual(direct.requests, []);
+
+  // End-to-end through HobkinApplication: routine uses fast/low, Work run skips humanizer completely.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-report-editor-app-')));
+  const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
+  config.main.model = 'fixture/local';
+  config.background.model = 'anthropic/claude-sonnet-4-5';
+  config.background.effort = 'medium';
+  config.tiers = { fast: { model: 'anthropic/claude-haiku-4-5', effort: 'medium' } };
+  atomicJson(join(root, 'config.json'), config);
+
+  const humanizerCalls = [];
+  const app = await HobkinApplication.open(root, {
+    createMain: fakePi(root).createMain,
+    intervalMs: 60000,
+    runHarness: async request => {
+      if (request.purpose === 'humanizer') {
+        humanizerCalls.push(request);
+        return { status: 'completed', text: human };
+      }
+      return { status: 'completed', text: draft, cost: null };
+    },
+  });
+  t.after(async () => {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  await app.runtime.dispatch(
+    { id: 'work:harbor:do:1', kind: 'background', scheduleId: 'work.harbor.do', work: { slug: 'harbor', lane: 'do' } },
+    async () => ({ status: 'completed', text: draft, cost: null }),
+  );
+  assert.equal(humanizerCalls.length, 0, 'internal Work runs skip humanizer');
+
+  await app.runtime.dispatch(
+    { id: 'mail-triage:1', kind: 'background', scheduleId: 'mail-triage' },
+    async () => ({ status: 'completed', text: draft, cost: null }),
+  );
+  assert.equal(humanizerCalls.length, 1);
+  assert.equal(humanizerCalls[0].model, 'anthropic/claude-haiku-4-5');
+  assert.equal(humanizerCalls[0].effort, 'low');
 });
 
 test('the guide ships with its license', () => {

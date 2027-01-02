@@ -34,15 +34,17 @@ export async function eventually<T>(look: () => T | undefined | false | null | '
   }
 }
 
+export const FULL_GRANTS: readonly string[] = ['agents_read', 'approvals', 'chat', 'voice']
+
 /** The protected storage of a Mac that is registered at this address and paired with the phone below. */
-export const pairedVault = (apiBaseUrl: string): Buffer =>
+export const pairedVault = (apiBaseUrl: string, grants: readonly string[] = FULL_GRANTS): Buffer =>
   Buffer.from(
     JSON.stringify({
       version: 1,
       ed: p.host_ed25519.priv_hex,
       x: p.host_x25519.priv_hex,
       registration: { hostDeviceId: HOST, apiBaseUrl },
-      pins: [{ deviceId: PHONE, ed25519: p.client_ed25519.pub_hex, x25519: p.client_x25519.pub_hex, grants: p.capabilities }],
+      pins: [{ deviceId: PHONE, ed25519: p.client_ed25519.pub_hex, x25519: p.client_x25519.pub_hex, grants }],
       revoked: [],
       pending: [],
       disabled: false,
@@ -50,7 +52,7 @@ export const pairedVault = (apiBaseUrl: string): Buffer =>
   )
 
 /** One end of the paired identities, before any hello. */
-export function handshake(role: 'client' | 'host'): E2eeHandshake {
+export function handshake(role: 'client' | 'host', grants: readonly string[] = FULL_GRANTS): E2eeHandshake {
   const own = role === 'client' ? { id: PHONE, ed: p.client_ed25519, x: p.client_x25519 } : { id: HOST, ed: p.host_ed25519, x: p.host_x25519 }
   const peer = role === 'client' ? { id: HOST, ed: p.host_ed25519, x: p.host_x25519 } : { id: PHONE, ed: p.client_ed25519, x: p.client_x25519 }
   return new E2eeHandshake({
@@ -58,7 +60,7 @@ export function handshake(role: 'client' | 'host'): E2eeHandshake {
     deviceId: own.id,
     signingSeed: Buffer.from(own.ed.priv_hex, 'hex'),
     staticPrivate: Buffer.from(own.x.priv_hex, 'hex'),
-    pin: { deviceId: peer.id, ed25519: peer.ed.pub_hex, x25519: peer.x.pub_hex, grants: p.capabilities },
+    pin: { deviceId: peer.id, ed25519: peer.ed.pub_hex, x25519: peer.x.pub_hex, grants },
   })
 }
 
@@ -75,7 +77,7 @@ export type RemoteControl = { type: string; [field: string]: unknown }
 /** One session of the phone's app, from its hello to its last frame. The app keeps its lists from one to the next. */
 export class PhoneSession {
   readonly #relay: FakeRelay
-  readonly #handshake = handshake('client')
+  readonly #handshake: E2eeHandshake
   readonly #unread: RemoteControl[] = []
   #work: Promise<void> = Promise.resolve()
   #failure: unknown
@@ -91,8 +93,9 @@ export class PhoneSession {
   /** Whether list frames are acknowledged as they arrive. */
   acknowledges = true
 
-  constructor(relay: FakeRelay, lists = new Phone()) {
+  constructor(relay: FakeRelay, lists = new Phone(), grants: readonly string[] = FULL_GRANTS) {
     this.#relay = relay
+    this.#handshake = handshake('client', grants)
     this.lists = lists
     lists.connected()
   }
@@ -269,8 +272,8 @@ export class FakeRelay {
     await pong
   }
 
-  phone(lists?: Phone): PhoneSession {
-    return new PhoneSession(this, lists)
+  phone(lists?: Phone, grants: readonly string[] = FULL_GRANTS): PhoneSession {
+    return new PhoneSession(this, lists, grants)
   }
 }
 
@@ -297,9 +300,16 @@ const deny = async (): Promise<never> => {
 }
 
 /** The Mac's side of the relay over a seat a test makes up, without a host around it. */
-export async function fixtureMac(t: TestContext, { seat = {}, ...options }: Partial<Omit<VoiceBridgeOptions, 'seat'>> & { seat?: Partial<VoiceHostSeat> } = {}) {
+export async function fixtureMac(
+  t: TestContext,
+  { seat = {}, grants = FULL_GRANTS, sessions, ...options }: Partial<Omit<VoiceBridgeOptions, 'seat'>> & {
+    seat?: Partial<VoiceHostSeat>
+    grants?: readonly string[]
+    sessions?: Set<string> | import('../src/remote/relay.ts').SeenSessionsStore
+  } = {},
+) {
   const server = await FakeRelay.start(t)
-  let vault = pairedVault(server.origin)
+  let vault = pairedVault(server.origin, grants)
   const identity = await RemoteIdentity.open({ home: '/fixture', protectedStore: { read: async () => vault, write: async (_home, data) => { vault = Buffer.from(data) } } })
   const remoteSeat: VoiceHostSeat = {
     dataRoot: () => '/fixture',
@@ -344,8 +354,8 @@ export async function fixtureMac(t: TestContext, { seat = {}, ...options }: Part
     onKill: () => relay.close(),
     relayState: () => (relay.ready ? 'online' : 'offline'),
   })
-  const endSession = bindRemoteVoice(relay, owner, bridge, () => 'fixture-home-epoch')
+  const endSession = bindRemoteVoice(relay, owner, bridge, () => 'fixture-home-epoch', undefined, undefined, sessions)
   await relay.start()
   await server.connected()
-  return { server, bridge, owner, relay, providers, phone: (lists?: Phone) => server.phone(lists) }
+  return { server, bridge, owner, relay, providers, phone: (lists?: Phone) => server.phone(lists, grants) }
 }

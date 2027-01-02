@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { GITHUB_LIMIT, type ChecksState, type GitHubIssue, type GitHubPull, type ReviewState } from '../protocol.ts'
-import { plainWords, type GitHubRead, type GitHubSource } from './github.ts'
+import { parseRetryAfterMs, plainWords, type GitHubRead, type GitHubSource } from './github.ts'
 import { findGh, type GhOutcome } from '#host/review/gh.ts'
 
 /**
@@ -177,11 +177,10 @@ function issuesOf(assigned: unknown[], authored: unknown[]): GitHubIssue[] {
   return newestFirst([...byUrl.values()])
 }
 
-/** The first error GitHub's answer carries, in plain words. */
-function firstError(answer: unknown): string | null {
+/** The first error GitHub's answer carries, in plain words, plus the raw text for retry-after parsing. */
+function firstErrorRaw(answer: unknown): string | null {
   const errors = at(answer, 'errors')
-  const message = Array.isArray(errors) ? text(at(errors[0], 'message')) : null
-  return message ? plainWords(message) : null
+  return Array.isArray(errors) ? text(at(errors[0], 'message')) : null
 }
 
 /** What `gh api graphql` printed for the read. */
@@ -192,10 +191,18 @@ export function readAnswer(stdout: string): GitHubRead {
   } catch {
     return { found: 'failed', message: 'gh answered with something that is not JSON.' }
   }
-  const problem = firstError(answer)
+  const rawProblem = firstErrorRaw(answer)
+  const problem = rawProblem ? plainWords(rawProblem) : null
   const data = at(answer, 'data')
   const login = text(at(data, 'viewer', 'login'))
-  if (!login) return { found: 'failed', message: problem ? `GitHub could not answer: ${problem}` : 'GitHub sent no data.' }
+  if (!login) {
+    const retryAfterMs = rawProblem ? parseRetryAfterMs(rawProblem) : null
+    return {
+      found: 'failed',
+      message: problem ? `GitHub could not answer: ${problem}` : 'GitHub sent no data.',
+      ...(retryAfterMs !== null ? { retryAfterMs } : {}),
+    }
+  }
 
   /** One of the query's searches: the nodes it sent, and how many GitHub found in all. */
   const searchOf = (name: string) => ({ nodes: nodesOf(at(data, name)), count: at(data, name, 'issueCount') })
@@ -233,13 +240,18 @@ function readOf(outcome: GhOutcome): GitHubRead {
       return readAnswer(outcome.stdout)
     case 'failed': {
       // gh's own exit code for a command that needs a sign-in it does not have.
-      if (outcome.code === 4) return { found: 'signed-out', message: null }
+      if (outcome.code === 4 || /\bnot logged into\b/i.test(outcome.stderr)) return { found: 'signed-out', message: null }
       if (/HTTP 401|Bad credentials/i.test(outcome.stderr)) return { found: 'signed-out', message: 'GitHub no longer accepts the sign-in gh has.' }
       // GitHub sent data and an error with it, and gh ended on the error. What it sent still counts.
       const partial = outcome.stdout.trim() ? readAnswer(outcome.stdout) : null
       if (partial?.found === 'connected') return partial
       const said = plainWords(outcome.stderr)
-      return { found: 'failed', message: `gh could not read GitHub: ${said || `it ended with code ${outcome.code ?? 'unknown'}.`}` }
+      const retryAfterMs = parseRetryAfterMs(outcome.stderr) ?? (partial?.found === 'failed' ? (partial.retryAfterMs ?? null) : null)
+      return {
+        found: 'failed',
+        message: `gh could not read GitHub: ${said || `it ended with code ${outcome.code ?? 'unknown'}.`}`,
+        ...(retryAfterMs !== null ? { retryAfterMs } : {}),
+      }
     }
   }
 }

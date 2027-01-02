@@ -37,6 +37,11 @@ export interface ClaudeHarnessRequest {
   sessionFile: string
   /** The Claude session an earlier turn of a durable Hobkin started. Claude continues it instead of starting one. */
   resume?: string
+  /**
+   * When resuming a Claude Code session (non-conference), omit `--append-system-prompt` unless set to `false`
+   * so Anthropic's prompt cache prefix stays intact across turns.
+   */
+  resumePromptUnchanged?: boolean
   quotaSession?: string
   quotaModel?: string
   effort?: string
@@ -229,6 +234,7 @@ function claudeArguments(
   const slug = request.quotaSession && request.quotaSession === request.resume && request.quotaModel && /^[a-z0-9][a-z0-9._-]{0,127}$/i.test(request.quotaModel)
     ? request.quotaModel : model
   const conference = request.conferenceTurn === true
+  const omitResumedDirections = !conference && Boolean(request.resume) && request.resumePromptUnchanged !== false
   return [
     '-p',
     '--input-format', 'stream-json',
@@ -248,7 +254,7 @@ function claudeArguments(
       '--permission-mode', PERMISSION_MODE[permissions],
     ]),
     ...(request.resume ? ['--resume', request.resume] : ['--session-id', sessionId]),
-    ...(directions ? ['--append-system-prompt', directions] : []),
+    ...(directions && !omitResumedDirections ? ['--append-system-prompt', directions] : []),
     ...(slug === 'default' ? [] : ['--model', slug]),
     ...(level ? ['--effort', level] : []),
     ...(!conference && chrome ? ['--chrome'] : []),

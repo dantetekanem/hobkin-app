@@ -23,12 +23,15 @@ export interface HomeWidgetsOptions {
   now?: () => number
   /** How often the board and the results are read again and the widgets that are due started. */
   tickMs?: number
+  /** Whether any window is connected and wants scheduled widget refreshes. Defaults to `() => true`. */
+  wanted?: () => boolean
 }
 
 /** At most this many commands run at once on their schedules. Refresh, the user's own press, waits for none. */
 const MOST_AT_ONCE = 3
-/** A run that failed is tried again this soon at the latest, so a widget that failed once on a slow network comes back. */
-const RETRY_MOST_MS = 5 * 60_000
+/** Failed widget commands back off exponentially starting from `max(every, 1m)` up to 60 minutes. */
+const ERROR_BACKOFF_BASE_MS = 60_000
+const ERROR_BACKOFF_MAX_MS = 60 * 60_000
 const TICK_MS = 2000
 
 const ownBoard = (): BoardWidget[] => SECTIONS_ONLY.map((widget) => ({ ...widget }))
@@ -52,9 +55,11 @@ function sameStamps(held: Record<string, string>, now: Record<string, string>): 
 export class HomeWidgets {
   private readonly options: HomeWidgetsOptions
   private readonly now: () => number
+  private readonly wanted: () => boolean
   private board: Board | null = null
   private boardStamp: string | null = null
   private readonly commandKeys = new WeakMap<CommandWidget, string>()
+  private readonly failures = new Map<string, { key: string; count: number }>()
   /** Each widget's last result as read from the home, and the stamps of their files when they were read. */
   private kept: Record<string, KeptWidgetRun> = {}
   private stamps: Record<string, string> = {}
@@ -69,6 +74,7 @@ export class HomeWidgets {
   constructor(options: HomeWidgetsOptions) {
     this.options = options
     this.now = options.now ?? Date.now
+    this.wanted = options.wanted ?? (() => true)
     this.published = this.compute()
     this.publishedJson = JSON.stringify(this.published)
   }
@@ -94,8 +100,9 @@ export class HomeWidgets {
     await Promise.allSettled([...this.running.values()])
   }
 
-  /** Reads the home again and starts what is due. Never throws: while Hobkin is not open there is nothing to read. */
+  /** Reads the home again and starts what is due. Never throws: while Hobkin is not open or no window wants updates there is nothing to run. */
   tick(): void {
+    if (!this.wanted()) return
     let root: string
     try {
       root = this.options.root()
@@ -108,6 +115,7 @@ export class HomeWidgets {
       this.boardStamp = null
       this.kept = {}
       this.stamps = {}
+      this.failures.clear()
     }
     this.read(root)
 
@@ -169,7 +177,12 @@ export class HomeWidgets {
     const last = this.lastOf(widget)
     if (!last) return true
     const every = everyMs(widget.every)
-    const wait = last.error ? Math.min(every, RETRY_MOST_MS) : every
+    let wait = every
+    if (last.error) {
+      const tracked = this.failures.get(widget.id)
+      const failures = tracked && tracked.key === last.key ? Math.max(1, tracked.count) : 1
+      wait = Math.min(ERROR_BACKOFF_MAX_MS, Math.max(every, ERROR_BACKOFF_BASE_MS) * 2 ** (failures - 1))
+    }
     const since = now - Date.parse(last.at)
     // A clock set back leaves a last run in the future: it is due, rather than waiting for the clock to catch up.
     return !(since >= 0 && since < wait)
@@ -187,16 +200,25 @@ export class HomeWidgets {
       body: null,
       error: words(error),
     }))
+    let kept: KeptWidgetRun
     try {
-      return store.keepResult(root, result)
+      kept = store.keepResult(root, result)
     } catch (error) {
       // The result is shown though it could not be written; the next run writes again.
-      return {
+      kept = {
         ...result,
         error: result.error ?? `Its result could not be kept: ${words(error)}`,
         bodyAt: result.error ? null : result.at,
       }
     }
+    if (kept.error) {
+      const prev = this.failures.get(widget.id)
+      const count = prev && prev.key === kept.key ? prev.count + 1 : 1
+      this.failures.set(widget.id, { key: kept.key, count })
+    } else {
+      this.failures.delete(widget.id)
+    }
+    return kept
   }
 
   private run(root: string, widget: CommandWidget, notifyNow = true, fresh = false): Promise<KeptWidgetRun> {

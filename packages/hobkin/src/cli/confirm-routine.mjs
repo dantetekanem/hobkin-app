@@ -86,8 +86,19 @@ export function createUserActivityCheck() {
   };
 }
 
+const SHELL_ENV_ALLOWLIST = ['PATH', 'HOME', 'TMPDIR', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TERM'];
+
+/** Builds an explicit minimal environment allowlist so routine confirmation commands never inherit host secrets. */
+export function minimalShellEnv(env = process.env) {
+  const allowed = {};
+  for (const key of SHELL_ENV_ALLOWLIST) {
+    if (typeof env?.[key] === 'string') allowed[key] = env[key];
+  }
+  return allowed;
+}
+
 /** Runs one shell command in `cwd` with a bounded timeout and combined sanitized output capture. */
-export function runShellCommand(command, { cwd, timeoutMs, signal, onStdout } = {}) {
+export function runShellCommand(command, { cwd, timeoutMs, signal, onStdout, env = process.env } = {}) {
   return new Promise(resolve => {
     let stdout = '';
     let stderr = '';
@@ -102,7 +113,7 @@ export function runShellCommand(command, { cwd, timeoutMs, signal, onStdout } = 
     const child = spawn('/bin/sh', ['-c', command], {
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
+      env: minimalShellEnv(env),
     });
     const append = (current, chunk) => current.length < 16384 ? current + chunk.toString('utf8').slice(0, 16384 - current.length) : current;
     child.stdout?.on('data', chunk => {

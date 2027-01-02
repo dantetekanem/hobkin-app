@@ -27,10 +27,11 @@ import { spawn, spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import { binaryUserPathProblems } from './check.ts'
 import { clearCodegenAssets, verifyCodegenAssets } from './codegen-assets.ts'
 import { BUILD_CHIPS, isBuildChip, type Chip } from './feed.ts'
 import { assertPiMode, bundlePi, verifyPiForBuild } from './pi.ts'
@@ -147,17 +148,37 @@ async function officialBun(source: string, chip: Chip, work: string): Promise<st
 }
 
 /** The environment without any secret: what every step but `tauri build` gets. */
-function withoutSecrets(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env }
+function withoutSecrets(parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...parent }
   for (const name of [...SECRET_VARS, ...NOTARY_VARS]) delete env[name]
   return env
 }
 
+/** Appends `--remap-path-prefix` flags so release binaries never embed the building Mac's home, Cargo or checkout paths. */
+export function remappedRustflags(parent: NodeJS.ProcessEnv = process.env, source?: string): string {
+  const home = parent.HOME || homedir()
+  const cargoHome = parent.CARGO_HOME || join(home, '.cargo')
+  // rustc matches `--remap-path-prefix` in reverse order, so put the broad home prefix before the more specific prefixes.
+  const flags = [
+    ...(parent.RUSTFLAGS?.trim() ? [parent.RUSTFLAGS.trim()] : []),
+    `--remap-path-prefix=${home}=/home`,
+    `--remap-path-prefix=${cargoHome}=/cargo`,
+    ...(source ? [`--remap-path-prefix=${source}=/src`] : []),
+  ]
+  return flags.join(' ')
+}
+
 /** The environment `tauri build` gets: the identity, the updater key, and the chosen notary route only, never for an ad hoc build. */
-function tauriEnvironment(signing: ReleaseSigning, work: string): NodeJS.ProcessEnv {
+export function tauriEnvironment(signing: ReleaseSigning, work: string, source?: string, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   // A certificate in the environment would make Tauri sign from a keychain of its own, apart from the staged files'.
-  const env: NodeJS.ProcessEnv = { ...withoutSecrets(), ...MAC_BUNDLE_ENV, CARGO_TARGET_DIR: join(work, 'target'), APPLE_SIGNING_IDENTITY: signing.identity! }
-  for (const name of ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']) if (process.env[name] !== undefined) env[name] = process.env[name]
+  const env: NodeJS.ProcessEnv = {
+    ...withoutSecrets(parent),
+    ...MAC_BUNDLE_ENV,
+    CARGO_TARGET_DIR: join(work, 'target'),
+    APPLE_SIGNING_IDENTITY: signing.identity!,
+    RUSTFLAGS: remappedRustflags(parent, source),
+  }
+  for (const name of ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']) if (parent[name] !== undefined) env[name] = parent[name]
   const notary = signing.notary
   if (notary?.route === 'api-key') Object.assign(env, { APPLE_API_KEY: notary.keyId, APPLE_API_ISSUER: notary.issuer, APPLE_API_KEY_PATH: notary.keyPath })
   if (notary?.route === 'apple-id') Object.assign(env, { APPLE_ID: notary.appleId, APPLE_PASSWORD: notary.password, APPLE_TEAM_ID: notary.teamId })
@@ -366,7 +387,7 @@ function checkGatekeeper(bundle: Bundle): void {
 }
 
 /** Only the paths needed for the local toolchains and their caches cross into a QA build. */
-export function qaEnvironment(work: string, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function qaEnvironment(work: string, parent: NodeJS.ProcessEnv = process.env, source?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
   for (const key of ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'BUN_INSTALL', 'CARGO_HOME', 'RUSTUP_HOME']) {
     if (parent[key]) env[key] = parent[key]
@@ -375,6 +396,7 @@ export function qaEnvironment(work: string, parent: NodeJS.ProcessEnv = process.
     ...env, ...MAC_BUNDLE_ENV, APPLE_SIGNING_IDENTITY: '-', PI_OFFLINE: '1',
     HOBKIN_BUNDLE_PI: bundlePi(parent) ? '1' : '0',
     CARGO_TARGET_DIR: join(work, 'target'), CARGO_BUILD_JOBS: '5', CARGO_NET_OFFLINE: 'true',
+    RUSTFLAGS: remappedRustflags(parent, source),
   }
 }
 
@@ -413,7 +435,7 @@ async function assembleMac(commit: string, chip: Chip, work: string, mode: Build
   rmSync(join(work, 'target', triple, 'release', 'bundle'), { recursive: true, force: true })
   const cargoBuildDir = join(work, 'target', triple, 'release', 'build')
   clearCodegenAssets(cargoBuildDir)
-  const tauriEnv = mode.kind === 'qa' ? env : tauriEnvironment(mode.signing, work)
+  const tauriEnv = mode.kind === 'qa' ? qaEnvironment(work, process.env, source) : tauriEnvironment(mode.signing, work, source)
   step('tauri build', process.execPath, tauriArguments(source, triple, mode.kind), { cwd: source, env: tauriEnv })
   const codegenAssets = verifyCodegenAssets(cargoBuildDir)
   if (codegenAssets.problems.length) throw new Stop(`Embedded UI assets failed integrity verification:\n- ${codegenAssets.problems.join('\n- ')}`)
@@ -421,6 +443,9 @@ async function assembleMac(commit: string, chip: Chip, work: string, mode: Build
 
   const bundle = bundleOf(work, triple, chip, mode.kind)
   checkSignatures(bundle.app, mode.kind === 'qa' ? '-' : mode.signing.identity!)
+  const executable = join(bundle.app, 'Contents', 'MacOS', 'hobkin')
+  const leaked = binaryUserPathProblems(executable, shown(executable))
+  if (leaked.length) throw new Stop(`The release binary leaks local user paths:\n- ${leaked.join('\n- ')}`)
   // A later private installation must see the committed inputs, not the stage's temporary subset.
   for (const name of ['package.json', 'bun.lock']) {
     const shipped = readFileSync(join(bundle.app, 'Contents/Resources/app/node_modules/hobkin', name))

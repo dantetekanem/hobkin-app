@@ -7,6 +7,8 @@ import { atomicJson, initialize, loadConfig } from '../src/cli/config.mjs';
 import { clientNotice, clientNoticesToPost } from '../src/cli/client-notices.mjs';
 import { Desk } from '../src/cli/desk-queue.mjs';
 import { answerDecision, fileDecision, openDecisions } from '../src/cli/decisions.mjs';
+import { writeAnswersView } from '../src/cli/decided.mjs';
+import { recordEvent } from '../src/cli/events.mjs';
 import { applyDreamPass, readDreamJournal } from '../src/cli/dream/apply.mjs';
 import { canAutoApplyProposal, partitionDreamProposals } from '../src/cli/dream/auto-apply.mjs';
 import { buildInvocation } from '../src/cli/harnesses.mjs';
@@ -17,6 +19,7 @@ import {
   DREAM_SCHEDULE_ID,
   DreamStepQueue,
   dreamIdle,
+  MAX_HISTORY_BATCHES,
   readDream,
   requestDream,
   setDream,
@@ -322,7 +325,16 @@ test('Deep Dream enforces grounding, secret safety, privacy partition, rollback 
 async function isolatedDream(root, now, output, runs = {}, { deliver = true } = {}) {
   let calls = 0;
   const activity = [];
-  const app = fakeApp(root, { now, runHarness: async () => {
+  const reports = [{
+    id: `rep-iso-${now}`,
+    scheduleId: 'mail',
+    title: 'mail',
+    category: 'general',
+    at: new Date(now - 1000).toISOString(),
+    outcome: 'completed',
+    body: 'Routine update.',
+  }];
+  const app = fakeApp(root, { now, reports, runHarness: async () => {
     calls++;
     return { status: 'completed', text: JSON.stringify(output) };
   } });
@@ -689,6 +701,7 @@ test('Morning Recalibration respects quiet hours, spawns gently outside quiet ho
 
 test('CLI `hobkin dream` reads status, toggles enabled, and queues cross-process dream asks for tickDream', async t => {
   const root = makeHome(t);
+  addRoutine(root, 'daily', 'mail-triage', { title: 'Email triage' });
   let out = '';
   const capture = { write(chunk) { out += chunk; } };
 
@@ -713,6 +726,7 @@ test('CLI `hobkin dream` reads status, toggles enabled, and queues cross-process
 
 test('manual dream runs live inside startTracked, posts immediately past Desk with asked:true, and reflects live PID cross-process', async t => {
   const root = makeHome(t);
+  addRoutine(root, 'daily', 'mail-triage', { title: 'Email triage' });
   setDream(root, { enabled: true });
 
   let sawRunningInsideModel = false;
@@ -1318,6 +1332,15 @@ test('Dream auto-apply reverts boundary violations (AGENTS.md, private routines/
   // Pass 2: valid non-outward `answer` rule in standing-rules.json is preserved and cleanly reversed by Undo.
   const safeRuleApp = fakeApp(root, {
     now: NOW + DAY,
+    reports: [{
+      id: 'rep-safe-rule-1',
+      scheduleId: 'mail-triage',
+      title: 'Email triage',
+      category: 'communication',
+      at: new Date(NOW + DAY - 1000).toISOString(),
+      outcome: 'completed',
+      body: 'Low-read check completed.',
+    }],
     runHarness: async (req) => {
       if (req.purpose === 'dream') {
         return {
@@ -1407,4 +1430,229 @@ test('buildInvocation enables local tools and dream-apply.md prompt for purpose 
   const sysIndex = invocation.args.indexOf('--append-system-prompt');
   assert.ok(sysIndex !== -1);
   assert.match(invocation.args[sysIndex + 1], /Dream Auto-Apply executor/);
+});
+
+test('deliverPendingRecalibration prevents concurrent duplicate spawns, backs off exponentially, and stops after 5 failures', async t => {
+  const root = makeHome(t);
+  const settings = setDream(root, { enabled: true, recalibration: true, recalibrationThreshold: 1 }).settings;
+  const routed = routeDreamProposals(root, [{
+    key: 'prop-concurrent',
+    kind: 'improve-routine',
+    title: 'Tighten check',
+    detail: 'Concrete detail.',
+    why: 'Less noise.',
+    recommended: 'yes',
+    reversible: true,
+    confidence: 'high',
+    evidenceIds: ['tel:questions'],
+  }], { settings, dreamId: 'dream-2026-12-06-cccc1111', now: NOW });
+  writeDreamState(root, { pendingRecalibration: routed.recalibration });
+
+  // 1. Concurrent delivery calls while hobkins.start() is slow only spawn ONE durable Hobkin.
+  const startGate = Promise.withResolvers();
+  let startCalls = 0;
+  const slowApp = fakeApp(root, {
+    now: NOW,
+    hobkinsStart: async () => {
+      startCalls += 1;
+      await startGate.promise;
+      return { id: 'd1111111', run: null };
+    },
+  });
+  const first = deliverPendingRecalibration(root, slowApp, { now: NOW, immediate: true });
+  const second = deliverPendingRecalibration(root, slowApp, { now: NOW + 15000, immediate: true });
+  assert.deepEqual(await second, { delivered: false, deferred: true });
+  startGate.resolve();
+  assert.equal((await first).delivered, true);
+  assert.equal(startCalls, 1);
+
+  // 2. Repeated start failures persist deliveryAttempts + exponential backoff and stop after 5 attempts.
+  writeDreamState(root, {
+    pendingRecalibration: routed.recalibration,
+    openRecalibrationHobkinId: null,
+    lastError: null,
+  });
+  let failCalls = 0;
+  const failingApp = fakeApp(root, {
+    now: NOW,
+    hobkinsStart: async () => {
+      failCalls += 1;
+      throw Error('host unavailable');
+    },
+  });
+  const expectedBackoffs = [30000, 60000, 120000, 240000];
+  let clock = NOW;
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const res = await deliverPendingRecalibration(root, failingApp, { now: clock, immediate: true });
+    assert.equal(res.delivered, false);
+    assert.equal(res.attempts, attempt);
+    const saved = readDreamState(root);
+    assert.equal(saved.pendingRecalibration.deliveryAttempts, attempt);
+    if (attempt < 5) {
+      const nextMs = Date.parse(saved.pendingRecalibration.nextDeliveryAttemptAt);
+      assert.equal(nextMs - clock, expectedBackoffs[attempt - 1]);
+      // Calling before backoff elapses is deferred with 0 new start calls.
+      const tooEarly = await deliverPendingRecalibration(root, failingApp, { now: nextMs - 1000, immediate: true });
+      assert.deepEqual(tooEarly, { delivered: false, deferred: true });
+      assert.equal(failCalls, attempt);
+      clock = nextMs;
+    } else {
+      assert.equal(res.exhausted, true);
+      assert.equal(saved.pendingRecalibration.nextDeliveryAttemptAt, null);
+      assert.match(saved.lastError, /5 attempts.*host unavailable/);
+    }
+  }
+  assert.equal(failCalls, 5);
+
+  // Further calls after 5 failures stop retrying permanently.
+  const sixth = await deliverPendingRecalibration(root, failingApp, { now: clock + 24 * 3600000, immediate: true });
+  assert.deepEqual(sixth, { delivered: false, exhausted: true });
+  assert.equal(failCalls, 5);
+});
+
+test('incremental dream short-circuits with 0 LLM calls when idle, and foundation/history skip empty homes and cap batches at 8', async t => {
+  const root = makeHome(t);
+  setDream(root, { enabled: true });
+
+  // 1. Empty home in foundation and history modes makes 0 LLM calls.
+  let emptyCalls = 0;
+  const emptyApp = fakeApp(root, {
+    now: NOW,
+    reports: [],
+    runHarness: async () => { emptyCalls += 1; return { status: 'completed', text: '{}' }; },
+  });
+  assert.equal(startDream(root, emptyApp, { trigger: 'manual', mode: 'foundation' }).started, true);
+  await dreamIdle(root);
+  assert.equal(emptyCalls, 0);
+
+  assert.equal(startDream(root, emptyApp, { trigger: 'manual', mode: 'history', days: 30 }).started, true);
+  await dreamIdle(root);
+  assert.equal(emptyCalls, 0);
+
+  // 2. Incremental mode with only old reports (at <= cursorAt), 0 candidates, and 0 new feedback makes 0 LLM calls.
+  addRoutine(root, 'daily', 'mail-triage', { title: 'Email triage' });
+  writeDreamState(root, {
+    foundationCompletedAt: new Date(NOW - 2 * DAY).toISOString(),
+    cursorAt: new Date(NOW - DAY).toISOString(),
+    lastDailyOn: null,
+  });
+  const oldReports = [{
+    id: 'rep-old-1',
+    scheduleId: 'mail-triage',
+    title: 'Email triage',
+    category: 'communication',
+    at: new Date(NOW - 5 * DAY).toISOString(),
+    outcome: 'completed',
+    body: 'Old report from 5 days ago.',
+  }];
+  let idleCalls = 0;
+  const idleApp = fakeApp(root, {
+    now: NOW,
+    reports: oldReports,
+    runHarness: async () => { idleCalls += 1; return { status: 'completed', text: '{}' }; },
+  });
+  assert.equal(startDream(root, idleApp, { trigger: 'scheduled', mode: 'incremental' }).started, true);
+  await dreamIdle(root);
+  assert.equal(idleCalls, 0, 'stale 5-day-old reports must not trigger incremental LLM calls');
+  const afterIdle = readDreamState(root);
+  assert.equal(afterIdle.cursorAt, new Date(NOW).toISOString());
+  assert.ok(afterIdle.lastDailyOn);
+
+  // 3. Adding a new micro-dream candidate wakes incremental mode.
+  mkdirSync(join(root, 'dreams'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(root, 'dreams', 'candidates.jsonl'), `${JSON.stringify({ id: 'c1', at: new Date(NOW + 1000).toISOString(), description: 'New candidate' })}\n`);
+  let wokeCalls = 0;
+  const wokeApp = fakeApp(root, {
+    now: NOW + 2000,
+    reports: oldReports,
+    runHarness: async () => {
+      wokeCalls += 1;
+      return { status: 'completed', text: JSON.stringify({ routineUpdates: [], memoryActions: [], proposals: [] }) };
+    },
+  });
+  assert.equal(startDream(root, wokeApp, { trigger: 'scheduled', mode: 'incremental' }).started, true);
+  await dreamIdle(root);
+  assert.equal(wokeCalls, 1);
+
+  // 4. Historical backfill caps chunks to MAX_HISTORY_BATCHES (newest 8 chunks).
+  const hugeReports = Array.from({ length: 1200 }, (_, i) => ({
+    id: `rep-bulk-${String(i).padStart(4, '0')}`,
+    scheduleId: 'mail-triage',
+    title: 'Email triage',
+    category: 'communication',
+    at: new Date(NOW - (1200 - i) * 60000).toISOString(),
+    outcome: 'completed',
+    body: `Bulk historical report #${i}: ${'detail '.repeat(80)}`,
+  }));
+  const seenBatchFirstIds = [];
+  const seenBatchLastIds = [];
+  const cappedApp = fakeApp(root, {
+    now: NOW + 10000,
+    reports: hugeReports,
+    runHarness: async req => {
+      const input = JSON.parse(req.prompt);
+      seenBatchFirstIds.push(input.reports[0]?.id);
+      seenBatchLastIds.push(input.reports.at(-1)?.id);
+      return { status: 'completed', text: JSON.stringify({ routineUpdates: [], memoryActions: [], proposals: [] }) };
+    },
+  });
+  assert.equal(startDream(root, cappedApp, { trigger: 'manual', mode: 'history', days: 30 }).started, true);
+  await dreamIdle(root);
+  assert.equal(seenBatchFirstIds.length, MAX_HISTORY_BATCHES);
+  assert.equal(seenBatchLastIds.at(-1), 'rep-bulk-1199', 'keeps the newest 8 chunks');
+  assert.notEqual(seenBatchFirstIds[0], 'rep-bulk-0000', 'drops oldest overflow chunks');
+});
+
+test('private dream proposals preserve private:true in decisions.jsonl and never leak into shared answers.md', t => {
+  const root = makeHome(t);
+  const settings = setDream(root, { enabled: true, recalibration: true, recalibrationThreshold: 3 }).settings;
+  const routed = routeDreamProposals(root, [
+    {
+      key: 'private-savings-check',
+      kind: 'insight',
+      title: 'Review TFSA contribution room',
+      detail: 'Verify private TFSA savings allocation.',
+      why: 'Avoids over-contribution.',
+      recommended: 'yes',
+      reversible: true,
+      confidence: 'high',
+      evidenceIds: ['pmem:savings'],
+      private: true,
+    },
+    {
+      key: 'public-mail-filter',
+      kind: 'insight',
+      title: 'Filter newsletter digests',
+      detail: 'Skip promo digests in daily mail check.',
+      why: 'Keeps reports concise.',
+      recommended: 'yes',
+      reversible: true,
+      confidence: 'high',
+      evidenceIds: ['chk:mail'],
+      private: false,
+    },
+  ], { settings, dreamId: 'dream-2026-12-06-dddd2222', now: NOW });
+
+  assert.equal(routed.route, 'actions');
+  assert.equal(routed.actionItemIds.length, 2);
+
+  const open = openDecisions(root);
+  const privCard = open.find(d => d.key === 'dream:private-savings-check');
+  const pubCard = open.find(d => d.key === 'dream:public-mail-filter');
+  assert.equal(privCard?.private, true);
+  assert.equal(pubCard?.private, undefined);
+
+  // Shared dream gather excludes the private action item.
+  const gathered = gatherSharedMaterial(root, { settings, listedReports: [], now: NOW + 1000 });
+  assert.equal(gathered.payload.decisions.open.some(d => d.id === privCard.id), false);
+
+  // Answer both decisions as the user and regenerate runtime/answers.md for qmd.
+  for (const card of [privCard, pubCard]) {
+    answerDecision(root, card.id, 'done', NOW + 2000);
+    recordEvent(root, 'decision_answered', { id: card.id }, NOW + 2000);
+  }
+  writeAnswersView(root);
+  const answersText = readFileSync(join(root, 'runtime', 'answers.md'), 'utf8');
+  assert.match(answersText, /Skip promo digests/);
+  assert.doesNotMatch(answersText, /TFSA/);
 });

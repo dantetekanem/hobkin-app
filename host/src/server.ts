@@ -4,8 +4,26 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { isLoopbackPage, refusalFor } from './access.ts'
 
 const LOOPBACK = '127.0.0.1'
+const BASE_URL = `http://${LOOPBACK}`
 /** Room for the largest image Hobkin takes (64 MB), which arrives in base64 inside one command. */
 const MAX_MESSAGE_BYTES = 96 * 1024 * 1024
+
+/**
+ * Parses an incoming HTTP or WebSocket request target against loopback. Rejects missing,
+ * non-origin-form, or protocol-relative (`//` or `/\`) targets and catches `TypeError`
+ * so malformed requests like `GET //:80` return 400 instead of crashing the host.
+ */
+export function parseRequestUrl(raw: string | undefined): URL | null {
+  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) {
+    return null
+  }
+  try {
+    const parsed = new URL(raw, BASE_URL)
+    return parsed.origin === BASE_URL ? parsed : null
+  } catch {
+    return null
+  }
+}
 
 export interface ServerOptions {
   port: number
@@ -53,7 +71,12 @@ function answerHandshake(request: IncomingMessage, response: ServerResponse, { p
 export function listen({ port, token, origins, dev, onConnection, serve }: ServerOptions): Promise<HostServer> {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES })
   const http = createServer((request, response) => {
-    const { pathname } = new URL(request.url ?? '/', `http://${LOOPBACK}`)
+    const url = parseRequestUrl(request.url)
+    if (!url) {
+      response.writeHead(400).end()
+      return
+    }
+    const { pathname } = url
     if (dev && request.method === 'GET' && pathname === '/dev/handshake') {
       answerHandshake(request, response, { port: (http.address() as AddressInfo).port, token, origins })
       return
@@ -63,7 +86,12 @@ export function listen({ port, token, origins, dev, onConnection, serve }: Serve
   })
 
   http.on('upgrade', (request, socket, head) => {
-    const presented = new URL(request.url ?? '/', `http://${LOOPBACK}`).searchParams.get('token')
+    const url = parseRequestUrl(request.url)
+    if (!url) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
+      return
+    }
+    const presented = url.searchParams.get('token')
     const refusal = refusalFor({ origin: request.headers.origin, token: presented }, { origins, token })
     if (refusal) {
       socket.end(`HTTP/1.1 ${refusal.status} ${refusal.reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)

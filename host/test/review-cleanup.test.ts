@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { cleanUp, READ_KEPT_MS } from '../src/review/cleanup.ts'
 import { Reviews } from '../src/review/reviews.ts'
+import { CLEAN_LOOKS_ONLY } from '../src/review/seat.ts'
 import { reviewStore } from '../src/review/store.ts'
 import { temporaryDirectory } from './support.ts'
 
@@ -34,6 +35,10 @@ function home(t: TestContext, heads: number, { ageDays = 0, folder = 'change+sho
   for (const name of ['notes.json', 'landed.json', 'risk-fix.json', 'merge-asked.json']) write(join(reviews, name))
   return { root, reviews }
 }
+
+test('scheduled daily cleanup in hostReviews deletes expired artifacts instead of running in look-only mode', () => {
+  assert.equal(CLEAN_LOOKS_ONLY, false)
+})
 
 test('older heads keep their summary, their progress and their usage, and lose the rest', async (t) => {
   const { root, reviews } = home(t, 4)

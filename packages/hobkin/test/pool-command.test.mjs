@@ -26,5 +26,8 @@ test('pool help documents only dispatched management commands and safe compute d
   assert.match(output.text, /session --machine <name\|any>/);
   assert.match(output.text, /open settings --section compute/);
   assert.match(output.text, /Cancel does not remove a machine/);
+  assert.match(output.text, /~\/Projects/);
+  assert.doesNotMatch(output.text, /Poetry|proxmox-1/);
   assert.doesNotMatch(output.text, /\ballow\b|\bdeny\b/);
+  await assert.rejects(() => runPoolCommand('/unused-fixture-home', ['pair']), /worker-1/);
 });

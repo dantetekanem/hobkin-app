@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { carryOutAnswer } from '../src/cli/answer.mjs';
 import { openCheck } from '../src/cli/checks.mjs';
-import { CONFIRM_KIND, ConfirmRoutines, macUse, parseMacUserActivity, sanitizeCommandOutput } from '../src/cli/confirm-routine.mjs';
+import { CONFIRM_KIND, ConfirmRoutines, macUse, minimalShellEnv, parseMacUserActivity, runShellCommand, sanitizeCommandOutput } from '../src/cli/confirm-routine.mjs';
 import { openDecisions, tickDecisionDefaults } from '../src/cli/decisions.mjs';
 import { changeSchedule, parseSchedule } from '../src/cli/schedules.mjs';
 
@@ -91,6 +91,31 @@ test('parseMacUserActivity requires unlocked console session and recent HID inpu
 test('sanitizeCommandOutput strips ANSI escapes and control bytes', () => {
   const cleaned = sanitizeCommandOutput('\x1b[32mReady\x1b[0m\x07\n\n  Line two  \n');
   assert.equal(cleaned, 'Ready\nLine two');
+});
+
+test('runShellCommand and minimalShellEnv strip ambient host secrets and Hobkin tokens', async t => {
+  const root = home(t);
+  const env = {
+    ...process.env,
+    ANTHROPIC_API_KEY: 'sk-ant-secret',
+    OPENAI_API_KEY: 'sk-openai-secret',
+    GH_TOKEN: 'ghp-secret',
+    AWS_SECRET_ACCESS_KEY: 'aws-secret',
+    HOBKIN_TURN: 'turn-secret',
+    HOBKIN_HOME: root,
+  };
+  const filtered = minimalShellEnv(env);
+  for (const leaked of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GH_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'HOBKIN_TURN', 'HOBKIN_HOME']) {
+    assert.equal(filtered[leaked], undefined);
+  }
+  assert.equal(filtered.PATH, process.env.PATH);
+
+  const result = await runShellCommand(
+    'printf "%s|%s|%s|%s|%s" "${ANTHROPIC_API_KEY:-none}" "${OPENAI_API_KEY:-none}" "${GH_TOKEN:-none}" "${AWS_SECRET_ACCESS_KEY:-none}" "${HOBKIN_TURN:-none}"',
+    { cwd: root, timeoutMs: 5000, env },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.stdout, 'none|none|none|none|none');
 });
 
 test('ConfirmRoutines waits for presence and readiness, files once, and respects Not today', async t => {

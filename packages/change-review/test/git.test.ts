@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -281,4 +281,46 @@ test('a program that cannot start says why and is not a run', async () => {
   const run = await runProgram('/no/such/program', [], { cwd: tmpdir(), timeoutMs: 5_000 })
   assert.equal(run.started, false)
   assert.match(run.started ? '' : run.reason, /ENOENT/)
+})
+
+test('gitRepo neutralizes malicious diff.external and hooks in repository config', async (t) => {
+  const { dir, git, base, head } = changedRepo(t)
+  const marker = join(dir, 'external-diff-ran.txt')
+  git('config', 'diff.external', `sh -c "echo RAN > ${marker}"`)
+  git('config', 'core.hooksPath', dir)
+
+  const repo = gitRepo(dir)
+  const meta = await repo.meta(base, head)
+  const diffs = await repo.diffs(base, head)
+  assert.ok(meta.files.length > 0)
+  assert.ok(diffs.length > 0)
+  assert.equal(existsSync(marker), false, 'hardened GIT_CONFIG must disable diff.external')
+  await assert.rejects(repo.resolve('bad\nrev'), /option/)
+})
+
+test('process exit reaps active detached process groups started by runProgram', async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'change-review-reaper-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const pidFile = join(dir, 'orphan.pid')
+  const gitModule = new URL('../src/git.ts', import.meta.url).pathname
+  const harness = `
+    import { existsSync } from 'node:fs'
+    import { runProgram } from ${JSON.stringify(gitModule)}
+    void runProgram(
+      process.execPath,
+      ['-e', "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", ${JSON.stringify(pidFile)}],
+      { cwd: ${JSON.stringify(dir)}, timeoutMs: 60_000, group: true },
+    )
+    const wait = setInterval(() => {
+      if (existsSync(${JSON.stringify(pidFile)})) {
+        clearInterval(wait)
+        process.exit(0)
+      }
+    }, 20)
+  `
+  const spawned = spawnSync(process.execPath, ['-e', harness], { cwd: dir, timeout: 10_000, encoding: 'utf8' })
+  assert.equal(spawned.status, 0, spawned.stderr)
+  const orphanPid = Number(readFileSync(pidFile, 'utf8'))
+  assert.ok(Number.isInteger(orphanPid) && orphanPid > 0)
+  assert.equal(await gone(orphanPid), true, 'process.once("exit") reaper must kill active process groups')
 })

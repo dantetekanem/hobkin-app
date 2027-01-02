@@ -39,11 +39,11 @@ export const PI_PACKAGES: readonly PiPackage[] = [
   {
     name: 'pi-search-hub',
     optional: true,
-    // The user's fork, at the commit on its branch that holds the fix for Pi 1.5 (fix/openai-codex-model-runtime).
-    // The published package's OpenAI search imports what Pi 1.5 no longer has.
+    // Pinned fork commit with the Pi 1.5 OpenAI model runtime compatibility fix (fix/openai-codex-model-runtime).
+    // The published package's OpenAI search imports APIs removed in Pi 1.5.
     source: 'git:github.com/dantetekanem/pi-search-hub@6a09d6c00638c4570a726458da4e50588ee033c0',
     adds: 'Web search and page reading for agents, searching through the OpenAI subscription.',
-    // As the user has it, without the backends that need a key of their own. OpenAI search uses Pi's own sign-in.
+    // Default configuration without backends that require extra API keys; OpenAI search uses Pi's own sign-in.
     config: {
       file: 'extensions/search.json',
       value: {

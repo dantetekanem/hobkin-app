@@ -20,46 +20,139 @@ const CANDIDATE_BINS: &[&str] = &["/opt/homebrew/bin/op", "/usr/local/bin/op"];
 
 static LIST_CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
-/// Multi-part public suffixes and shared hosting domains where subdomain sharing is unsafe.
+/// Two-label public suffixes (ICANN ccTLD registries + multi-tenant SaaS & cloud hosting domains)
+/// where sharing credentials across sibling subdomains would enable cross-tenant phishing.
 const MULTI_LABEL_SUFFIXES: &[&str] = &[
-    "co.uk",
-    "org.uk",
-    "gov.uk",
-    "ac.uk",
-    "com.br",
-    "org.br",
-    "gov.br",
-    "net.br",
-    "com.au",
-    "net.au",
-    "org.au",
-    "co.jp",
-    "ne.jp",
-    "or.jp",
-    "co.nz",
-    "co.in",
-    "com.mx",
-    "com.cn",
-    "co.kr",
-    "gc.ca",
-    "github.io",
-    "gitlab.io",
-    "vercel.app",
-    "netlify.app",
-    "pages.dev",
-    "web.app",
-    "firebaseapp.com",
-    "herokuapp.com",
-    "appspot.com",
-    "amazonaws.com",
-    "azurewebsites.net",
-    "cloudfront.net",
-    "fly.dev",
-    "railway.app",
-    "onrender.com",
-    "workers.dev",
-    "ngrok.io",
-    "ngrok-free.app",
+    // United Kingdom
+    "co.uk", "org.uk", "gov.uk", "ac.uk", "me.uk", "net.uk", "ltd.uk", "plc.uk", "sch.uk", "nhs.uk", "police.uk",
+    // Brazil
+    "com.br", "org.br", "gov.br", "net.br", "edu.br", "mil.br", "ind.br", "inf.br", "art.br", "blog.br", "dev.br", "app.br", "tec.br",
+    // Australia
+    "com.au", "net.au", "org.au", "edu.au", "gov.au", "asn.au", "id.au", "oz.au",
+    // New Zealand
+    "co.nz", "org.nz", "net.nz", "govt.nz", "ac.nz", "school.nz", "gen.nz", "geek.nz", "maori.nz", "iwi.nz", "kiwi.nz",
+    // Canada (federal + provincial/territorial)
+    "gc.ca", "ab.ca", "bc.ca", "mb.ca", "nb.ca", "nf.ca", "nl.ca", "ns.ca", "nt.ca", "nu.ca", "on.ca", "pe.ca", "qc.ca", "sk.ca", "yk.ca",
+    // South Africa
+    "co.za", "org.za", "net.za", "gov.za", "ac.za", "edu.za", "mil.za", "web.za", "nom.za", "law.za", "ngo.za",
+    // Singapore, Hong Kong, Taiwan
+    "com.sg", "org.sg", "net.sg", "gov.sg", "edu.sg", "per.sg",
+    "com.hk", "org.hk", "net.hk", "gov.hk", "edu.hk", "idv.hk",
+    "com.tw", "org.tw", "net.tw", "gov.tw", "edu.tw", "idv.tw", "club.tw", "ebiz.tw", "game.tw",
+    // Israel, Turkey, Argentina, Mexico, Colombia, Peru, Chile, Venezuela, Uruguay, Ecuador
+    "co.il", "org.il", "net.il", "gov.il", "ac.il", "muni.il", "idf.il",
+    "com.tr", "org.tr", "net.tr", "gov.tr", "edu.tr", "gen.tr", "biz.tr", "info.tr", "web.tr", "av.tr", "dr.tr", "bel.tr", "pol.tr", "tsk.tr", "k12.tr",
+    "com.ar", "org.ar", "net.ar", "gov.ar", "gob.ar", "edu.ar", "mil.ar", "int.ar", "tur.ar",
+    "com.mx", "org.mx", "net.mx", "gob.mx", "edu.mx",
+    "com.co", "org.co", "net.co", "gov.co", "edu.co", "mil.co", "nom.co",
+    "com.pe", "org.pe", "net.pe", "gob.pe", "edu.pe", "mil.pe", "nom.pe",
+    "com.ve", "org.ve", "net.ve", "gob.ve", "edu.ve", "web.ve", "co.ve",
+    "com.uy", "org.uy", "net.uy", "gub.uy", "edu.uy", "mil.uy",
+    "com.ec", "org.ec", "net.ec", "gob.ec", "edu.ec", "fin.ec", "med.ec", "pro.ec",
+    "com.py", "org.py", "net.py", "gov.py", "edu.py", "coop.py",
+    "com.bo", "org.bo", "net.bo", "gob.bo", "edu.bo",
+    "co.cr", "or.cr", "ac.cr", "go.cr", "ed.cr", "fi.cr", "sa.cr",
+    "com.do", "org.do", "net.do", "gob.do", "gov.do", "edu.do", "web.do",
+    "com.gt", "org.gt", "net.gt", "gob.gt", "edu.gt",
+    "com.pa", "org.pa", "net.pa", "gob.pa", "edu.pa", "ac.pa",
+    "com.sv", "org.sv", "gob.sv", "edu.sv",
+    // Japan, South Korea, China, India
+    "co.jp", "ne.jp", "or.jp", "go.jp", "ac.jp", "ed.jp", "gr.jp", "lg.jp", "ad.jp",
+    "co.kr", "or.kr", "ne.kr", "go.kr", "re.kr", "pe.kr", "ac.kr", "hs.kr", "ms.kr", "es.kr", "sc.kr", "kg.kr", "mil.kr",
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn", "mil.cn",
+    "co.in", "net.in", "org.in", "gov.in", "ac.in", "edu.in", "res.in", "gen.in", "firm.in", "ind.in", "nic.in", "mil.in",
+    // Southeast & South Asia
+    "co.id", "or.id", "ac.id", "go.id", "web.id", "my.id", "biz.id", "sch.id", "mil.id", "net.id", "ponpes.id",
+    "co.th", "or.th", "ac.th", "go.th", "in.th", "mi.th", "net.th",
+    "com.my", "org.my", "net.my", "gov.my", "edu.my", "mil.my", "name.my",
+    "com.ph", "org.ph", "net.ph", "gov.ph", "edu.ph", "mil.ph", "ngo.ph",
+    "com.vn", "org.vn", "net.vn", "gov.vn", "edu.vn", "ac.vn", "biz.vn", "info.vn", "pro.vn", "health.vn", "name.vn",
+    "com.pk", "org.pk", "net.pk", "gov.pk", "edu.pk", "web.pk", "biz.pk", "fam.pk",
+    "com.bd", "org.bd", "net.bd", "gov.bd", "edu.bd", "ac.bd",
+    "com.lk", "org.lk", "net.lk", "gov.lk", "edu.lk", "ac.lk",
+    "com.np", "org.np", "net.np", "gov.np", "edu.np",
+    // Middle East & Africa
+    "com.sa", "org.sa", "net.sa", "gov.sa", "edu.sa", "med.sa", "pub.sa", "sch.sa",
+    "co.ae", "org.ae", "net.ae", "gov.ae", "ac.ae", "sch.ae", "mil.ae",
+    "com.eg", "org.eg", "net.eg", "gov.eg", "edu.eg", "eun.eg", "sci.eg",
+    "com.ng", "org.ng", "net.ng", "gov.ng", "edu.ng", "sch.ng", "name.ng", "mobi.ng",
+    "co.ke", "or.ke", "ne.ke", "go.ke", "ac.ke", "sc.ke", "me.ke", "mobi.ke", "info.ke",
+    "com.gh", "org.gh", "gov.gh", "edu.gh", "mil.gh",
+    "co.tz", "or.tz", "go.tz", "ac.tz", "ne.tz", "sc.tz",
+    "co.ug", "or.ug", "go.ug", "ac.ug", "ne.ug", "sc.ug",
+    "co.zw", "org.zw", "gov.zw", "ac.zw",
+    "co.bw", "org.bw", "gov.bw", "ac.bw",
+    "co.zm", "org.zm", "gov.zm", "ac.zm", "edu.zm",
+    "co.ma", "org.ma", "net.ma", "gov.ma", "ac.ma", "press.ma",
+    "com.tn", "org.tn", "net.tn", "gov.tn", "ens.tn", "nat.tn", "ind.tn", "info.tn", "fin.tn",
+    "com.jo", "org.jo", "net.jo", "gov.jo", "edu.jo", "mil.jo",
+    "com.lb", "org.lb", "net.lb", "gov.lb", "edu.lb",
+    "com.kw", "org.kw", "net.kw", "gov.kw", "edu.kw",
+    "com.qa", "org.qa", "net.qa", "gov.qa", "edu.qa",
+    "com.om", "org.om", "net.om", "gov.om", "edu.om", "co.om",
+    "com.bh", "org.bh", "net.bh", "gov.bh", "edu.bh",
+    // Europe
+    "com.es", "org.es", "nom.es", "gob.es", "edu.es",
+    "com.pt", "org.pt", "edu.pt", "gov.pt", "int.pt", "nome.pt", "publ.pt",
+    "gouv.fr", "asso.fr", "nom.fr", "prd.fr", "tm.fr", "aeroport.fr", "avocat.fr", "medecin.fr",
+    "com.pl", "org.pl", "net.pl", "gov.pl", "edu.pl", "info.pl", "biz.pl", "waw.pl", "krakow.pl",
+    "com.ua", "org.ua", "net.ua", "gov.ua", "edu.ua", "in.ua", "kiev.ua", "kyiv.ua",
+    "com.gr", "org.gr", "net.gr", "gov.gr", "edu.gr",
+    "com.ro", "org.ro", "tm.ro", "nt.ro", "nom.ro", "info.ro", "rec.ro", "arts.ro", "firm.ro", "store.ro", "www.ro",
+    "co.hu", "org.hu", "gov.hu", "edu.hu", "info.hu", "priv.hu",
+    "co.rs", "org.rs", "edu.rs", "gov.rs", "ac.rs", "in.rs",
+    "com.hr", "from.hr", "iz.hr", "name.hr",
+    "com.cy", "org.cy", "net.cy", "gov.cy", "ac.cy", "edu.cy", "biz.cy", "ekloges.cy", "ltd.cy", "name.cy", "parliament.cy", "press.cy", "pro.cy", "tm.cy",
+    "com.mt", "org.mt", "net.mt", "gov.mt", "edu.mt",
+    "com.ru", "org.ru", "net.ru", "pp.ru", "spb.ru", "msk.ru", "gov.ru",
+    "co.at", "or.at", "gv.at", "ac.at",
+    "co.nl", "co.de", "com.de", "com.se", "eu.org", "us.org",
+    "uk.com", "us.com", "de.com", "eu.com", "cn.com", "br.com", "jpn.com", "ru.com", "za.com", "co.com",
+    "uk.net", "gb.net", "se.net", "in.net", "jp.net",
+    // Multi-tenant SaaS, developer platforms, static/cloud hosting & tunnels
+    "github.io", "gitlab.io", "bitbucket.io", "sourceforge.io",
+    "vercel.app", "vercel.sh", "now.sh", "netlify.app", "netlify.com",
+    "pages.dev", "workers.dev", "r2.dev", "trycloudflare.com",
+    "web.app", "firebaseapp.com", "appspot.com", "run.app", "cloudfunctions.net",
+    "herokuapp.com", "herokudns.com", "herokuapp.io",
+    "amazonaws.com", "cloudfront.net", "amplifyapp.com", "elasticbeanstalk.com",
+    "azurewebsites.net", "azurestaticapps.net", "azurecontainer.io", "azureedge.net", "cloudapp.net",
+    "fly.dev", "railway.app", "onrender.com", "ondigitalocean.app", "digitaloceanspaces.com",
+    "ngrok.io", "ngrok-free.app", "ngrok-free.dev", "ngrok.app", "loca.lt", "serveo.net",
+    "myshopify.com", "mybigcommerce.com", "slack.com", "atlassian.net", "zendesk.com",
+    "supabase.co", "notion.site", "blogspot.com", "wordpress.com", "tumblr.com",
+    "substack.com", "ghost.io", "squarespace.com", "wixsite.com", "webflow.io", "framer.website", "carrd.co",
+    "gitbook.io", "readthedocs.io", "readthedocs.org", "statuspage.io", "intercom.help",
+    "okta.com", "oktapreview.com", "auth0.com", "onelogin.com",
+    "force.com", "salesforce.com", "sharepoint.com", "service-now.com", "freshdesk.com", "freshworks.com",
+    "replit.dev", "repl.co", "glitch.me", "surge.sh", "deno.dev", "pythonanywhere.com", "pantheonsite.io",
+    "b-cdn.net", "fastly.net", "akamaized.net",
+    "tailscale.net", "ts.net", "duckdns.org", "ddns.net", "no-ip.org", "hopto.org", "zapto.org",
+];
+
+/// Three-label public / multi-tenant cloud & regional registry suffixes.
+const THREE_LABEL_SUFFIXES: &[&str] = &[
+    "s3.amazonaws.com",
+    "s3-website.amazonaws.com",
+    "storage.googleapis.com",
+    "commondatastorage.googleapis.com",
+    "a.run.app",
+    "my.salesforce.com",
+    "lightning.force.com",
+    "cloudapp.azure.com",
+    "nsw.gov.au", "vic.gov.au", "qld.gov.au", "wa.gov.au", "sa.gov.au", "tas.gov.au", "act.gov.au", "nt.gov.au",
+    "nsw.edu.au", "vic.edu.au", "qld.edu.au", "wa.edu.au", "sa.edu.au", "tas.edu.au", "act.edu.au", "nt.edu.au",
+    "blogspot.co.uk", "blogspot.com.au", "blogspot.com.br", "blogspot.ca", "blogspot.de", "blogspot.fr", "blogspot.jp", "blogspot.in",
+];
+
+/// Four-label multi-tenant cloud suffixes (e.g., `<account>.blob.core.windows.net`).
+const FOUR_LABEL_SUFFIXES: &[&str] = &[
+    "blob.core.windows.net",
+    "web.core.windows.net",
+    "file.core.windows.net",
+    "queue.core.windows.net",
+    "table.core.windows.net",
+    "dfs.core.windows.net",
 ];
 
 /// Non-secret metadata for a matching 1Password Login item.
@@ -87,7 +180,7 @@ impl Drop for Credentials {
     }
 }
 
-fn zeroize_string(secret: &mut String) {
+pub(crate) fn zeroize_string(secret: &mut String) {
     // SAFETY: We zero the initialized bytes of the owned Vec<u8> before clearing.
     unsafe {
         let bytes = secret.as_bytes_mut();
@@ -99,6 +192,27 @@ fn zeroize_string(secret: &mut String) {
     secret.clear();
 }
 
+/// Owned string wrapper that volatile-zeroes its backing buffer on drop.
+pub(crate) struct ZeroizingString(String);
+
+impl ZeroizingString {
+    pub(crate) fn new(secret: String) -> Self {
+        Self(secret)
+    }
+}
+
+impl AsRef<str> for ZeroizingString {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for ZeroizingString {
+    fn drop(&mut self) {
+        zeroize_string(&mut self.0);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum MatchRank {
     Exact = 0,
@@ -106,65 +220,216 @@ enum MatchRank {
 }
 
 fn is_loopback_host(host: &str) -> bool {
-    host == "localhost" || host.ends_with(".localhost") || host == "127.0.0.1" || host == "[::1]"
+    let lower = host.to_ascii_lowercase();
+    lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower == "[::1]"
+        || lower
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn is_hobkin_canvas_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower == "/canvas-page"
+        || lower.starts_with("/canvas-page/")
+        || lower == "/canvas-file"
+        || lower.starts_with("/canvas-file/")
 }
 
 /// Checks whether a page URL is safe for 1Password autofill (HTTPS, or loopback HTTP for local development).
+/// Refuses Hobkin's own `/canvas-page/` and `/canvas-file/` loopback paths and includes `:port` for
+/// loopback origins so distinct local services never cross-match.
 pub fn eligible_url(url: &Url) -> Result<String, String> {
     let host = url
         .host_str()
         .map(str::to_ascii_lowercase)
         .filter(|h| !h.is_empty())
         .ok_or_else(|| "This page has no web host for 1Password sign-in.".to_string())?;
+    if is_loopback_host(&host) {
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err("1Password auto sign-in only runs on HTTPS pages (or localhost).".into());
+        }
+        if is_hobkin_canvas_path(url.path()) || matches!(url.port(), Some(5187 | 4848)) {
+            return Err("1Password auto sign-in is disabled on Hobkin internal canvas pages.".into());
+        }
+        let port = url
+            .port_or_known_default()
+            .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
+        return Ok(format!("{host}:{port}"));
+    }
     match url.scheme() {
         "https" => Ok(host),
-        "http" if is_loopback_host(&host) => Ok(host),
         _ => Err("1Password auto sign-in only runs on HTTPS pages (or localhost).".into()),
     }
-}
-
-fn strip_www(host: &str) -> &str {
-    host.strip_prefix("www.").unwrap_or(host)
 }
 
 fn is_ip_host(host: &str) -> bool {
     host.starts_with('[') || host.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
-/// Computes the registrable site domain for anti-phishing host matching.
-pub fn site_domain(raw_host: &str) -> Option<String> {
-    let host = strip_www(raw_host.trim().trim_end_matches('.'));
-    if host.is_empty() || is_ip_host(host) || host == "localhost" {
-        return None;
+/// Determines how many trailing DNS labels form the public or multi-tenant suffix for `labels`.
+fn suffix_label_count(labels: &[&str]) -> usize {
+    let n = labels.len();
+    if n < 2 {
+        return n;
     }
-    let labels: Vec<&str> = host.split('.').collect();
-    if labels.len() < 2 {
-        return None;
+    let tail2 = format!("{}.{}", labels[n - 2], labels[n - 1]);
+
+    // 5-label AWS dualstack S3 suffix: `s3.dualstack.<region>.amazonaws.com`.
+    if n >= 5 && tail2 == "amazonaws.com" && labels[n - 5] == "s3" && labels[n - 4] == "dualstack" {
+        return 5;
     }
-    let tail2 = format!("{}.{}", labels[labels.len() - 2], labels[labels.len() - 1]);
-    if MULTI_LABEL_SUFFIXES.contains(&tail2.as_str()) {
-        if labels.len() < 3 {
-            return None;
+
+    if n >= 4 {
+        let tail4 = format!("{}.{}.{}.{}", labels[n - 4], labels[n - 3], labels[n - 2], labels[n - 1]);
+        if FOUR_LABEL_SUFFIXES.contains(&tail4.as_str()) {
+            return 4;
         }
-        return Some(format!(
-            "{}.{}.{}",
-            labels[labels.len() - 3],
-            labels[labels.len() - 2],
-            labels[labels.len() - 1]
-        ));
+        // Regional AWS 4-label service suffixes: `s3.<region>.amazonaws.com`,
+        // `s3-website.<region>.amazonaws.com`, `execute-api.<region>.amazonaws.com`,
+        // `<region>.elb.amazonaws.com`, `<region>.compute.amazonaws.com`, `<region>.rds.amazonaws.com`.
+        if tail2 == "amazonaws.com"
+            && (matches!(
+                labels[n - 4],
+                "s3" | "s3-website" | "s3-control" | "s3-accesspoint" | "execute-api" | "vpce" | "es" | "aoss" | "rds"
+            ) || matches!(labels[n - 3], "elb" | "compute" | "rds"))
+        {
+            return 4;
+        }
+        let tail3 = format!("{}.{}.{}", labels[n - 3], labels[n - 2], labels[n - 1]);
+        // Regional App Engine `<region>.r.appspot.com` and Azure `<svc>.core.windows.net`.
+        if tail3 == "r.appspot.com" || tail3 == "core.windows.net" {
+            return 4;
+        }
     }
-    Some(tail2)
+
+    if n >= 3 {
+        let tail3 = format!("{}.{}.{}", labels[n - 3], labels[n - 2], labels[n - 1]);
+        if THREE_LABEL_SUFFIXES.contains(&tail3.as_str()) {
+            return 3;
+        }
+        // Regional 3-label cloud endpoints: `<service-or-region>.amazonaws.com` (e.g. `s3-us-west-2.amazonaws.com`,
+        // `compute-1.amazonaws.com`), `<region>.elasticbeanstalk.com`, `<region>.digitaloceanspaces.com`,
+        // `<region>.cloudfunctions.net`, `<region>.auth0.com`, `<shard>.azurestaticapps.net`.
+        if matches!(
+            tail2.as_str(),
+            "amazonaws.com" | "elasticbeanstalk.com" | "digitaloceanspaces.com" | "cloudfunctions.net"
+        ) {
+            return 3;
+        }
+        if tail2 == "auth0.com"
+            && matches!(labels[n - 3], "us" | "eu" | "au" | "jp" | "uk" | "ca")
+        {
+            return 3;
+        }
+        if tail2 == "azurestaticapps.net"
+            && labels[n - 3].bytes().all(|b| b.is_ascii_digit())
+            && !labels[n - 3].is_empty()
+        {
+            return 3;
+        }
+    }
+
+    if MULTI_LABEL_SUFFIXES.contains(&tail2.as_str()) {
+        return 2;
+    }
+
+    // Generic defense-in-depth for 2-letter ccTLDs with standard organizational second-level registries
+    // (prevents collapsing `bank.co.<cc>` or `agency.gov.<cc>` into `co.<cc>` for any unlisted ccTLD).
+    if labels[n - 1].len() == 2
+        && labels[n - 1].bytes().all(|b| b.is_ascii_alphabetic())
+        && matches!(
+            labels[n - 2],
+            "co" | "com" | "org" | "net" | "gov" | "edu" | "ac" | "mil" | "gob" | "gouv" | "sch"
+        )
+    {
+        return 2;
+    }
+
+    1
 }
 
-fn match_host(page_host: &str, item_href: &str) -> Option<MatchRank> {
-    let parsed = Url::parse(item_href)
-        .or_else(|_| Url::parse(&format!("https://{item_href}")))
-        .ok()?;
+fn site_domain_raw(host: &str) -> Option<String> {
+    let trimmed = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if trimmed.is_empty() || is_ip_host(&trimmed) || is_loopback_host(&trimmed) {
+        return None;
+    }
+    let labels: Vec<&str> = trimmed.split('.').collect();
+    if labels.len() < 2 || labels.iter().any(|l| l.is_empty()) {
+        return None;
+    }
+    let suffix_len = suffix_label_count(&labels);
+    if labels.len() <= suffix_len {
+        return None;
+    }
+    let start = labels.len() - (suffix_len + 1);
+    Some(labels[start..].join("."))
+}
+
+fn strip_www(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix("www.") {
+        // Never strip `www.` if doing so collapses a tenant label onto a bare public/shared suffix
+        // (e.g. `www.co.za` or `www.myshopify.com`).
+        if site_domain_raw(rest).is_some() {
+            return rest;
+        }
+    }
+    host
+}
+
+/// Computes the registrable site domain for anti-phishing host matching.
+pub fn site_domain(raw_host: &str) -> Option<String> {
+    let lower = raw_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let host = strip_www(&lower);
+    site_domain_raw(host)
+}
+
+fn parse_target_host_port(raw: &str) -> (String, Option<u16>) {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some((addr, after)) = rest.split_once(']') {
+            let host = format!("[{addr}]");
+            let port = after.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
+            return (host, port);
+        }
+    }
+    if let Some((host, port_str)) = trimmed.rsplit_once(':') {
+        if !host.contains(':') {
+            if let Ok(port) = port_str.parse::<u16>() {
+                return (host.to_owned(), Some(port));
+            }
+        }
+    }
+    (trimmed, None)
+}
+
+fn match_host(page_target: &str, item_href: &str) -> Option<MatchRank> {
+    let has_scheme = item_href.contains("://");
+    let parsed = if has_scheme {
+        Url::parse(item_href).ok()?
+    } else {
+        Url::parse(&format!("https://{item_href}")).ok()?
+    };
     if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
     let item_host = parsed.host_str()?.to_ascii_lowercase();
-    let p_norm = strip_www(page_host);
+    let (page_host, page_port) = parse_target_host_port(page_target);
+
+    if is_loopback_host(&page_host) || is_loopback_host(&item_host) {
+        if page_host != item_host {
+            return None;
+        }
+        let item_port = if has_scheme {
+            parsed.port_or_known_default()
+        } else {
+            parsed.port()
+        };
+        return (page_port == item_port).then_some(MatchRank::Exact);
+    }
+
+    let p_norm = strip_www(&page_host);
     let i_norm = strip_www(&item_host);
     if p_norm == i_norm {
         return Some(MatchRank::Exact);
@@ -425,8 +690,13 @@ fn run_command_with_timeout(program: &Path, args: &[&str], timeout: Duration) ->
 
 fn run_op(args: &[&str]) -> Result<String, String> {
     let op = find_op_binary()?;
-    let (status, stdout, stderr) = run_command_with_timeout(&op, args, OP_TIMEOUT)?;
+    let (status, mut stdout, stderr) = run_command_with_timeout(&op, args, OP_TIMEOUT)?;
     if !status.success() {
+        for byte in stdout.iter_mut() {
+            // SAFETY: Volatile zeroing prevents partial secret output from lingering on error.
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
         let err_text = String::from_utf8_lossy(&stderr).trim().to_owned();
         if err_text.to_ascii_lowercase().contains("cancel")
             || err_text.to_ascii_lowercase().contains("biometric")
@@ -440,7 +710,18 @@ fn run_op(args: &[&str]) -> Result<String, String> {
             format!("1Password CLI error: {}", err_text.chars().take(300).collect::<String>())
         });
     }
-    Ok(String::from_utf8_lossy(&stdout).into_owned())
+    match String::from_utf8(stdout) {
+        Ok(s) => Ok(s),
+        Err(err) => {
+            let mut bytes = err.into_bytes();
+            let lossy = String::from_utf8_lossy(&bytes).into_owned();
+            for byte in bytes.iter_mut() {
+                unsafe { std::ptr::write_volatile(byte, 0) };
+            }
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+            Ok(lossy)
+        }
+    }
 }
 
 /// Lists all 1Password Login items matching the given page URL (returns non-secret metadata only).
@@ -471,14 +752,17 @@ pub fn fetch_credentials(item_id: &str) -> Result<Credentials, String> {
     if !valid_item_id(item_id) {
         return Err("Invalid 1Password item identifier.".into());
     }
-    let stdout = run_op(&["item", "get", item_id, "--format", "json", "--reveal"])?;
-    let (mut creds, has_otp_field) = parse_item_credentials(&stdout)?;
+    let mut stdout = run_op(&["item", "get", item_id, "--format", "json", "--reveal"])?;
+    let parsed = parse_item_credentials(&stdout);
+    zeroize_string(&mut stdout);
+    let (mut creds, has_otp_field) = parsed?;
     if has_otp_field && creds.totp.is_empty() {
-        if let Ok(code) = run_op(&["item", "get", item_id, "--otp"]) {
+        if let Ok(mut code) = run_op(&["item", "get", item_id, "--otp"]) {
             let trimmed = code.trim();
             if !trimmed.is_empty() {
                 creds.totp = trimmed.to_owned();
             }
+            zeroize_string(&mut code);
         }
     }
     Ok(creds)
@@ -535,15 +819,147 @@ mod tests {
             match_host("example.com", "https://evil-example.com"),
             None
         );
+
+        // Major 2-label ccTLD registries must never collapse onto their public suffix.
+        for (a, b) in [
+            ("attacker.co.za", "https://bank.co.za/login"),
+            ("attacker.com.sg", "https://bank.com.sg/login"),
+            ("attacker.com.hk", "https://bank.com.hk/login"),
+            ("attacker.co.il", "https://bank.co.il/login"),
+            ("attacker.com.tr", "https://bank.com.tr/login"),
+            ("attacker.com.ar", "https://bank.com.ar/login"),
+            ("attacker.com.tw", "https://bank.com.tw/login"),
+            ("attacker.co.id", "https://bank.co.id/login"),
+            ("attacker.co.th", "https://bank.co.th/login"),
+            ("attacker.org.nz", "https://charity.org.nz/login"),
+            ("attacker.edu.au", "https://uni.edu.au/login"),
+            ("attacker.qc.ca", "https://service.qc.ca/login"),
+            ("attacker.co.zz", "https://bank.co.zz/login"),
+        ] {
+            assert_eq!(match_host(a, b), None, "{a} must not match {b}");
+        }
+        assert_eq!(
+            match_host("login.bank.co.za", "https://bank.co.za/"),
+            Some(MatchRank::Site)
+        );
+        assert_eq!(site_domain("bank.co.za"), Some("bank.co.za".into()));
+        assert_eq!(site_domain("co.za"), None);
+
+        // Multi-tenant SaaS and 3-/4-label cloud hosting domains must isolate sibling tenants.
+        for (a, b) in [
+            ("attacker.s3.amazonaws.com", "https://victim.s3.amazonaws.com/app"),
+            ("attacker.s3.us-east-1.amazonaws.com", "https://victim.s3.us-east-1.amazonaws.com/app"),
+            ("attacker.s3-us-west-2.amazonaws.com", "https://victim.s3-us-west-2.amazonaws.com/app"),
+            ("attacker.storage.googleapis.com", "https://victim.storage.googleapis.com/app"),
+            ("attacker.blob.core.windows.net", "https://victim.blob.core.windows.net/app"),
+            ("evil-shop.myshopify.com", "https://victim-shop.myshopify.com/admin"),
+            ("evil.slack.com", "https://victim.slack.com"),
+            ("evil.atlassian.net", "https://victim.atlassian.net"),
+            ("evil.zendesk.com", "https://victim.zendesk.com"),
+            ("evil.supabase.co", "https://victim.supabase.co"),
+            ("evil.notion.site", "https://victim.notion.site"),
+            ("evil.trycloudflare.com", "https://victim.trycloudflare.com"),
+            ("evil.blogspot.com", "https://victim.blogspot.com"),
+            ("evil.wordpress.com", "https://victim.wordpress.com"),
+            ("evil.cloudfront.net", "https://victim.cloudfront.net"),
+            ("evil.azurewebsites.net", "https://victim.azurewebsites.net"),
+            ("evil.herokuapp.com", "https://victim.herokuapp.com"),
+            ("evil.firebaseapp.com", "https://victim.firebaseapp.com"),
+            ("evil.web.app", "https://victim.web.app"),
+            ("evil.workers.dev", "https://victim.workers.dev"),
+            ("evil.pages.dev", "https://victim.pages.dev"),
+            ("evil.netlify.app", "https://victim.netlify.app"),
+            ("evil.gitlab.io", "https://victim.gitlab.io"),
+            ("evil.onrender.com", "https://victim.onrender.com"),
+            ("evil.fly.dev", "https://victim.fly.dev"),
+            ("evil.railway.app", "https://victim.railway.app"),
+        ] {
+            assert_eq!(match_host(a, b), None, "{a} must not match {b}");
+        }
+        assert_eq!(
+            site_domain("victim.s3.amazonaws.com"),
+            Some("victim.s3.amazonaws.com".into())
+        );
+        assert_eq!(site_domain("s3.amazonaws.com"), None);
+        assert_eq!(
+            site_domain("victim.myshopify.com"),
+            Some("victim.myshopify.com".into())
+        );
+        assert_eq!(site_domain("myshopify.com"), None);
+        assert_eq!(
+            match_host("checkout.victim.myshopify.com", "https://victim.myshopify.com/admin"),
+            Some(MatchRank::Site)
+        );
     }
 
     #[test]
-    fn eligible_url_requires_https_except_loopback() {
-        assert!(eligible_url(&Url::parse("https://github.com/login").unwrap()).is_ok());
-        assert!(eligible_url(&Url::parse("http://localhost:3000/login").unwrap()).is_ok());
-        assert!(eligible_url(&Url::parse("http://127.0.0.1:8080/login").unwrap()).is_ok());
+    fn eligible_url_requires_https_except_loopback_and_blocks_canvas_paths() {
+        assert_eq!(
+            eligible_url(&Url::parse("https://github.com/login").unwrap()).unwrap(),
+            "github.com"
+        );
+        assert_eq!(
+            eligible_url(&Url::parse("http://localhost:3000/login").unwrap()).unwrap(),
+            "localhost:3000"
+        );
+        assert_eq!(
+            eligible_url(&Url::parse("http://127.0.0.1:8080/login").unwrap()).unwrap(),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(
+            eligible_url(&Url::parse("http://[::1]:3000/login").unwrap()).unwrap(),
+            "[::1]:3000"
+        );
         assert!(eligible_url(&Url::parse("http://github.com/login").unwrap()).is_err());
         assert!(eligible_url(&Url::parse("file:///etc/passwd").unwrap()).is_err());
+
+        // Hobkin internal canvas preview paths and app ports must be refused.
+        for refused in [
+            "http://127.0.0.1:12345/canvas-page/preview.html",
+            "http://127.0.0.1:12345/canvas-file/doc.html",
+            "http://localhost:3000/canvas-page/a",
+            "http://[::1]:9000/canvas-file/b",
+            "http://127.0.0.1:5187/login",
+            "http://localhost:4848/login",
+        ] {
+            assert!(
+                eligible_url(&Url::parse(refused).unwrap()).is_err(),
+                "expected refusal for {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn loopback_matching_requires_exact_host_and_port() {
+        let target = eligible_url(&Url::parse("http://127.0.0.1:3000/login").unwrap()).unwrap();
+        assert_eq!(
+            match_host(&target, "http://127.0.0.1:3000/signin"),
+            Some(MatchRank::Exact)
+        );
+        assert_eq!(match_host(&target, "http://127.0.0.1:8080/signin"), None);
+        assert_eq!(match_host(&target, "http://127.0.0.1/signin"), None);
+        assert_eq!(match_host(&target, "http://localhost:3000/signin"), None);
+        assert_eq!(match_host(&target, "http://[::1]:3000/signin"), None);
+
+        let v6_target = eligible_url(&Url::parse("http://[::1]:4000/login").unwrap()).unwrap();
+        assert_eq!(
+            match_host(&v6_target, "http://[::1]:4000/login"),
+            Some(MatchRank::Exact)
+        );
+        assert_eq!(match_host(&v6_target, "http://[::1]:4001/login"), None);
+    }
+
+    #[test]
+    fn zeroizing_string_wipes_buffer_on_drop() {
+        let mut s = String::from("super-secret-password-123");
+        let len = s.len();
+        zeroize_string(&mut s);
+        assert!(s.is_empty());
+        assert_eq!(s.len(), 0);
+        // Verify wrapper compiles and drops cleanly.
+        let wrapped = ZeroizingString::new("a".repeat(len));
+        assert_eq!(wrapped.as_ref().len(), len);
+        drop(wrapped);
     }
 
     #[test]

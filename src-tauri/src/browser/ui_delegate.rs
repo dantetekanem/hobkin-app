@@ -391,6 +391,91 @@ pub(crate) fn should_spawn_popup(
     has_popup_dimensions
 }
 
+/// Composite key isolating managed popup windows per parent canvas label so two canvases
+/// (e.g. a parked canvas and an active canvas) that both mint `"p1"` never collide.
+type PopupKey = (String, String);
+
+/// Pure per-canvas popup table keyed by `(parent_label, popup_id)` with reverse indices for
+/// window and webview pointers. Tested directly without AppKit.
+#[derive(Debug)]
+struct PopupTable<T> {
+    entries: HashMap<PopupKey, T>,
+    window_to_popup: HashMap<usize, PopupKey>,
+    webview_to_popup: HashMap<usize, PopupKey>,
+}
+
+impl<T> Default for PopupTable<T> {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            window_to_popup: HashMap::new(),
+            webview_to_popup: HashMap::new(),
+        }
+    }
+}
+
+impl<T> PopupTable<T> {
+    fn insert(
+        &mut self,
+        parent_label: &str,
+        popup_id: &str,
+        window_ptr: usize,
+        webview_ptr: usize,
+        entry: T,
+    ) -> Option<T> {
+        let key = (parent_label.to_owned(), popup_id.to_owned());
+        self.window_to_popup.insert(window_ptr, key.clone());
+        self.webview_to_popup.insert(webview_ptr, key.clone());
+        self.entries.insert(key, entry)
+    }
+
+    fn get(&self, parent_label: &str, popup_id: &str) -> Option<&T> {
+        self.entries
+            .get(&(parent_label.to_owned(), popup_id.to_owned()))
+    }
+
+    fn key_for_window(&self, window_ptr: usize) -> Option<PopupKey> {
+        self.window_to_popup.get(&window_ptr).cloned()
+    }
+
+    fn key_for_webview(&self, webview_ptr: usize) -> Option<PopupKey> {
+        self.webview_to_popup.get(&webview_ptr).cloned()
+    }
+
+    fn remove(
+        &mut self,
+        parent_label: &str,
+        popup_id: &str,
+        pointers: impl FnOnce(&T) -> (usize, usize),
+    ) -> Option<T> {
+        let key = (parent_label.to_owned(), popup_id.to_owned());
+        let entry = self.entries.remove(&key)?;
+        let (window_ptr, webview_ptr) = pointers(&entry);
+        self.window_to_popup.remove(&window_ptr);
+        self.webview_to_popup.remove(&webview_ptr);
+        Some(entry)
+    }
+
+    fn popup_ids_for_parent(&self, parent_label: &str) -> Vec<String> {
+        self.entries
+            .keys()
+            .filter(|(label, _)| label == parent_label)
+            .map(|(_, id)| id.clone())
+            .collect()
+    }
+}
+
+/// Returns whether a pending native JS dialog belongs to the popup being torn down.
+fn dialog_belongs_to_popup(
+    owner_wk_ptr: usize,
+    sheet_parent_ptr: Option<usize>,
+    popup_wk_ptr: usize,
+    popup_window_ptr: usize,
+) -> bool {
+    (popup_wk_ptr != 0 && owner_wk_ptr == popup_wk_ptr)
+        || sheet_parent_ptr.is_some_and(|win| popup_window_ptr != 0 && win == popup_window_ptr)
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use std::cell::RefCell;
@@ -409,8 +494,8 @@ mod platform {
     use tauri::{Runtime, Url, Webview};
 
     use super::{
-        registry, should_spawn_popup, DialogArrival, DialogKind, DialogReply, PopupInfo,
-        TargetPage, UiDelegateCore,
+        dialog_belongs_to_popup, registry, should_spawn_popup, DialogArrival, DialogKind,
+        DialogReply, PopupInfo, PopupTable, TargetPage, UiDelegateCore,
     };
     use crate::browser::{may_visit, CONSOLE_CAPTURE_SCRIPT, SAFARI_USER_AGENT};
 
@@ -442,9 +527,12 @@ mod platform {
 
     struct PendingNativeDialog {
         id: u64,
+        /// Raw pointer identity of the `WKWebView` (main or popup) that opened this dialog.
+        owner_wk_ptr: usize,
         default_text: Option<String>,
         callback: PendingCallback,
-        sheet_parent: *mut AnyObject,
+        /// Retained so `endSheet:returnCode:` never dereferences a freed popup `NSWindow`.
+        sheet_parent: Option<Retained<AnyObject>>,
         sheet_alert: Option<Retained<AnyObject>>,
         /// Kept alive while the prompt sheet is displayed so AppKit's accessory view stays valid.
         _prompt_field: Option<Retained<AnyObject>>,
@@ -480,12 +568,8 @@ mod platform {
         label_to_delegate: HashMap<String, usize>,
         /// Active pending JS dialog callback per canvas label.
         pending_dialogs: HashMap<String, PendingNativeDialog>,
-        /// Open managed popup windows keyed by popup id (`"p1"`).
-        popups: HashMap<String, PopupWindowEntry>,
-        /// Reverse lookup: popup `NSWindow` ptr -> popup id.
-        window_to_popup: HashMap<usize, String>,
-        /// Reverse lookup: popup `WKWebView` ptr -> popup id.
-        webview_to_popup: HashMap<usize, String>,
+        /// Open managed popup windows keyed by `(parent_label, popup_id)` plus reverse ptr maps.
+        popups: PopupTable<PopupWindowEntry>,
     }
 
     thread_local! {
@@ -517,9 +601,56 @@ mod platform {
     }
 
     struct DialogSheetHandles {
-        window: *mut AnyObject,
+        window: Retained<AnyObject>,
         alert: Retained<AnyObject>,
         prompt_field: Option<Retained<AnyObject>>,
+    }
+
+    unsafe fn dismiss_pending_dialog_sheet(pending: &PendingNativeDialog) {
+        if let (Some(alert), Some(parent)) =
+            (pending.sheet_alert.as_ref(), pending.sheet_parent.as_ref())
+        {
+            let alert_win: *mut AnyObject = msg_send![&**alert, window];
+            if !alert_win.is_null() {
+                let _: () = msg_send![&**parent, endSheet: alert_win, returnCode: 1001isize];
+            }
+        }
+    }
+
+    /// Dismisses and resolves any pending JS dialog owned by a popup before releasing its window.
+    unsafe fn drain_popup_dialog_on_main(
+        parent_label: &str,
+        popup_wk_ptr: usize,
+        popup_window_ptr: usize,
+    ) {
+        let pending = STORE.with(|s| {
+            let mut store = s.borrow_mut();
+            let belongs = store.pending_dialogs.get(parent_label).is_some_and(|p| {
+                dialog_belongs_to_popup(
+                    p.owner_wk_ptr,
+                    p.sheet_parent.as_ref().map(|w| Retained::as_ptr(w) as usize),
+                    popup_wk_ptr,
+                    popup_window_ptr,
+                )
+            });
+            if belongs {
+                store.pending_dialogs.remove(parent_label)
+            } else {
+                None
+            }
+        });
+        if let Some(pending) = pending {
+            {
+                let mut reg = registry().lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(core) = reg.by_label.get_mut(parent_label) {
+                    let _ = core.resolve_pending(Some(pending.id), DialogReply::Dismiss);
+                }
+            }
+            dismiss_pending_dialog_sheet(&pending);
+            pending
+                .callback
+                .invoke(&DialogReply::Dismiss, pending.default_text.as_deref());
+        }
     }
 
     fn host_meta(delegate_ptr: usize) -> Option<HostMeta> {
@@ -565,12 +696,7 @@ mod platform {
 
         if let Some(pending) = native {
             if !from_sheet {
-                if let (Some(alert), Some(parent)) = (pending.sheet_alert.as_ref(), pending.sheet_parent.as_ref()) {
-                    let alert_win: *mut AnyObject = msg_send![&**alert, window];
-                    if !alert_win.is_null() {
-                        let _: () = msg_send![parent, endSheet: alert_win, returnCode: 1001isize];
-                    }
-                }
+                dismiss_pending_dialog_sheet(&pending);
             }
             pending
                 .callback
@@ -595,11 +721,9 @@ mod platform {
         message: &str,
         default_text: Option<&str>,
     ) -> Option<DialogSheetHandles> {
-        let window: *mut AnyObject = msg_send![webview, window];
-        if window.is_null() {
-            return None;
-        }
-        let visible: bool = msg_send![window, isVisible];
+        let window_ptr: *mut AnyObject = msg_send![webview, window];
+        let window = Retained::retain(window_ptr)?;
+        let visible: bool = msg_send![&*window, isVisible];
         if !visible {
             return None;
         }
@@ -650,7 +774,7 @@ mod platform {
         });
         let _: () = msg_send![
             &*alert,
-            beginSheetModalForWindow: window,
+            beginSheetModalForWindow: &*window,
             completionHandler: &*sheet_cb
         ];
         Some(DialogSheetHandles {
@@ -698,6 +822,7 @@ mod platform {
                         }
                     });
                     if let Some(old_pending) = old {
+                        dismiss_pending_dialog_sheet(&old_pending);
                         old_pending
                             .callback
                             .invoke(&DialogReply::Dismiss, old_pending.default_text.as_deref());
@@ -712,17 +837,18 @@ mod platform {
                         &message,
                         default_text.as_deref(),
                     ) {
-                        Some(sheet) => (sheet.window, Some(sheet.alert), sheet.prompt_field),
-                        None => (ptr::null_mut(), None, None),
+                        Some(sheet) => (Some(sheet.window), Some(sheet.alert), sheet.prompt_field),
+                        None => (None, None, None),
                     }
                 } else {
-                    (ptr::null_mut(), None, None)
+                    (None, None, None)
                 };
                 STORE.with(|s| {
                     s.borrow_mut().pending_dialogs.insert(
                         label,
                         PendingNativeDialog {
                             id,
+                            owner_wk_ptr: webview as usize,
                             default_text,
                             callback,
                             sheet_parent,
@@ -966,10 +1092,11 @@ mod platform {
         };
         let own = STORE.with(|s| {
             let store = s.borrow();
+            let (parent_label, popup_id) = store.popups.key_for_webview(webview as usize)?;
             store
-                .webview_to_popup
-                .get(&(webview as usize))
-                .and_then(|pid| store.popups.get(pid))
+                .popups
+                .get(&parent_label, &popup_id)
+                .filter(|entry| entry.parent_label == parent_label)
                 .and_then(|entry| store.label_to_delegate.get(&entry.parent_label))
                 .and_then(|dptr| store.delegates.get(dptr))
                 .and_then(|d| d.own_origin.clone())
@@ -1006,16 +1133,15 @@ mod platform {
         })
     }
 
-    unsafe fn teardown_popup_by_id(popup_id: &str, close_window: bool) {
+    unsafe fn teardown_popup_by_id(parent_label: &str, popup_id: &str, close_window: bool) {
         let entry = STORE.with(|s| {
             let mut store = s.borrow_mut();
-            let entry = store.popups.remove(popup_id)?;
-            store
-                .window_to_popup
-                .remove(&(Retained::as_ptr(&entry.window) as usize));
-            store
-                .webview_to_popup
-                .remove(&(Retained::as_ptr(&entry.webview) as usize));
+            let entry = store.popups.remove(parent_label, popup_id, |e| {
+                (
+                    Retained::as_ptr(&e.window) as usize,
+                    Retained::as_ptr(&e.webview) as usize,
+                )
+            })?;
             store
                 .delegates
                 .remove(&(Retained::as_ptr(&entry.ui_delegate) as usize));
@@ -1024,6 +1150,14 @@ mod platform {
         let Some(entry) = entry else {
             return;
         };
+        if entry.parent_label != parent_label {
+            return;
+        }
+        // Drain any JS alert/confirm/prompt sheet owned by this popup BEFORE detaching delegates
+        // or releasing the popup window, preventing ObjC UAF and WebKit uncalled-handler traps.
+        let popup_wk_ptr = Retained::as_ptr(&entry.webview) as usize;
+        let popup_win_ptr = Retained::as_ptr(&entry.window) as usize;
+        drain_popup_dialog_on_main(&entry.parent_label, popup_wk_ptr, popup_win_ptr);
         {
             let mut reg = registry().lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(core) = reg.by_label.get_mut(&entry.parent_label) {
@@ -1051,9 +1185,9 @@ mod platform {
         if win.is_null() {
             return;
         }
-        let popup_id = STORE.with(|s| s.borrow().window_to_popup.get(&(win as usize)).cloned());
-        if let Some(id) = popup_id {
-            teardown_popup_by_id(&id, false);
+        let popup_key = STORE.with(|s| s.borrow().popups.key_for_window(win as usize));
+        if let Some((parent_label, id)) = popup_key {
+            teardown_popup_by_id(&parent_label, &id, false);
         }
     }
 
@@ -1082,9 +1216,9 @@ mod platform {
         if webview.is_null() {
             return;
         }
-        let popup_id = STORE.with(|s| s.borrow().webview_to_popup.get(&(webview as usize)).cloned());
-        if let Some(id) = popup_id {
-            teardown_popup_by_id(&id, true);
+        let popup_key = STORE.with(|s| s.borrow().popups.key_for_webview(webview as usize));
+        if let Some((parent_label, id)) = popup_key {
+            teardown_popup_by_id(&parent_label, &id, true);
         }
     }
 
@@ -1304,10 +1438,11 @@ mod platform {
                     _self_retained: ui_delegate.clone(),
                 },
             );
-            store.window_to_popup.insert(wptr, popup_id.to_owned());
-            store.webview_to_popup.insert(vptr, popup_id.to_owned());
             store.popups.insert(
-                popup_id.to_owned(),
+                parent_label,
+                popup_id,
+                wptr,
+                vptr,
                 PopupWindowEntry {
                     id: popup_id.to_owned(),
                     parent_label: parent_label.to_owned(),
@@ -1426,16 +1561,15 @@ mod platform {
         let _ = webview.with_webview(move |platform| {
             unsafe {
                 for pid in &popup_ids {
-                    teardown_popup_by_id(pid, true);
+                    teardown_popup_by_id(&label, pid, true);
+                }
+                let leftover_popups = STORE.with(|s| s.borrow().popups.popup_ids_for_parent(&label));
+                for pid in &leftover_popups {
+                    teardown_popup_by_id(&label, pid, true);
                 }
                 let pending = STORE.with(|s| s.borrow_mut().pending_dialogs.remove(&label));
                 if let Some(p) = pending {
-                    if let (Some(alert), Some(parent)) = (p.sheet_alert.as_ref(), p.sheet_parent.as_ref()) {
-                        let alert_win: *mut AnyObject = msg_send![&**alert, window];
-                        if !alert_win.is_null() {
-                            let _: () = msg_send![parent, endSheet: alert_win, returnCode: 1001isize];
-                        }
-                    }
+                    dismiss_pending_dialog_sheet(&p);
                     p.callback.invoke(
                         &DialogReply::Dismiss,
                         pending_info
@@ -1498,21 +1632,26 @@ mod platform {
         }
     }
 
-    /// Returns the currently targeted `WKWebView` pointer on the main thread (either `main_wk` or
-    /// the focused managed popup `WKWebView` when `pages focus <id>` is active).
+    /// Returns a retained handle to the currently targeted `WKWebView` on the main thread (either
+    /// `main_wk` or the focused managed popup `WKWebView` when `pages focus <id>` is active).
+    /// Retaining ensures the `WKWebView` cannot be deallocated mid-dispatch if the popup closes.
     ///
     /// # Safety
-    /// Must run on the AppKit main thread while `main_wk` is alive.
-    pub unsafe fn active_wk_ptr(label: &str, main_wk: *const AnyObject) -> *const AnyObject {
+    /// Must run on the AppKit main thread while `main_wk` is alive (or null).
+    pub unsafe fn active_wk_ptr(label: &str, main_wk: *const AnyObject) -> Option<Retained<AnyObject>> {
         match super::active_target(label) {
-            TargetPage::Main => main_wk,
-            TargetPage::Popup(id) => STORE.with(|s| {
-                s.borrow()
-                    .popups
-                    .get(&id)
-                    .map(|p| Retained::as_ptr(&p.webview))
-                    .unwrap_or(main_wk)
-            }),
+            TargetPage::Main => Retained::retain(main_wk as *mut AnyObject),
+            TargetPage::Popup(id) => {
+                let popup_wk = STORE.with(|s| {
+                    let store = s.borrow();
+                    store
+                        .popups
+                        .get(label, &id)
+                        .filter(|p| p.parent_label == label)
+                        .map(|p| p.webview.clone())
+                });
+                popup_wk.or_else(|| Retained::retain(main_wk as *mut AnyObject))
+            }
         }
     }
 
@@ -1555,7 +1694,11 @@ mod platform {
                     STORE.with(|s| {
                         let store = s.borrow();
                         for pid in popup_ids {
-                            if let Some(entry) = store.popups.get(&pid) {
+                            if let Some(entry) = store
+                                .popups
+                                .get(&label, &pid)
+                                .filter(|e| e.parent_label == label)
+                            {
                                 let (url, title) = read_meta(Retained::as_ptr(&entry.webview));
                                 items.push(PopupInfo {
                                     id: pid.clone(),
@@ -1594,7 +1737,7 @@ mod platform {
         let (tx, rx) = mpsc::channel();
         webview
             .with_webview(move |_| {
-                unsafe { teardown_popup_by_id(&pid, true) };
+                unsafe { teardown_popup_by_id(&label, &pid, true) };
                 let _ = tx.send(());
             })
             .map_err(|e| e.to_string())?;
@@ -1718,5 +1861,36 @@ mod tests {
         assert!(should_spawn_popup("about:blank", false, true));
         assert!(should_spawn_popup("", false, true));
         assert!(!should_spawn_popup("https://accounts.google.com/o/oauth2", true, false));
+    }
+
+    #[test]
+    fn popup_table_isolates_same_popup_ids_across_canvases() {
+        let mut table = PopupTable::<(&'static str, usize, usize)>::default();
+        assert!(table.insert("canvas-a", "p1", 0x1000, 0x2000, ("a-entry", 0x1000, 0x2000)).is_none());
+        // Second canvas also mints "p1" — must NOT overwrite or drop canvas-a's popup entry.
+        assert!(table.insert("canvas-b", "p1", 0x3000, 0x4000, ("b-entry", 0x3000, 0x4000)).is_none());
+
+        assert_eq!(table.get("canvas-a", "p1").map(|e| e.0), Some("a-entry"));
+        assert_eq!(table.get("canvas-b", "p1").map(|e| e.0), Some("b-entry"));
+        assert_eq!(table.key_for_window(0x1000), Some(("canvas-a".into(), "p1".into())));
+        assert_eq!(table.key_for_webview(0x4000), Some(("canvas-b".into(), "p1".into())));
+
+        // Tearing down canvas-a's "p1" must not disturb canvas-b's "p1".
+        let removed = table.remove("canvas-a", "p1", |e| (e.1, e.2));
+        assert_eq!(removed.map(|e| e.0), Some("a-entry"));
+        assert!(table.get("canvas-a", "p1").is_none());
+        assert!(table.key_for_window(0x1000).is_none());
+        assert!(table.key_for_webview(0x2000).is_none());
+        assert_eq!(table.get("canvas-b", "p1").map(|e| e.0), Some("b-entry"));
+        assert_eq!(table.popup_ids_for_parent("canvas-b"), vec!["p1"]);
+    }
+
+    #[test]
+    fn popup_dialog_ownership_matches_popup_webview_or_sheet_window_only() {
+        assert!(dialog_belongs_to_popup(0x2000, None, 0x2000, 0x1000));
+        assert!(dialog_belongs_to_popup(0x9999, Some(0x1000), 0x2000, 0x1000));
+        // Main webview dialog must not be matched when closing a child popup.
+        assert!(!dialog_belongs_to_popup(0x5000, Some(0x6000), 0x2000, 0x1000));
+        assert!(!dialog_belongs_to_popup(0, None, 0, 0));
     }
 }

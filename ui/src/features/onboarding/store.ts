@@ -17,8 +17,10 @@ interface SetupState {
   claude: boolean
   /** Goes up each time the setup is opened again, so it starts over from its first bubble. */
   run: number
-  /** A named window inspection must not trigger the story's default first-run installer. */
+  /** Proof tools install only after explicit user consent in Settings or Project Models, never automatically. */
   automaticTools: boolean
+  /** Opened by headless window inspection (`openForInspection`), which suppresses story sounds. */
+  inspecting: boolean
   /** Skip can finish the animation while the host is still saving the first defaults. */
   choosingModels: boolean
 
@@ -55,7 +57,8 @@ export const useSetup = create<SetupState>()((set, get) => ({
   pi: null,
   claude: false,
   run: 0,
-  automaticTools: true,
+  automaticTools: false,
+  inspecting: false,
   choosingModels: false,
 
   openSetup: () =>
@@ -66,13 +69,14 @@ export const useSetup = create<SetupState>()((set, get) => ({
       answers: NOTHING_ANSWERED,
       pi: null,
       claude: false,
-      automaticTools: true,
+      automaticTools: false,
+      inspecting: false,
       choosingModels: false,
       run: get().run + 1,
     }),
   openForInspection: () => {
     if (get().open) return
-    set({ open: true, origin: 'again', tale: startTale(), answers: NOTHING_ANSWERED, pi: null, claude: false, automaticTools: false, choosingModels: false, run: get().run + 1 })
+    set({ open: true, origin: 'again', tale: startTale(), answers: NOTHING_ANSWERED, pi: null, claude: false, automaticTools: false, inspecting: true, choosingModels: false, run: get().run + 1 })
   },
   tell: (event, facts) => set({ tale: tellOn(get().tale, event, get().answers, facts) }),
   answer: (change, facts) => {

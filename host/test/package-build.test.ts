@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { buildArguments, releaseCheckEnvironment } from '../../scripts/package/build.ts'
+import { buildArguments, qaEnvironment, releaseCheckEnvironment, remappedRustflags, tauriEnvironment } from '../../scripts/package/build.ts'
+import { binaryUserPathProblems, fileProblems } from '../../scripts/package/check.ts'
 import { resolveHome } from '../src/home.ts'
 
 const REPO = resolve(import.meta.dirname, '..', '..')
@@ -30,4 +33,70 @@ test('a build works in a folder Spotlight never indexes', () => {
 
 test('a build works in the folder --work names, as it is named', () => {
   assert.equal(buildArguments([...named, '--work', '/tmp/somewhere']).work, '/tmp/somewhere')
+})
+
+test('release and QA build environments remap home, Cargo and source paths while preserving existing RUSTFLAGS', () => {
+  const parent = {
+    HOME: '/Users/builder',
+    CARGO_HOME: '/Users/builder/.cargo-custom',
+    RUSTFLAGS: '-C target-cpu=apple-m1',
+    PATH: '/usr/bin:/bin',
+  }
+  const source = '/Users/builder/work/src'
+  const expected = [
+    '-C target-cpu=apple-m1',
+    '--remap-path-prefix=/Users/builder=/home',
+    '--remap-path-prefix=/Users/builder/.cargo-custom=/cargo',
+    '--remap-path-prefix=/Users/builder/work/src=/src',
+  ].join(' ')
+  assert.equal(remappedRustflags(parent, source), expected)
+
+  const releaseEnv = tauriEnvironment({ identity: '-', adHoc: true, notary: null, problems: [] }, '/tmp/work', source, parent)
+  assert.equal(releaseEnv.RUSTFLAGS, expected)
+
+  const qaEnv = qaEnvironment('/tmp/work', parent, source)
+  assert.equal(qaEnv.RUSTFLAGS, expected)
+
+  const defaultCargo = remappedRustflags({ HOME: '/Users/builder' }, source)
+  assert.equal(
+    defaultCargo,
+    '--remap-path-prefix=/Users/builder=/home --remap-path-prefix=/Users/builder/.cargo=/cargo --remap-path-prefix=/Users/builder/work/src=/src',
+  )
+})
+
+test('release CSP keeps frame-src restricted to self and loopback like the base Tauri config', () => {
+  const base = JSON.parse(readFileSync(join(REPO, 'src-tauri', 'tauri.conf.json'), 'utf8')) as { app: { security: { csp: string } } }
+  const release = JSON.parse(readFileSync(join(REPO, 'scripts', 'package', 'tauri.release.conf.json'), 'utf8')) as { app: { security: { csp: string } } }
+  assert.equal(release.app.security.csp, base.app.security.csp)
+  assert.match(release.app.security.csp, /frame-src 'self' http:\/\/127\.0\.0\.1:\*/)
+  assert.doesNotMatch(release.app.security.csp, /frame-src[^;]*\bhttps?:(?:\s|;|$)/)
+})
+
+test('staged file and binary checks reject leaked local /Users paths while allowing placeholders', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'hobkin-leak-check-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  mkdirSync(join(root, 'app', 'host', 'src'), { recursive: true })
+  mkdirSync(join(root, 'app', 'node_modules', 'hobkin', 'src'), { recursive: true })
+  mkdirSync(join(root, 'app', 'node_modules', 'third-party'), { recursive: true })
+  writeFileSync(join(root, 'manifest.json'), '{"ok":true}\n')
+  writeFileSync(join(root, 'app', 'host', 'src', 'clean.ts'), "export const sample = '/Users/someone/.hobkin'\n")
+  writeFileSync(join(root, 'app', 'node_modules', 'hobkin', 'src', 'clean.mjs'), "export const p = '/Users/example/project'\n")
+  writeFileSync(join(root, 'app', 'node_modules', 'third-party', 'ignored.js'), '/Users/thirdparty/build\n')
+  assert.deepEqual(fileProblems(root, false), [])
+
+  writeFileSync(join(root, 'app', 'node_modules', 'hobkin', 'src', 'leak.mjs'), "export const p = '/Users/alice/src'\n")
+  const stagedLeaks = fileProblems(root, false)
+  assert.equal(stagedLeaks.length, 1)
+  assert.match(stagedLeaks[0]!, /app\/node_modules\/hobkin\/src\/leak\.mjs.*\/Users\/alice/)
+
+  const cleanBin = join(root, 'clean-bin')
+  writeFileSync(cleanBin, Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0]), Buffer.from('/cargo/registry/src/crate/lib.rs\0/Users/example/ok\0')]))
+  assert.deepEqual(binaryUserPathProblems(cleanBin, 'hobkin'), [])
+
+  const leakyBin = join(root, 'leaky-bin')
+  writeFileSync(leakyBin, Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0]), Buffer.from('/Users/alice/.cargo/registry/src/crate/lib.rs\0')]))
+  const binaryLeaks = binaryUserPathProblems(leakyBin, 'hobkin')
+  assert.equal(binaryLeaks.length, 1)
+  assert.match(binaryLeaks[0]!, /hobkin names \/Users\/alice/)
 })

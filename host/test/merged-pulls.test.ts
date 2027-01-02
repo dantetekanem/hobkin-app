@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { chooseProject, fileItem, readItems, updateItem } from 'hobkin/src/cli/work/store.mjs'
 import { githubRepoOf, MergedPulls, pullOf, type ReviewedPull } from '../src/merged-pulls.ts'
-import type { GhCall } from '../src/review/gh.ts'
+import type { GhCall, GhOutcome } from '../src/review/gh.ts'
 import { temporaryDirectory } from './support.ts'
 
 // A pull request that merged on GitHub itself leaves the finished changes and the reviews within a read, by Hobkin's own
@@ -148,7 +148,8 @@ test('GitHub is asked once for each repository and no more than once a minute, h
 
   await merged.read()
   assert.equal(asked.length, 1)
-  assert.deepEqual(asked[0]!.slice(0, 5), ['pr', 'list', '--repo', 'acme/web', '--state'])
+  assert.deepEqual(asked[0]!.slice(0, 7), ['pr', 'list', '--repo', 'acme/web', '--state', 'all', '--limit'])
+  assert.equal(asked[0]![7], '50', 'asks for a single GraphQL page of 50 pulls instead of 200')
 
   at += 30_000
   await merged.read()
@@ -244,4 +245,149 @@ test('a read that fails is logged and leaves everything as it was, and the next 
 test('remote addresses in any shape name their repository', () => {
   for (const remote of ['git@github.com:Acme/web.git', 'https://github.com/acme/web', 'https://github.com/acme/web.git\n', 'ssh://git@github.com/acme/web.git']) assert.equal(githubRepoOf(remote), 'acme/web')
   assert.equal(githubRepoOf('git@gitlab.com:acme/web.git'), null)
+})
+
+test('missing or signed-out gh aborts the rest of pass() and pauses scheduled ticks until manual read() or invalidate()', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const cases: readonly [string, GhOutcome][] = [
+    ['missing', { kind: 'missing' }],
+    ['signed-out exit 4', { kind: 'failed', code: 4, stdout: '', stderr: 'not logged into any GitHub hosts' }],
+    ['signed-out 401', { kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 401: authentication required' }],
+  ]
+  for (const [label, failure] of cases) {
+    const home = world(t)
+    const asked: string[] = []
+    let fail = true
+    let at = 1_000_000
+    const gh: GhCall = async (args) => {
+      asked.push(args[args.indexOf('--repo') + 1]!)
+      return fail ? failure : { kind: 'done', stdout: JSON.stringify([]) }
+    }
+    const merged = new MergedPulls({
+      data: () => home.root,
+      gh,
+      reviewed: () => [
+        { owner: 'acme', repo: 'one', number: 1 },
+        { owner: 'acme', repo: 'two', number: 2 },
+      ],
+      retire: () => {},
+      closed: () => {},
+      changed: () => {},
+      now: () => at,
+    })
+    t.after(() => merged.close())
+
+    await merged.read()
+    assert.deepEqual(asked, ['acme/one'], `${label}: immediately aborts remaining repos in pass()`)
+
+    merged.start()
+    at += 60_000
+    t.mock.timers.tick(60_000)
+    await new Promise((resolve) => setImmediate(resolve))
+    at += 60_000
+    t.mock.timers.tick(60_000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(asked.length, 1, `${label}: scheduled timer polls stay paused until auth is restored`)
+
+    // invalidate() clears the auth pause so the next scheduled tick runs again.
+    fail = false
+    merged.invalidate()
+    at += 60_000
+    t.mock.timers.tick(60_000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(asked, ['acme/one', 'acme/one', 'acme/two'], `${label}: invalidate() resumes scheduled polling`)
+
+    // Trigger pause again, then verify manual read() clears the pause and runs immediately.
+    fail = true
+    at += 60_000
+    await merged.read()
+    assert.equal(asked.length, 4)
+    at += 60_000
+    t.mock.timers.tick(60_000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(asked.length, 4, `${label}: paused again on scheduled ticks`)
+
+    fail = false
+    at += 60_000
+    await merged.read()
+    assert.equal(asked.length, 6, `${label}: manual read() clears auth pause and polls all repos`)
+    merged.close()
+  }
+})
+
+test('rate-limit and transient failures abort pass(), apply exponential jittered backoff honoring Retry-After, and reset on clean pass', async (t) => {
+  const home = world(t)
+  const asked: string[] = []
+  let at = 1_000_000
+  let rand = 1 // max jitter factor (1.0) for deterministic boundary checks
+  let response: () => ReturnType<GhCall> = async () => ({
+    kind: 'failed',
+    code: 1,
+    stdout: '',
+    stderr: 'HTTP 429: secondary rate limit exceeded\nRetry-After: 180',
+  })
+  const gh: GhCall = async (args) => {
+    asked.push(args[args.indexOf('--repo') + 1]!)
+    return response()
+  }
+  const merged = new MergedPulls({
+    data: () => home.root,
+    gh,
+    reviewed: () => [
+      { owner: 'acme', repo: 'one', number: 1 },
+      { owner: 'acme', repo: 'two', number: 2 },
+    ],
+    retire: () => {},
+    closed: () => {},
+    changed: () => {},
+    now: () => at,
+    random: () => rand,
+  })
+  t.after(() => merged.close())
+
+  // Failure 1 with Retry-After: 180s (> 60s attempt-0 backoff) aborts before acme/two.
+  await merged.read()
+  assert.deepEqual(asked, ['acme/one'])
+
+  at += 179_000
+  await merged.read()
+  assert.equal(asked.length, 1, 'honors Retry-After before retrying')
+
+  // Failure 2 (attempt 1 -> base 120s, random=0 -> 0.5x = 60s).
+  at += 1_000
+  rand = 0
+  response = async () => ({ kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 503 Service Unavailable' })
+  await merged.read()
+  assert.equal(asked.length, 2)
+
+  at += 59_000
+  await merged.read()
+  assert.equal(asked.length, 2, 'skips during 0.5x jittered backoff')
+
+  // Failure 3 (attempt 2 -> base 240s, random=1 -> 1.0x = 240s).
+  at += 1_000
+  rand = 1
+  await merged.read()
+  assert.equal(asked.length, 3)
+
+  at += 239_000
+  await merged.read()
+  assert.equal(asked.length, 3, 'exponential backoff grows to 240s on third failure')
+
+  // Clean pass succeeds on both repos and resets backoff attempts back to 0.
+  at += 1_000
+  response = async () => ({ kind: 'done', stdout: JSON.stringify([]) })
+  await merged.read()
+  assert.equal(asked.length, 5)
+
+  // Next failure after clean pass starts back at attempt 0 (60s * 1.0 = 60s, not 480s).
+  at += 60_000
+  response = async () => ({ kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 403 API rate limit exceeded' })
+  await merged.read()
+  assert.equal(asked.length, 6)
+
+  at += 60_000
+  response = async () => ({ kind: 'done', stdout: JSON.stringify([]) })
+  await merged.read()
+  assert.equal(asked.length, 8, 'backoff reset after clean pass so 60s later succeeds')
 })

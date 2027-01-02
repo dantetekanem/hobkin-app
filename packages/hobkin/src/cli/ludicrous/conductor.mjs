@@ -34,6 +34,7 @@ const MINUTE_MS = 60000;
 // A worker that ends this many times without landing its packet is left for its leader to rewrite.
 const MOST_TRIES = 3;
 const MOST_PLANNER_TRIES = 2;
+const MOST_LEADER_TRIES = 5;
 const MOST_FINAL_ROUNDS = 3;
 // A leader that ends this soon after it started rests this long first, so a leader that cannot start does not spin.
 const LEADER_REST_MS = 60000;
@@ -450,6 +451,7 @@ export class LudicrousConductor {
       session,
       log,
       read,
+      ...(role === 'leader' && area ? { areaProgress: this.areaProgressSnapshot(run, area, read, plan) } : {}),
     };
     this.live.set(id, { record, child });
     this.lastStartAt = this.now();
@@ -549,7 +551,7 @@ export class LudicrousConductor {
       if (limit) this.subscriptionEnded(limit);
 
       if (record.role === 'worker') await this.workerEnded(directory, run, record, { limited: Boolean(limit) });
-      if (record.role === 'leader') this.leaderEnded(record);
+      if (record.role === 'leader') await this.leaderEnded(run, record, { limited: Boolean(limit) });
       // A planner the provider stopped did not fail its task, so that try does not count.
       if (record.role === 'planner' && limit) this.plannerTries.set(record.key, Math.max(0, (this.plannerTries.get(record.key) ?? 1) - 1));
       await this.ending(record);
@@ -578,9 +580,48 @@ export class LudicrousConductor {
     atomicJson(packetsFile(directory), packets);
   }
 
-  leaderEnded(record) {
+  areaProgressSnapshot(run, areaId, head, preloadedPlan = undefined) {
+    const plan = preloadedPlan !== undefined ? preloadedPlan : planIn(run.folder);
+    const packets = readJson(packetsFile(this.directory(run)), {});
+    const area = plan ? areasNow(run.folder, plan, packets).find(each => each.id === areaId) : null;
+    const donePackets = Object.values(packets).filter(packet => packet?.area === areaId && packet.state === 'done').length;
+    return JSON.stringify({
+      head: head || run.baseCommit,
+      queued: area?.queued ?? 0,
+      stepsDone: area?.steps?.done ?? 0,
+      contracts: Boolean(area?.contracts),
+      done: Boolean(area?.done),
+      donePackets,
+    });
+  }
+
+  async leaderEnded(run, record, { limited = false } = {}) {
     const ranFor = this.now() - Date.parse(record.startedAt);
     this.leaderEnds.set(record.area, { at: this.now(), quick: ranFor < LEADER_REST_MS });
+    if (limited || !record.area) return;
+
+    const current = readRun(this.root, run.id);
+    if (!current) return;
+    const head = (await branchHead(current)) || current.baseCommit;
+    const after = this.areaProgressSnapshot(current, record.area, head);
+    const progressed = typeof record.areaProgress === 'string' && after !== record.areaProgress;
+    const prev = current.areaState?.[record.area] ?? {};
+    const leaderTries = progressed ? 0 : (prev.leaderTries ?? 0) + 1;
+    const exhausted = leaderTries >= MOST_LEADER_TRIES;
+    const areaState = {
+      ...(current.areaState ?? {}),
+      [record.area]: { ...prev, leaderTries, exhausted },
+    };
+    const line = `The ${record.area} leader ended ${MOST_LEADER_TRIES} times without progress, so that area is paused. Press Stop to compile what is there.`;
+    const lines = exhausted && current.lines?.at(-1) !== line
+      ? [...(current.lines ?? []).slice(-4), line]
+      : current.lines;
+    changeRun(this.root, current, { areaState, ...(exhausted ? { lines } : {}) });
+  }
+
+  leaderExhausted(run, areaId) {
+    const state = run.areaState?.[areaId];
+    return state?.exhausted === true || (state?.leaderTries ?? 0) >= MOST_LEADER_TRIES;
   }
 
   /** A leader that ended at once rests a minute before the next, so one that cannot start does not spin. */
@@ -656,7 +697,7 @@ export class LudicrousConductor {
     const tryingFirst = run.probing && run.probe;
     if (full || !this.spaced() || tryingFirst) return false;
 
-    const leaderless = areas.find(area => area.open && !this.leaderResting(area) && !running.some(agent => agent.role === 'leader' && agent.area === area.id));
+    const leaderless = areas.find(area => area.open && !this.leaderExhausted(run, area.id) && !this.leaderResting(area) && !running.some(agent => agent.role === 'leader' && agent.area === area.id));
     const started = leaderless ? await this.startLeader(run, leaderless, '', plan) : await this.startNextWorker(run, areas, running, packets, plan);
     if (started && run.probing) changeRun(this.root, readRun(this.root, run.id), { probe: { id: started.id, at: started.startedAt } });
     return Boolean(started);
@@ -814,15 +855,38 @@ export class LudicrousConductor {
     }
     if (this.running().some(agent => !fixing.has(agent.area)) || (preloadedRemotes ?? packetWorkers(this.root, run)).length) return;
 
+    const finalRounds = run.finalRounds ?? run.final?.rounds ?? 0;
+
     if (final?.state === 'passed') {
       const compile = { reason: 'done', step: 'save', killed: [], saved: [] };
       return changeRun(this.root, run, { phase: 'compiling', builtMs: buildingMs(run, this.now()), buildingSince: null, compile });
     }
     if (final?.state === 'running') return;
-    if (final?.state === 'failed') return this.fixFinal(run, final);
+    if (final?.state === 'failed') {
+      if (finalRounds >= MOST_FINAL_ROUNDS && !this.running('leader').length) {
+        const line = `The final check failed ${finalRounds} times, so the run waits for you: press Stop to compile what is there.`;
+        if (run.lines?.at(-1) !== line) {
+          return changeRun(this.root, run, { lines: [...(run.lines ?? []).slice(-4), line] });
+        }
+        return;
+      }
+      return this.fixFinal(run, final);
+    }
+
+    if (finalRounds >= MOST_FINAL_ROUNDS) {
+      const line = `The final check failed ${finalRounds} times, so the run waits for you: press Stop to compile what is there.`;
+      if (run.lines?.at(-1) !== line) {
+        return changeRun(this.root, run, { lines: [...(run.lines ?? []).slice(-4), line] });
+      }
+      return;
+    }
 
     if (run.workerGrant) assertPacketCheckout(this.root, run, { clean: true });
-    changeRun(this.root, run, { final: { state: 'running', head, rounds: (run.final?.rounds ?? 0) + 1 } });
+    const nextRounds = finalRounds + 1;
+    changeRun(this.root, run, {
+      finalRounds: nextRounds,
+      final: { state: 'running', head, rounds: nextRounds },
+    });
     return this.startAgent(run, { role: 'final', prompt: taskPrompt('ludicrous-tasks', 'final', { name: run.name }) });
   }
 
@@ -832,11 +896,16 @@ export class LudicrousConductor {
     const waiting = owners.filter(area => !final.leaders.includes(area));
     if (!waiting.length) {
       if (this.running('leader').length) return;
-      if ((final.rounds ?? 1) >= MOST_FINAL_ROUNDS) {
-        const line = `The final check failed ${final.rounds} times and nothing changed, so the run waits for you: press Stop to compile what is there.`;
-        return changeRun(this.root, run, { lines: [line] });
+      const rounds = Math.max(run.finalRounds ?? 0, final.rounds ?? 1);
+      if (rounds >= MOST_FINAL_ROUNDS) {
+        const line = `The final check failed ${rounds} times and nothing changed, so the run waits for you: press Stop to compile what is there.`;
+        if (run.lines?.at(-1) !== line) {
+          return changeRun(this.root, run, { lines: [...(run.lines ?? []).slice(-4), line] });
+        }
+        return;
       }
-      return changeRun(this.root, run, { final: { ...final, leaders: [], rounds: (final.rounds ?? 1) + 1 } });
+      const nextRounds = rounds + 1;
+      return changeRun(this.root, run, { finalRounds: nextRounds, final: { ...final, leaders: [], rounds: nextRounds } });
     }
     if (!this.spaced()) return;
 

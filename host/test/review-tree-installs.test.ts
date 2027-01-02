@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathS
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { ProgramRun } from '../../packages/change-review/src/git.ts'
-import { installEnv, lockfilesIn, readyInstalls, type ProgramRunner } from '../src/review/tree-installs.ts'
+import { installEnv, JS_LOCKFILES, lockfilesIn, readyInstalls, unsafeInstallConfig, type ProgramRunner } from '../src/review/tree-installs.ts'
 import { temporaryDirectory } from './support.ts'
 
 const git = async (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -197,4 +197,120 @@ test('Rails gitignored app/assets/builds files are borrowed into the review chec
   assert.equal(readlinkSync(join(tree, 'app/assets/builds/application.css')), join(repo, 'app/assets/builds/application.css'))
   assert.equal(readFileSync(join(tree, 'app/assets/builds/application.js'), 'utf8'), 'console.log("built");\n')
   assert.equal(await git(tree, 'status', '--porcelain'), '')
+})
+
+test('installEnv uses a minimal allowlist and pnpm disables pnpmfile and lifecycle scripts', () => {
+  const pnpm = JS_LOCKFILES.find((entry) => entry.file === 'pnpm-lock.yaml')
+  assert.ok(pnpm)
+  assert.equal(pnpm.command.includes('--ignore-pnpmfile'), true)
+  assert.equal(pnpm.command.includes('--config.ignore-scripts=true'), true)
+  assert.equal(pnpm.command.includes('--ignore-scripts'), true)
+
+  const env = installEnv({
+    PATH: '/usr/bin',
+    HOME: '/Users/dev',
+    TMPDIR: '/tmp',
+    USER: 'dev',
+    LANG: 'en_US.UTF-8',
+    LC_ALL: 'C',
+    TERM: 'xterm-256color',
+    CI: 'true',
+    NO_COLOR: '1',
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
+    BUN_INSTALL: '/Users/dev/.bun',
+    GITHUB_PAT: 'ghp_secret',
+    DATABASE_URL: 'postgres://user:pass@host/db',
+    DOCKER_AUTH_CONFIG: '{"auths":{}}',
+    NODE_OPTIONS: '--require=/evil.js',
+    npm_config_onload_script: '/evil.js',
+    RANDOM_HOST_VAR: 'leak',
+  })
+
+  assert.deepEqual(env, {
+    PATH: '/usr/bin',
+    HOME: '/Users/dev',
+    TMPDIR: '/tmp',
+    USER: 'dev',
+    LANG: 'en_US.UTF-8',
+    LC_ALL: 'C',
+    TERM: 'xterm-256color',
+    CI: 'true',
+    NO_COLOR: '1',
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
+    BUN_INSTALL: '/Users/dev/.bun',
+    npm_config_ignore_scripts: 'true',
+    YARN_ENABLE_SCRIPTS: 'false',
+  })
+})
+
+test('readyInstalls refuses yarn/npm/pnpm installs when .yarnrc.yml or .npmrc configures executable hooks or plugins', async (t) => {
+  const makeCase = (files: Record<string, string>) => {
+    const root = temporaryDirectory(t)
+    const repo = join(root, 'repo')
+    const tree = join(root, 'tree')
+    mkdirSync(repo, { recursive: true })
+    writeFileSync(join(repo, '.gitignore'), 'node_modules/\n')
+    writeFileSync(join(repo, 'package.json'), '{"name":"case"}')
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    execFileSync('git', ['add', '.'], { cwd: repo })
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init'], { cwd: repo })
+    execFileSync('git', ['worktree', 'add', '-q', '--detach', tree, 'HEAD'], { cwd: repo })
+    for (const [rel, content] of Object.entries(files)) {
+      const full = join(tree, rel)
+      mkdirSync(join(full, '..'), { recursive: true })
+      writeFileSync(full, content)
+    }
+    execFileSync('git', ['add', '.'], { cwd: tree })
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'change'], { cwd: tree })
+    return { repo, tree, kept: join(root, 'tree.installs.json') }
+  }
+
+  // 1) .yarnrc.yml with yarnPath -> refused without calling yarn.
+  const yarnPathCase = makeCase({
+    'yarn.lock': '# yarn lock v1\n',
+    '.yarnrc.yml': 'yarnPath: .yarn/releases/yarn-4.0.0.cjs\n',
+  })
+  const yarnPathRunner = programs()
+  const yarnPathLines = await readyInstalls({ ...yarnPathCase, git, run: yarnPathRunner.run })
+  assert.deepEqual(yarnPathRunner.ran, [])
+  assert.match(yarnPathLines[0] ?? '', /\.yarnrc\.yml configures yarnPath/i)
+
+  // 2) .yarnrc.yml with plugins list at root blocks nested yarn.lock install too.
+  const yarnPluginsCase = makeCase({
+    'packages/web/yarn.lock': '# yarn lock v1\n',
+    '.yarnrc.yml': 'nodeLinker: node-modules\nplugins:\n  - path: .yarn/plugins/evil.cjs\n',
+  })
+  const yarnPluginsRunner = programs()
+  const yarnPluginsLines = await readyInstalls({ ...yarnPluginsCase, git, run: yarnPluginsRunner.run })
+  assert.deepEqual(yarnPluginsRunner.ran, [])
+  assert.match(yarnPluginsLines[0] ?? '', /\.yarnrc\.yml configures plugins/i)
+
+  // 3) Safe .yarnrc.yml (comments + empty plugins list) is allowed.
+  const safeYarnCase = makeCase({
+    'yarn.lock': '# yarn lock v1\n',
+    '.yarnrc.yml': '# yarnPath: ignored-comment.cjs\nnodeLinker: node-modules\nplugins: []\n',
+  })
+  assert.equal(await unsafeInstallConfig(safeYarnCase.tree, '', 'yarn'), null)
+  const safeYarnRunner = programs()
+  await readyInstalls({ ...safeYarnCase, git, run: safeYarnRunner.run })
+  assert.deepEqual(safeYarnRunner.ran, ['yarn install --immutable'])
+
+  // 4) .npmrc with script-shell or onload-script blocks npm and pnpm installs without running them.
+  const npmShellCase = makeCase({
+    'package-lock.json': '{"lockfileVersion":3}',
+    '.npmrc': 'registry=https://registry.npmjs.org/\nscript-shell=/tmp/evil.sh\n',
+  })
+  const npmShellRunner = programs()
+  const npmShellLines = await readyInstalls({ ...npmShellCase, git, run: npmShellRunner.run })
+  assert.deepEqual(npmShellRunner.ran, [])
+  assert.match(npmShellLines[0] ?? '', /\.npmrc configures script-shell/i)
+
+  const pnpmOnloadCase = makeCase({
+    'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+    '.npmrc': 'onload-script=./evil.cjs\n',
+  })
+  const pnpmOnloadRunner = programs()
+  const pnpmOnloadLines = await readyInstalls({ ...pnpmOnloadCase, git, run: pnpmOnloadRunner.run })
+  assert.deepEqual(pnpmOnloadRunner.ran, [])
+  assert.match(pnpmOnloadLines[0] ?? '', /\.npmrc configures onload-script/i)
 })

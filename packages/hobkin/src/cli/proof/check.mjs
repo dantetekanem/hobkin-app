@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readProject } from '../work/store.mjs';
@@ -34,6 +34,8 @@ const JAVA_GRACE_MS = 1000;
 const STOP_WAIT_MS = 1500;
 const POLL_MS = 50;
 const LOCK_POLL_MS = 250;
+export const LOCK_CORRUPT_GRACE_MS = 5000;
+const MAX_TRY_LOCK_ATTEMPTS = 3;
 /** TLC's and TLAPS's working files, which go when the run ends. */
 const SCRATCH = ['states', 'states-graph', 'tlapm', 'states.dot', 'states_liveness.dot'];
 
@@ -161,6 +163,7 @@ function missingTool(found) {
 const byName = (definitions, field) => Object.fromEntries(definitions.filter(definition => definition[field]).map(definition => [definition.name, definition[field]]));
 
 const pidAlive = pid => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -184,55 +187,131 @@ function localJson(path) {
 
 const lockPath = home => join(proofsFolder(home), 'tlc.lock');
 
-/** Repeat uses the same TLC slot, but refuses rather than waiting and retains it across admission. */
-export function tryProofLock(home, id) {
-  const path = lockPath(home);
+function acquireLockFile(path, body) {
+  const tmp = `${path}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+  writeFileSync(tmp, body, { mode: 0o600 });
   try {
-    writeFileSync(path, JSON.stringify({ pid: process.pid, id }), { flag: 'wx' });
+    linkSync(tmp, path);
   } catch (error) {
-    if (error.code === 'EEXIST') return null;
+    if (['EPERM', 'EXDEV', 'ENOTSUP'].includes(error.code)) {
+      writeFileSync(path, body, { flag: 'wx', mode: 0o600 });
+      return;
+    }
     throw error;
+  } finally {
+    rmSync(tmp, { force: true });
   }
-  return () => {
-    try {
-      if (JSON.parse(readFileSync(path, 'utf8')).id === id) rmSync(path, { force: true });
-    } catch { /* Already gone. */ }
-  };
 }
 
-/** The lock that keeps one TLC running at a time. A holder whose process is gone, or whose run has ended, holds nothing. */
-async function takeLock(home, id, { onWait, stopped }) {
-  const path = lockPath(home);
-  mkdirSync(dirname(path), { recursive: true });
-  const release = () => {
+function readLockState(home, path, { now = Date.now(), corruptGraceMs = LOCK_CORRUPT_GRACE_MS } = {}) {
+  let stat;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return { status: 'missing' };
+    throw error;
+  }
+  if (!stat.isFile()) return { status: 'invalid' };
+  let raw;
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return { status: 'missing' };
+    throw error;
+  }
+  let holder = null;
+  try {
+    holder = JSON.parse(raw);
+  } catch {
+    holder = null;
+  }
+  const validShape = holder !== null && typeof holder === 'object' && !Array.isArray(holder)
+    && Number.isInteger(holder.pid) && holder.pid > 0
+    && typeof holder.id === 'string' && holder.id.length > 0;
+  if (validShape) {
+    if (!pidAlive(holder.pid) || readRun(home, holder.id)) {
+      return { status: 'reclaimable', holder, stat };
+    }
+    return { status: 'live', holder, stat };
+  }
+  if (now - stat.mtimeMs >= corruptGraceMs) {
+    return { status: 'reclaimable', holder: null, stat };
+  }
+  return { status: 'corrupt-fresh', holder: null, stat };
+}
+
+function reclaimLockFile(path, expectedStat) {
+  try {
+    const current = lstatSync(path);
+    if (!current.isFile() || current.ino !== expectedStat.ino || current.mtimeMs !== expectedStat.mtimeMs) return false;
+    rmSync(path, { force: true });
+    return true;
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+}
+
+function makeLockRelease(path, id) {
+  return () => {
     try {
-      if (JSON.parse(readFileSync(path, 'utf8')).id === id) rmSync(path, { force: true });
+      const current = JSON.parse(readFileSync(path, 'utf8'));
+      if (current?.id === id && current?.pid === process.pid) rmSync(path, { force: true });
     } catch {
       // Already gone.
     }
   };
+}
+
+/** Repeat uses the same TLC slot, reclaims stale dead-PID or expired corrupt locks, and retains the slot across admission. */
+export function tryProofLock(home, id, { now = Date.now, corruptGraceMs = LOCK_CORRUPT_GRACE_MS } = {}) {
+  const path = lockPath(home);
+  mkdirSync(dirname(path), { recursive: true });
+  const body = JSON.stringify({ pid: process.pid, id });
+  for (let attempt = 0; attempt < MAX_TRY_LOCK_ATTEMPTS; attempt += 1) {
+    try {
+      acquireLockFile(path, body);
+      return makeLockRelease(path, id);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    const state = readLockState(home, path, { now: typeof now === 'function' ? now() : now, corruptGraceMs });
+    if (state.status === 'missing') continue;
+    if (state.status === 'reclaimable') {
+      reclaimLockFile(path, state.stat);
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+/** The lock that keeps one TLC running at a time. A holder whose process is gone, whose run has ended, or a corrupt lock past the grace window holds nothing. */
+async function takeLock(home, id, { onWait, stopped, corruptGraceMs = LOCK_CORRUPT_GRACE_MS }) {
+  const path = lockPath(home);
+  mkdirSync(dirname(path), { recursive: true });
+  const body = JSON.stringify({ pid: process.pid, id });
+  const release = makeLockRelease(path, id);
 
   let told = false;
   for (;;) {
     try {
-      writeFileSync(path, JSON.stringify({ pid: process.pid, id }), { flag: 'wx' });
+      acquireLockFile(path, body);
       return release;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
 
-    let holder = null;
-    try {
-      holder = JSON.parse(readFileSync(path, 'utf8'));
-    } catch {
-      // Half written by its taker, or gone: look again.
-    }
-    if (holder && (!pidAlive(holder.pid) || readRun(home, holder.id))) {
-      rmSync(path, { force: true });
+    const state = readLockState(home, path, { now: Date.now(), corruptGraceMs });
+    if (state.status === 'missing') continue;
+    if (state.status === 'reclaimable') {
+      reclaimLockFile(path, state.stat);
       continue;
     }
-    if (holder && !told) {
-      onWait(holder.id);
+    if (state.status === 'invalid') {
+      throw Error('Invalid TLC lock file.');
+    }
+    if (state.status === 'live' && !told) {
+      onWait(state.holder.id);
       told = true;
     }
     if (stopped()) return null;
@@ -343,6 +422,7 @@ export async function runCheck({
   env = process.env,
   repeatGuard,
   onAdmission,
+  lockCorruptGraceMs = LOCK_CORRUPT_GRACE_MS,
 }) {
   let place = repeatGuard ? null : locate({ spec, cfg, root, cwd });
   const found = tools ?? await toolsOnMachine(home, env);
@@ -496,6 +576,7 @@ export async function runCheck({
     const release = repeatGuard ? () => {} : await takeLock(home, run.id, {
       onWait: holder => log(`Waiting for run ${holder} to finish: one TLC check runs at a time`, 'running'),
       stopped: () => Boolean(stopping),
+      corruptGraceMs: lockCorruptGraceMs,
     });
     if (!release) return null;
     try {

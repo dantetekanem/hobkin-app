@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { HOBKIN_WINDOW_PLACES, isRefusedPlace } from '../host/places.ts'
+import { HOBKIN_WINDOW_PLACES, isHostCanvasUrl, isRefusedPlace, registerHostServerPort } from '../host/places.ts'
 
 test("Hobkin's own window and local browser control ports are refused, however this computer is spelled", () => {
   const refused = [
@@ -50,4 +50,36 @@ test('a list can be made longer, and a place on another computer is matched by i
   assert.equal(isRefusedPlace('http://intranet.invalid:8080/', places), true)
   assert.equal(isRefusedPlace('http://plain.invalid/', places), true, 'the port a scheme means')
   assert.equal(isRefusedPlace('http://other.invalid:8080/', places), false)
+})
+
+test('dynamic Hobkin host server ports are refused except for host-minted /canvas-* URLs', (t) => {
+  const key = 'a1b2c3d4'.repeat(4)
+  const port = 47891
+
+  assert.equal(isHostCanvasUrl(`http://127.0.0.1:${port}/canvas/${key}?r=1`), true)
+  assert.equal(isHostCanvasUrl(`http://127.0.0.1:${port}/canvas-page/${key}`), true)
+  assert.equal(isHostCanvasUrl(`http://127.0.0.1:${port}/canvas-file/${key}/report.pdf`), true)
+  assert.equal(isHostCanvasUrl(`http://127.0.0.1:${port}/canvas-page/not-a-valid-key`), false)
+  assert.equal(isHostCanvasUrl(`http://127.0.0.1:${port}/canvas-file/${key}/../../dev/handshake`), false)
+  assert.equal(isHostCanvasUrl(`http://127.0.0.1:${port}/browser/run`), false)
+
+  // Explicit hostPort argument works even without static window places.
+  assert.equal(isRefusedPlace(`http://127.0.0.1:${port}/browser/run`, [], port), true)
+  assert.equal(isRefusedPlace(`http://localhost:${port}/dev/handshake`, [], port), true)
+  assert.equal(isRefusedPlace(`http://[::1]:${port}/remote-voice/owner`, [], port), true)
+  assert.equal(isRefusedPlace(`http://127.0.0.1:${port}/canvas-file/${key}/../../dev/handshake`, [], port), true)
+  assert.equal(isRefusedPlace(`http://127.0.0.1:${port}/canvas-page/${key}`, [], port), false)
+  assert.equal(isRefusedPlace(`http://127.0.0.1:${port}/canvas-file/${key}/index.html`, [], port), false)
+  assert.equal(isRefusedPlace(`http://127.0.0.1:${port}/canvas/${key}?r=2`, [], port), false)
+
+  // Registered live host server ports apply automatically to HOBKIN_WINDOW_PLACES checks until unregistered.
+  const unregister = registerHostServerPort(port)
+  t.after(unregister)
+  assert.equal(isRefusedPlace(`http://127.0.0.1:${port}/browser/run`, HOBKIN_WINDOW_PLACES), true)
+  assert.equal(isRefusedPlace(`http://localhost:${port}/ui/run`, HOBKIN_WINDOW_PLACES), true)
+  assert.equal(isRefusedPlace(`http://127.0.0.1:${port}/canvas-page/${key}`, HOBKIN_WINDOW_PLACES), false)
+  assert.equal(isRefusedPlace(`http://127.0.0.1:${port}/canvas-file/${key}/doc.pdf`, HOBKIN_WINDOW_PLACES), false)
+
+  unregister()
+  assert.equal(isRefusedPlace(`http://127.0.0.1:${port}/browser/run`, HOBKIN_WINDOW_PLACES), false)
 })

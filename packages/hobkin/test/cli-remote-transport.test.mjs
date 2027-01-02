@@ -152,3 +152,89 @@ test('an error without the error shape still gives a plain result', async () => 
 
   assert.deepEqual(result, { ok: false, status: 500, code: 'http_500', message: 'HTTP 500', retryable: true });
 });
+
+test('shouldContinue stops retries before sleeping and before the next attempt', async () => {
+  let keepGoing = true;
+  let calls = 0;
+  const waits = [];
+  const client = createTransport({
+    credentials,
+    now: () => NOW,
+    random: () => 1,
+    attempts: 3,
+    sleep: async ms => { waits.push(ms); },
+    shouldContinue: () => keepGoing,
+    fetch: async () => {
+      calls += 1;
+      keepGoing = false;
+      return reply(503, { error: { code: 'unavailable', message: 'unavailable' } });
+    },
+  });
+
+  const result = await client.request({ method: 'POST', path: FEEDBACK_PATH, body: BODY, idempotencyKey: ID });
+
+  assert.equal(calls, 1, 'never starts a second attempt once shouldContinue returns false');
+  assert.deepEqual(waits, [], 'never sleeps once shouldContinue returns false');
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'cancelled');
+  assert.equal(result.aborted, true);
+  assert.equal(result.retryable, false);
+});
+
+test('aborting signal cancels an in-flight request and wakes up retry sleep immediately', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  let seenAborted = false;
+  const client = createTransport({
+    credentials,
+    now: () => NOW,
+    attempts: 3,
+    signal: controller.signal,
+    fetch: async (_url, init) => {
+      calls += 1;
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          seenAborted = true;
+          reject(new DOMException('Aborted', 'AbortError'));
+        }, { once: true });
+      });
+    },
+  });
+
+  const pending = client.request({ method: 'POST', path: FEEDBACK_PATH, body: BODY, idempotencyKey: ID });
+  controller.abort();
+  const result = await pending;
+
+  assert.equal(seenAborted, true, 'fetch receives combined AbortSignal');
+  assert.equal(calls, 1, 'does not retry after abort');
+  assert.equal(result.code, 'cancelled');
+  assert.equal(result.aborted, true);
+
+  // Also test abort during retry sleep.
+  const sleepController = new AbortController();
+  let sleepCalls = 0;
+  const sleepGate = Promise.withResolvers();
+  const sleepingClient = createTransport({
+    credentials,
+    now: () => NOW,
+    attempts: 3,
+    signal: sleepController.signal,
+    sleep: async () => {
+      sleepGate.resolve();
+      await new Promise(() => {}); // Never resolves on its own; abort must wake it immediately.
+    },
+    fetch: async () => {
+      sleepCalls += 1;
+      return reply(503, { error: { code: 'unavailable', message: 'unavailable' } });
+    },
+  });
+
+  const pendingSleep = sleepingClient.request({ method: 'POST', path: FEEDBACK_PATH, body: BODY, idempotencyKey: ID });
+  await sleepGate.promise;
+  sleepController.abort();
+  const sleepResult = await pendingSleep;
+
+  assert.equal(sleepCalls, 1, 'does not attempt retry after aborting during sleep');
+  assert.equal(sleepResult.code, 'cancelled');
+  assert.equal(sleepResult.aborted, true);
+});

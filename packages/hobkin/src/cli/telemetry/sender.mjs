@@ -1,10 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
-import { join } from 'node:path';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { atomicJson, setTelemetryUpload, telemetryUploadEnabled } from '../config.mjs';
 import { eventsFolder } from '../events.mjs';
 import { deliverFeedback } from '../feedback/outbox.mjs';
-import { enroll, enrollment, readCredentials } from '../remote/credentials.mjs';
+import { attemptEnroll, enrollment, readCredentials } from '../remote/credentials.mjs';
 import { talksToServer } from '../remote/real-home.mjs';
 import { createTransport, TELEMETRY_PATH } from '../remote/transport.mjs';
 import { HOBKIN_VERSION } from '../version.mjs';
@@ -20,12 +20,50 @@ const OLDEST_MS = 7 * 86400000 - 3600000;
 const AHEAD_MS = 300000;
 const FIRST_RETRY_MS = 60000;
 const LONGEST_RETRY_MS = 3600000;
+const ENROLL_CLIENT_ERROR_BACKOFF_MS = 24 * 3600000;
 const MONTH_FILE = /^\d{4}-\d{2}\.jsonl$/;
 
 const stateFile = root => join(root, 'telemetry', 'state.json');
 const iso = ms => new Date(ms).toISOString();
 const monthOf = ms => `${iso(ms).slice(0, 7)}.jsonl`;
 const uploading = root => telemetryUploadEnabled(root) && enrollment(root).enrolled;
+
+function retryDelayMs(attempts, retryAfterMs, random = Math.random) {
+  const base = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** (attempts - 1));
+  const jittered = Math.round(base * (0.5 + random() * 0.5));
+  return Math.max(retryAfterMs ?? 0, jittered);
+}
+
+const activeSenders = new Map();
+
+function rootKey(root) {
+  try {
+    return realpathSync(root);
+  } catch {
+    return resolve(root);
+  }
+}
+
+function trackSender(root, sender) {
+  const key = rootKey(root);
+  let set = activeSenders.get(key);
+  if (!set) {
+    set = new Set();
+    activeSenders.set(key, set);
+  }
+  set.add(sender);
+  return () => {
+    set.delete(sender);
+    if (set.size === 0) activeSenders.delete(key);
+  };
+}
+
+/** Cancels any active RemoteSender telemetry pass for this data root synchronously. */
+export function cancelRemoteUploads(root) {
+  const set = activeSenders.get(rootKey(root));
+  if (!set) return;
+  for (const sender of [...set]) sender.cancel();
+}
 
 function readState(root) {
   try {
@@ -139,28 +177,40 @@ function nextBatch(root, state, now) {
   return { batch, cursor };
 }
 
-/** Off, or without credentials, Hobkin forgets where it was and what waited, so nothing from then ever goes. */
+/** Off: Hobkin forgets where it was, what waited, and any enrollment backoff, so nothing from then ever goes. */
 function forget(root) {
   if (!existsSync(stateFile(root))) return;
-  const { toldAt, cursor, batch, salt } = readState(root);
-  if (cursor || batch || salt) writeState(root, { version: 1, ...(toldAt ? { toldAt } : {}) });
+  const { toldAt, cursor, batch, salt, enrollRetry } = readState(root);
+  if (cursor || batch || salt || enrollRetry) writeState(root, { version: 1, ...(toldAt ? { toldAt } : {}) });
+}
+
+/** Enabled but without credentials yet: forget any upload cursor/batch/salt while keeping enrollment backoff. */
+function forgetUploadProgress(root) {
+  if (!existsSync(stateFile(root))) return;
+  const { toldAt, cursor, batch, salt, enrollRetry } = readState(root);
+  if (cursor || batch || salt) {
+    writeState(root, { version: 1, ...(toldAt ? { toldAt } : {}), ...(enrollRetry ? { enrollRetry } : {}) });
+  }
 }
 
 function begin(root, state, now) {
+  const { enrollRetry: _, ...rest } = state;
   writeState(root, {
-    ...state,
+    ...rest,
     salt: state.salt ?? randomBytes(32).toString('hex'),
     cursor: streamEnd(root, now),
   });
 }
 
-function settle(root, batch, answer, now) {
+function settle(root, batch, answer, now, random = Math.random) {
+  if (answer.aborted) return { sent: 0 };
   const latest = readState(root);
   // Turned off meanwhile: what waited is gone, and stays gone.
   if (latest.batch?.id !== batch.id) return { sent: 0 };
 
   if (answer.ok) {
-    writeState(root, { ...latest, cursor: batch.cursor, batch: null, lastSentAt: iso(now), lastError: null });
+    const { enrollRetry: _, ...rest } = latest;
+    writeState(root, { ...rest, cursor: batch.cursor, batch: null, lastSentAt: iso(now), lastError: null });
     return { sent: batch.events };
   }
 
@@ -168,8 +218,7 @@ function settle(root, batch, answer, now) {
   const worthAnotherTry = answer.retryable && now - Date.parse(batch.createdAt) < OLDEST_MS;
   if (worthAnotherTry) {
     const attempts = batch.attempts + 1;
-    const backoff = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** (attempts - 1));
-    const nextAttemptAt = iso(now + Math.max(answer.retryAfterMs ?? 0, backoff));
+    const nextAttemptAt = iso(now + retryDelayMs(attempts, answer.retryAfterMs, random));
     writeState(root, { ...latest, batch: { ...batch, attempts, nextAttemptAt }, lastError });
   } else {
     // A refused batch never becomes acceptable as the same bytes, so its events are dropped and the stream moves on.
@@ -184,23 +233,77 @@ function settle(root, batch, answer, now) {
  */
 export async function sendTelemetry(root, options = {}) {
   const now = options.now ?? Date.now;
+  const random = options.random ?? Math.random;
+  const shouldContinue = () => !options.signal?.aborted
+    && (options.shouldContinue ? options.shouldContinue() !== false : true)
+    && telemetryUploadEnabled(root);
+
   let enabled = telemetryUploadEnabled(root);
   const canTalk = talksToServer(root, options);
-  // A machine with no key yet gets its own from the server first; a failure just waits for a later pass.
-  if (enabled && canTalk) {
-    const enrolledNow = await enroll(root, options).catch(() => false);
-    if (enrolledNow) enabled = telemetryUploadEnabled(root);
+  if (!enabled) {
+    forget(root);
+    return { sent: 0 };
   }
+
   let credentials = null;
-  if (enabled) {
-    try {
-      credentials = readCredentials(root);
-    } catch {
-      credentials = null;
+  try {
+    credentials = readCredentials(root);
+  } catch {
+    credentials = null;
+  }
+
+  // A machine with no key yet gets its own from the server first, with persisted exponential backoff on failure.
+  if (!credentials && canTalk && shouldContinue()) {
+    const before = readState(root);
+    const existingRetry = before.enrollRetry;
+    const retryDue = !existingRetry?.nextAttemptAt || Date.parse(existingRetry.nextAttemptAt) <= now();
+    if (retryDue) {
+      const enrolled = await attemptEnroll(root, { ...options, now, shouldContinue }).catch(() => ({
+        ok: false,
+        enrolled: false,
+        status: 0,
+        retryable: true,
+        retryAfterMs: null,
+      }));
+      if (enrolled.ok && enrolled.enrolled) {
+        const after = readState(root);
+        if (after.enrollRetry) {
+          const { enrollRetry: _, ...rest } = after;
+          writeState(root, rest);
+        }
+      } else if (!enrolled.skipped && !enrolled.aborted && telemetryUploadEnabled(root)) {
+        const after = readState(root);
+        const attempts = (after.enrollRetry?.attempts ?? 0) + 1;
+        const isClientError = enrolled.status >= 400 && enrolled.status < 500 && enrolled.status !== 429;
+        const delay = isClientError
+          ? Math.max(enrolled.retryAfterMs ?? 0, ENROLL_CLIENT_ERROR_BACKOFF_MS)
+          : retryDelayMs(attempts, enrolled.retryAfterMs, random);
+        writeState(root, {
+          ...after,
+          enrollRetry: {
+            attempts,
+            nextAttemptAt: iso(now() + delay),
+            status: enrolled.status,
+          },
+        });
+      }
+      enabled = telemetryUploadEnabled(root);
+      if (enabled) {
+        try {
+          credentials = readCredentials(root);
+        } catch {
+          credentials = null;
+        }
+      }
     }
   }
-  if (!enabled || !credentials) {
+
+  if (!enabled) {
     forget(root);
+    return { sent: 0 };
+  }
+  if (!credentials) {
+    forgetUploadProgress(root);
     return { sent: 0 };
   }
   const state = readState(root);
@@ -219,15 +322,21 @@ export async function sendTelemetry(root, options = {}) {
   const notDueYet = batch?.nextAttemptAt && Date.parse(batch.nextAttemptAt) > now();
   if (!batch || notDueYet) return { sent: 0 };
 
-  if (!canTalk) return { sent: 0 };
-  const transport = createTransport({ ...options, credentials });
+  if (!canTalk || !shouldContinue()) return { sent: 0 };
+  const transport = createTransport({
+    ...options,
+    credentials,
+    attempts: 1,
+    signal: options.signal,
+    shouldContinue,
+  });
   const answer = await transport.request({
     method: 'POST',
     path: TELEMETRY_PATH,
     body: Buffer.from(batch.body, 'utf8'),
     idempotencyKey: batch.id,
   });
-  return settle(root, batch, answer, now());
+  return settle(root, batch, answer, now(), random);
 }
 
 function statusLine(on, enrolled, sendsTo) {
@@ -270,7 +379,10 @@ export function runUploadCommand(root, [action = 'status', ...extra] = []) {
   // An enrolled home might still have a legacy cursor or batch before its first disabled pass.
   if (action === 'on' && !telemetryUploadEnabled(root)) forget(root);
   setTelemetryUpload(root, action === 'on');
-  if (action === 'off') forget(root);
+  if (action === 'off') {
+    forget(root);
+    cancelRemoteUploads(root);
+  }
   return { upload: action, message: SETTING_SAID[action] };
 }
 
@@ -296,17 +408,25 @@ export function uploadNotice(root, now) {
 export class RemoteSender {
   nextLookAt = -Infinity;
   busy = null;
+  controller = null;
 
-  constructor({ root, fetch, now = Date.now, sleep }) {
+  constructor({ root, fetch, now = Date.now, sleep, random }) {
     this.root = root;
     this.now = now;
-    this.options = { fetch, now, sleep };
+    this.options = { fetch, now, sleep, ...(random ? { random } : {}) };
     try {
       const state = readState(root);
       if (uploading(root) && !state.cursor) begin(root, state, now());
     } catch {
       // Upload begins on the first pass instead.
     }
+  }
+
+  /** Aborts any in-flight telemetry upload or enrollment synchronously. */
+  cancel() {
+    const current = this.controller;
+    this.controller = null;
+    current?.abort();
   }
 
   tick() {
@@ -317,8 +437,19 @@ export class RemoteSender {
 
   /** A pass asked for while one runs gets that one, so two never send the same batch at once. */
   pass() {
-    this.busy ??= Promise.allSettled([sendTelemetry(this.root, this.options), deliverFeedback(this.root, this.options)])
-      .finally(() => { this.busy = null; });
+    if (this.busy) return this.busy;
+    const controller = new AbortController();
+    this.controller = controller;
+    const untrack = trackSender(this.root, this);
+    const telemetryOptions = { ...this.options, signal: controller.signal };
+    this.busy = Promise.allSettled([
+      sendTelemetry(this.root, telemetryOptions),
+      deliverFeedback(this.root, this.options),
+    ]).finally(() => {
+      untrack();
+      if (this.controller === controller) this.controller = null;
+      this.busy = null;
+    });
     return this.busy;
   }
 }

@@ -83,7 +83,7 @@ test('one helper sends only its task and returns the measured facts and local fo
   const text = await handle.result, { remote, ...rest } = handle.snapshot();
   assert.ok(text.length < 8000);
   const joined = text.slice(0, 512);
-  for (const fact of ['test-mac', '~/Poetry', '1.43 s', '72 tokens', '43 input', '1 output file', remote.folder, 'Parser notes.']) assert.ok(joined.includes(fact), fact);
+  for (const fact of ['test-mac', '~/Projects', '1.43 s', '72 tokens', '43 input', '1 output file', remote.folder, 'Parser notes.']) assert.ok(joined.includes(fact), fact);
   assert.match(text, /Shortened.*receipt\.json/);
   assert.equal(JSON.parse(readFileSync(join(remote.folder, 'receipt.json'))).findings, reply.text);
   assert.equal(readFileSync(join(remote.folder, 'changes/notes/parser.md'), 'utf8'), 'a finding');

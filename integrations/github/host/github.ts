@@ -12,7 +12,7 @@ export type GitHubRead =
   | { found: 'signed-out'; message: string | null }
   | { found: 'missing' }
   /** The read did not get through. What was read before stays. */
-  | { found: 'failed'; message: string }
+  | { found: 'failed'; message: string; retryAfterMs?: number }
 
 /** Where reads come from: gh, or made-up data. */
 export interface GitHubSource {
@@ -23,6 +23,9 @@ export interface GitHubSource {
 
 /** How often it reads again by itself. */
 export const GITHUB_EVERY_MS = 60_000
+/** Exponential backoff bounds when reads fail or hit GitHub rate limits. */
+const BACKOFF_BASE_MS = 60_000
+const MAX_BACKOFF_MS = 15 * 60_000
 /** How long after something merged or closed GitHub is read once more: its search takes a moment to follow. */
 const READ_AGAIN_MS = 10_000
 /** How long what the host heard has merged or closed stays out of the lists, whatever GitHub's search still says. */
@@ -35,7 +38,32 @@ export interface GitHubOptions {
   /** Whether anyone is looking. While nobody is, the timer leaves GitHub alone. Always, when not given. */
   wanted?: () => boolean
   everyMs?: number
+  now?: () => number
+  random?: () => number
   log?: (line: string) => void
+}
+
+/** Parses a Retry-After header (delta seconds or HTTP-date) or rate-limit wait phrase from error text. */
+export function parseRetryAfterMs(text: string, now = Date.now()): number | null {
+  const header = /\bretry[- ]?after\s*[:=]\s*([^\r\n;]+)/i.exec(text)?.[1]?.trim()
+  if (header) {
+    const secondsMatch = /^(\d+(?:\.\d+)?)(?:\s*s(?:ec(?:onds?)?)?\b)?$/i.exec(header)
+    if (secondsMatch) {
+      const seconds = Number(secondsMatch[1])
+      if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000)
+    }
+    const at = Date.parse(header)
+    if (Number.isFinite(at)) return Math.max(0, at - now)
+  }
+  const phrase = /\b(?:try again|retry|wait)\s+(?:in|after)\s+(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m)\b/i.exec(text)
+  if (phrase) {
+    const amount = Number(phrase[1])
+    if (Number.isFinite(amount) && amount >= 0) {
+      const unit = phrase[2]!.toLowerCase()
+      return Math.ceil(amount * (unit.startsWith('m') ? 60_000 : 1000))
+    }
+  }
+  return null
 }
 
 // gh's own tokens, fine-grained tokens, and whatever follows a bearer or a `token=`.
@@ -89,7 +117,9 @@ export class GitHub {
   private isClosed = false
   /** What the host heard has merged or closed, by address, and until when it stays out of the lists. */
   private readonly gone = new Map<string, number>()
-  private readonly again = new Set<ReturnType<typeof setTimeout>>()
+  private againTimer: ReturnType<typeof setTimeout> | null = null
+  private backoffAttempts = 0
+  private backoffUntil = 0
   private readonly options: GitHubOptions
 
   constructor(options: GitHubOptions) {
@@ -101,12 +131,31 @@ export class GitHub {
     return this.current
   }
 
+  private nowMs(): number {
+    return (this.options.now ?? Date.now)()
+  }
+
+  private isAuthStopped(): boolean {
+    return this.current.connection === 'missing' || this.current.connection === 'signed-out'
+  }
+
+  private isBackedOff(): boolean {
+    return this.nowMs() < this.backoffUntil
+  }
+
+  private clearAgainTimer(): void {
+    if (this.againTimer) clearTimeout(this.againTimer)
+    this.againTimer = null
+  }
+
   /** Reads now, then again every few minutes while someone is looking. */
   start(): void {
     if (this.isClosed || this.timer) return
     void this.refresh()
     this.timer = setInterval(() => {
-      if (this.options.wanted?.() ?? true) void this.refresh()
+      if (!(this.options.wanted?.() ?? true)) return
+      if (this.isAuthStopped() || this.isBackedOff()) return
+      void this.refresh()
     }, this.options.everyMs ?? GITHUB_EVERY_MS)
     // The timer alone never keeps the host running.
     this.timer.unref?.()
@@ -131,28 +180,30 @@ export class GitHub {
    */
   closed(what: { repo?: string; number?: number; url?: string }): void {
     if (this.isClosed) return
+    const until = this.nowMs() + GONE_FOR_MS
     const matches = (row: { repo: string; number: number; url: string }) => (what.url ? row.url === what.url : row.repo.toLowerCase() === what.repo?.toLowerCase() && row.number === what.number)
-    for (const row of [...this.current.reviews, ...this.current.pulls, ...this.current.issues]) if (matches(row)) this.gone.set(row.url, Date.now() + GONE_FOR_MS)
-    if (what.url) this.gone.set(what.url, Date.now() + GONE_FOR_MS)
+    for (const row of [...this.current.reviews, ...this.current.pulls, ...this.current.issues]) if (matches(row)) this.gone.set(row.url, until)
+    if (what.url) this.gone.set(what.url, until)
     this.change(this.withoutGone(this.current))
     this.readSoon()
   }
 
   /** Reads GitHub now and once more a little later, as after anything that may have merged or closed something. */
   readSoon(): void {
-    if (this.isClosed) return
+    if (this.isClosed || this.isAuthStopped() || this.isBackedOff()) return
     void this.refresh()
-    const timer = setTimeout(() => {
-      this.again.delete(timer)
+    this.clearAgainTimer()
+    this.againTimer = setTimeout(() => {
+      this.againTimer = null
+      if (this.isClosed || this.isAuthStopped() || this.isBackedOff()) return
       void this.refresh()
     }, READ_AGAIN_MS)
-    timer.unref?.()
-    this.again.add(timer)
+    this.againTimer.unref?.()
   }
 
   /** The lists without what the host heard has merged or closed. */
   private withoutGone<Lists extends Pick<GitHubState, 'reviews' | 'pulls' | 'issues'>>(lists: Lists): Pick<GitHubState, 'reviews' | 'pulls' | 'issues'> {
-    const now = Date.now()
+    const now = this.nowMs()
     for (const [url, until] of this.gone) if (until <= now) this.gone.delete(url)
     const here = <Row extends { url: string }>(rows: Row[]) => (this.gone.size ? rows.filter((row) => !this.gone.has(row.url)) : rows)
     return { reviews: here(lists.reviews), pulls: here(lists.pulls), issues: here(lists.issues) }
@@ -162,8 +213,7 @@ export class GitHub {
     this.isClosed = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
-    for (const timer of this.again) clearTimeout(timer)
-    this.again.clear()
+    this.clearAgainTimer()
   }
 
   private async read(): Promise<GitHubState> {
@@ -172,12 +222,31 @@ export class GitHub {
       outcome = await this.options.source.read()
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error)
-      outcome = { found: 'failed', message: `Could not read GitHub: ${plainWords(said)}` }
+      const retryAfterMs = parseRetryAfterMs(said, this.nowMs())
+      outcome = {
+        found: 'failed',
+        message: `Could not read GitHub: ${plainWords(said)}`,
+        ...(retryAfterMs !== null ? { retryAfterMs } : {}),
+      }
     }
     if (this.isClosed) return this.current
 
-    if (outcome.found === 'failed') this.options.log?.(`GitHub: ${outcome.message}`)
-    const read = changesFrom(outcome, new Date().toISOString())
+    const nowMs = this.nowMs()
+    if (outcome.found === 'failed') {
+      const base = Math.min(MAX_BACKOFF_MS, BACKOFF_BASE_MS * 2 ** this.backoffAttempts)
+      const jitter = 0.5 + (this.options.random ?? Math.random)() * 0.5
+      const retryAfterMs = outcome.retryAfterMs ?? parseRetryAfterMs(outcome.message, nowMs)
+      const delay = Math.max(Math.round(base * jitter), retryAfterMs ?? 0)
+      this.backoffAttempts += 1
+      this.backoffUntil = nowMs + delay
+      this.clearAgainTimer()
+      this.options.log?.(`GitHub: ${outcome.message}`)
+    } else {
+      this.backoffAttempts = 0
+      this.backoffUntil = 0
+      if (outcome.found === 'missing' || outcome.found === 'signed-out') this.clearAgainTimer()
+    }
+    const read = changesFrom(outcome, new Date(nowMs).toISOString())
     // What the host heard has merged or closed stays out, even when GitHub's search still lists it.
     const lists = read.pulls ? this.withoutGone({ reviews: read.reviews ?? [], pulls: read.pulls, issues: read.issues ?? [] }) : {}
     this.change({ ...read, ...lists, refreshing: false })

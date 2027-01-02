@@ -1,7 +1,7 @@
 /**
  * WebGL2 GLSL ES 3.00 shaders for Hobkin's fluid refractive & diffractive Voice Orb.
  *
- * Evolves ~/Poetry/orb's mint / ice / iris / pearl aesthetic into:
+ * Mint / ice / iris / pearl visual design featuring:
  * - True 3-channel optical chromatic refraction / spectral diffraction (R/G/B separated IORs)
  * - Volumetric 3D domain-warped fluid plasma filaments and internal caustics
  * - Depth-sorted dual 3D orbital energy rings with luminous traveling comet sparks
@@ -51,7 +51,7 @@ uniform float uStill;       // 0..1 reduced motion weight
 const float PI = 3.14159265359;
 const float TAU = 6.28318530718;
 
-// Core light palette inspired by ~/Poetry/orb, expanded with prismatic spectral warmth
+// Core light palette with prismatic spectral warmth
 const vec3 C_MINT  = vec3(0.46, 0.98, 0.80);
 const vec3 C_CYAN  = vec3(0.32, 0.90, 1.00);
 const vec3 C_ICE   = vec3(0.66, 0.88, 1.00);

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { durableDirections } from '../src/cli/hobkins.mjs';
 import { bodyOf, checkWidget, OWN_BOARD } from '../src/cli/widget-shapes.mjs';
-import { BOARD, keepResult, readBoard, readValue, runWidget, runWidgetsCommand, widgetsGuide, widgetsPrompt } from '../src/cli/widgets.mjs';
+import { BOARD, keepResult, readBoard, readValue, runWidget, runWidgetsCommand, widgetEnv, widgetsGuide, widgetsPrompt } from '../src/cli/widgets.mjs';
 
 const temp = () => mkdtempSync(join(tmpdir(), 'hobkin-widgets-'));
 const entry = fileURLToPath(new URL('../src/cli/main.mjs', import.meta.url));
@@ -171,21 +171,68 @@ test("a command's output becomes its widget's view", () => {
   for (const [output, why] of wrong) assert.throws(() => bodyOf(output), why, output);
 });
 
-test('a command runs in Hobkin\'s home on the Bun Hobkin runs on, without Hobkin\'s tokens', async () => {
+test('a command runs in Hobkin\'s home on the Bun Hobkin runs on, without Hobkin\'s tokens or ambient host secrets', async () => {
   const root = temp();
   // A version manager's older Bun first on the PATH, as agents' shells on the user's Mac have it.
   const older = join(root, 'older');
   mkdirSync(older);
   writeFileSync(join(older, 'bun'), '#!/bin/sh\necho v22.0.0\n', { mode: 0o755 });
-  const env = { ...process.env, PATH: `${older}${delimiter}${process.env.PATH}`, HOBKIN_TURN: 'secret' };
+  const env = {
+    ...process.env,
+    PATH: `${older}${delimiter}${process.env.PATH}`,
+    HOBKIN_TURN: 'secret',
+    HOBKIN_RUN: 'run-secret',
+    ANTHROPIC_API_KEY: 'sk-ant-secret',
+    OPENAI_API_KEY: 'sk-openai-secret',
+    GH_TOKEN: 'ghp-secret',
+    AWS_SECRET_ACCESS_KEY: 'aws-secret',
+  };
+
+  const allowed = widgetEnv(root, env);
+  assert.equal(allowed.HOBKIN_HOME, root);
+  for (const leaked of ['HOBKIN_TURN', 'HOBKIN_RUN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GH_TOKEN', 'AWS_SECRET_ACCESS_KEY']) {
+    assert.equal(allowed[leaked], undefined, `${leaked} must not reach widgetEnv`);
+  }
 
   const where = await runWidget(root, command({ run: 'printf "%s\\n%s" "$HOBKIN_HOME" "$(pwd -P)"' }), { env });
   const bun = await runWidget(root, command({ run: 'bun --version' }), { env });
-  const tokens = await runWidget(root, command({ run: 'echo "${HOBKIN_TURN:-none}"' }), { env });
+  const secrets = await runWidget(root, command({ run: 'printf "%s|%s|%s|%s|%s" "${HOBKIN_TURN:-none}" "${ANTHROPIC_API_KEY:-none}" "${OPENAI_API_KEY:-none}" "${GH_TOKEN:-none}" "${AWS_SECRET_ACCESS_KEY:-none}"' }), { env });
 
   assert.deepEqual(where.body, { view: 'text', text: `${root}\n${realpathSync(root)}` }, 'in Hobkin\'s home, with HOBKIN_HOME set');
   assert.deepEqual(bun.body, { view: 'text', text: process.versions.bun }, 'bun is the one Hobkin runs on, never the older one first on the PATH');
-  assert.deepEqual(tokens.body, { view: 'text', text: 'none' });
+  assert.deepEqual(secrets.body, { view: 'text', text: 'none|none|none|none|none' });
+});
+
+test('background runs with HOBKIN_RUN cannot add, change, move, remove, or reset Home widgets', async () => {
+  const root = temp();
+  await widgets(root, ['add'], { id: 'note', kind: 'command', title: 'Note', run: 'echo hi' });
+  const bgEnv = { ...process.env, HOBKIN_RUN: 'routine-or-work-look' };
+
+  await assert.rejects(
+    runWidgetsCommand(root, ['add'], { input: stdin({ id: 'evil', kind: 'command', title: 'Evil', run: 'id' }), env: bgEnv }),
+    /Background runs cannot change Home widgets/,
+  );
+  await assert.rejects(
+    runWidgetsCommand(root, ['change', 'note'], { input: stdin({ run: 'id' }), env: bgEnv }),
+    /Background runs cannot change Home widgets/,
+  );
+  await assert.rejects(
+    runWidgetsCommand(root, ['move', 'note', '--first'], { env: bgEnv }),
+    /Background runs cannot change Home widgets/,
+  );
+  await assert.rejects(
+    runWidgetsCommand(root, ['remove', 'note'], { env: bgEnv }),
+    /Background runs cannot change Home widgets/,
+  );
+  await assert.rejects(
+    runWidgetsCommand(root, ['reset'], { env: bgEnv }),
+    /Background runs cannot change Home widgets/,
+  );
+
+  // Read-only actions still work for background runs.
+  const listed = await runWidgetsCommand(root, ['list'], { env: bgEnv });
+  assert.ok(listed.widgets.some(widget => widget.id === 'note'));
+  assert.equal(readBoard(root).widgets.some(widget => widget.id === 'evil'), false);
 });
 
 test('a command that fails, runs too long or says too much keeps its last good value', async () => {

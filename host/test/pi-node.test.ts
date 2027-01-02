@@ -5,23 +5,30 @@ import { delimiter, join } from 'node:path'
 import { test } from 'node:test'
 import { Unavailable } from '../src/commands.ts'
 import type { PiRun } from '../src/pi/install.ts'
-import { addOwnNode, checksumOf, installNode, nodeBin, nodeBuild, nodeFolder, type NodeFetch } from '../src/pi/node.ts'
+import { addOwnNode, checksumOf, installNode, NODE_PINNED_CHECKSUMS, nodeBin, nodeBuild, nodeFolder, type NodeFetch } from '../src/pi/node.ts'
 import { temporaryDirectory } from './support.ts'
 
-const VERSION = '26.1.0'
+const VERSION = '26.3.0'
 const CARRIED = '/App.invalid/Contents/Resources/node/bin'
 const FILE = `node-v${VERSION}-darwin-arm64.tar.gz`
 const FOLDER = `https://nodejs.org/dist/v${VERSION}/`
 const ARCHIVE = Buffer.from('not a real archive, only bytes to check')
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const SUMS = [`${'0'.repeat(64)}  node-v${VERSION}-darwin-x64.tar.gz`, `${sha(ARCHIVE)}  ${FILE}`, `${'1'.repeat(64)}  node-v${VERSION}.tar.gz`, ''].join('\n')
+const PINNED = { [FILE]: sha(ARCHIVE) }
 
 /** Serves nodejs.org's folder from memory, and writes down every address asked for. Nothing is downloaded. */
-function fakeFetch(files: Record<string, string | Buffer | Error | number>, asked: string[] = []): NodeFetch {
-  return async (url) => {
+function fakeFetch(
+  files: Record<string, string | Buffer | Error | number | Response>,
+  asked: string[] = [],
+  inits: Parameters<NodeFetch>[1][] = [],
+): NodeFetch {
+  return async (url, init) => {
     asked.push(url)
+    inits.push(init)
     const served = files[url]
     if (served instanceof Error) throw served
+    if (served instanceof Response) return served
     if (typeof served === 'number' || served === undefined) return new Response('Not Found', { status: typeof served === 'number' ? served : 404 })
     return new Response(typeof served === 'string' ? served : new Uint8Array(served))
   }
@@ -29,13 +36,17 @@ function fakeFetch(files: Record<string, string | Buffer | Error | number>, aske
 
 const NODEJS = { [`${FOLDER}SHASUMS256.txt`]: SUMS, [`${FOLDER}${FILE}`]: ARCHIVE }
 
-interface Unpack { program: string; args: string[] }
+interface Unpack { program: string; args: string[]; env: NodeJS.ProcessEnv }
 
-/** Stands in for tar: it writes a Node's bin folder where `-C` says, or fails. Nothing is ever unpacked. */
-function fakeTar(calls: Unpack[] = [], { fail = false, npm = true } = {}): PiRun {
-  return (file, args, _options, done) => {
-    calls.push({ program: file, args: [...args] })
+/** Stands in for tar: lists entries on `-tzf`, writes a Node's bin folder where `-C` says on `-xzf`, or fails. */
+function fakeTar(
+  calls: Unpack[] = [],
+  { fail = false, npm = true, entries = [`node-v${VERSION}-darwin-arm64/bin/node`, `node-v${VERSION}-darwin-arm64/bin/npm`] }: { fail?: boolean; npm?: boolean; entries?: string[] } = {},
+): PiRun {
+  return (file, args, options, done) => {
+    calls.push({ program: file, args: [...args], env: options.env })
     if (fail) return done(Object.assign(Error('Command failed'), { code: 1 }), '', 'tar: Error opening archive: Unrecognized archive format\n')
+    if (args[0] === '-tzf') return done(null, `${entries.join('\n')}\n`, '')
     const into = args[args.indexOf('-C') + 1]!
     mkdirSync(join(into, 'bin'), { recursive: true })
     writeFileSync(join(into, 'bin', 'node'), '#!/bin/sh\n', { mode: 0o755 })
@@ -44,7 +55,7 @@ function fakeTar(calls: Unpack[] = [], { fail = false, npm = true } = {}): PiRun
   }
 }
 
-const onAMac = { version: VERSION, platform: 'darwin', arch: 'arm64' } as const
+const onAMac = { version: VERSION, platform: 'darwin', arch: 'arm64', pinnedChecksums: PINNED } as const
 /** What the home's client folder holds, so nothing half-made is missed. */
 const clientFolder = (root: string) => (existsSync(join(root, 'client')) ? readdirSync(join(root, 'client')).sort() : [])
 
@@ -59,6 +70,8 @@ test("Hobkin's Node is the official build of the host's own Node version, for th
   assert.equal(nodeBuild(VERSION, 'linux', 'x64'), null)
   assert.equal(nodeBuild(VERSION, 'darwin', 'ia32'), null)
   assert.equal(nodeBuild(undefined, 'darwin', 'arm64')?.version, process.versions.node, "the host's own version when none is named")
+  assert.match(NODE_PINNED_CHECKSUMS['node-v26.3.0-darwin-arm64.tar.gz'] ?? '', /^[0-9a-f]{64}$/)
+  assert.match(NODE_PINNED_CHECKSUMS['node-v26.3.0-darwin-x64.tar.gz'] ?? '', /^[0-9a-f]{64}$/)
   assert.equal(nodeFolder('/h.invalid'), '/h.invalid/client/node')
   assert.equal(nodeBin('/h.invalid'), '/h.invalid/client/node/bin')
 })
@@ -69,21 +82,36 @@ test("a file's checksum is the one on its own line of SHASUMS256.txt, and no lin
   assert.equal(checksumOf('', FILE), null)
 })
 
-test('a download that matches its checksum is unpacked beside its place, moved in, and put on the PATH before the carried Node', async (t) => {
+test('a download that matches its checksum is inspected, unpacked beside its place, moved in, and put on the PATH before the carried Node', async (t) => {
   const root = temporaryDirectory(t)
   const asked: string[] = []
+  const inits: Parameters<NodeFetch>[1][] = []
   const unpacked: Unpack[] = []
-  const env: NodeJS.ProcessEnv = { PATH: ['/usr/bin', CARRIED].join(delimiter) }
+  const env: NodeJS.ProcessEnv = {
+    PATH: ['/usr/bin', CARRIED].join(delimiter),
+    ANTHROPIC_API_KEY: 'sk-ant-secret',
+    HOBKIN_TURN: 'turn-secret',
+  }
 
-  await installNode({ root, ...onAMac, fetch: fakeFetch(NODEJS, asked), run: fakeTar(unpacked), env, carried: CARRIED })
+  await installNode({ root, ...onAMac, fetch: fakeFetch(NODEJS, asked, inits), run: fakeTar(unpacked), env, carried: CARRIED })
 
   assert.deepEqual(asked, [`${FOLDER}SHASUMS256.txt`, `${FOLDER}${FILE}`], 'the checksums first, then the build')
-  assert.equal(unpacked.length, 1)
+  for (const init of inits) {
+    assert.equal(init.credentials, 'omit')
+    assert.equal(init.redirect, 'manual')
+  }
+  assert.equal(unpacked.length, 2, 'lists tar entries before extracting')
   assert.equal(unpacked[0]!.program, '/usr/bin/tar')
-  const [x, archive, c, into, strip, one] = unpacked[0]!.args
+  assert.equal(unpacked[0]!.args[0], '-tzf')
+  assert.equal(unpacked[1]!.program, '/usr/bin/tar')
+  const [x, archive, c, into, strip, one] = unpacked[1]!.args
   assert.deepEqual([x, c, strip, one], ['-xzf', '-C', '--strip-components', '1'])
   assert.ok(archive!.startsWith(join(root, 'client')) && !archive!.startsWith(nodeFolder(root) + '/'), 'the archive waits beside the place, not in it')
   assert.ok(into!.startsWith(join(root, 'client')) && into !== nodeFolder(root), 'unpacked beside the place first')
+  for (const call of unpacked) {
+    assert.equal(call.env.ANTHROPIC_API_KEY, undefined)
+    assert.equal(call.env.HOBKIN_TURN, undefined)
+  }
 
   assert.ok(existsSync(join(nodeBin(root), 'node')))
   assert.ok(existsSync(join(nodeBin(root), 'npm')))
@@ -110,7 +138,7 @@ async function failureOf(install: Promise<void>): Promise<Error> {
   return error
 }
 
-test('a download that does not match its checksum installs nothing and says so', async (t) => {
+test('a download that does not match its checksum, disagrees with pinned hash, or is unpinned installs nothing', async (t) => {
   const root = temporaryDirectory(t)
   const unpacked: Unpack[] = []
   const env: NodeJS.ProcessEnv = { PATH: '/usr/bin' }
@@ -124,9 +152,33 @@ test('a download that does not match its checksum installs nothing and says so',
   assert.deepEqual(clientFolder(root), [])
   assert.equal(env.PATH, '/usr/bin')
 
+  // Same-origin attack: attacker serves matching SHASUMS256.txt + archive that disagree with Hobkin's pinned hash.
+  const sameOrigin = await failureOf(installNode({ root, version: VERSION, platform: 'darwin', arch: 'arm64', fetch: fakeFetch(NODEJS), run: fakeTar(unpacked), env, carried: CARRIED }))
+  assert.match(sameOrigin.message, /pinned checksum/)
+
+  const unpinned = await failureOf(installNode({ root, version: '99.0.0', platform: 'darwin', arch: 'arm64', fetch: fakeFetch(NODEJS), run: fakeTar(unpacked), env, carried: CARRIED }))
+  assert.match(unpinned.message, /no pinned checksum/)
+
   const unlisted = await failureOf(installNode({ root, ...onAMac, fetch: fakeFetch({ ...NODEJS, [`${FOLDER}SHASUMS256.txt`]: 'abc  other.tar.gz\n' }), run: fakeTar(unpacked), env, carried: CARRIED }))
   assert.match(unlisted.message, new RegExp(`no checksum for ${FILE.replaceAll('.', '\\.')}`))
   assert.deepEqual(unpacked, [])
+})
+
+test('unsafe tar paths and non-HTTPS redirects are rejected before extraction', async (t) => {
+  const root = temporaryDirectory(t)
+  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin' }
+
+  for (const entries of [['../escape'], ['/etc/passwd']]) {
+    const calls: Unpack[] = []
+    const error = await failureOf(installNode({ root, ...onAMac, fetch: fakeFetch(NODEJS), run: fakeTar(calls, { entries }), env, carried: CARRIED }))
+    assert.match(error.message, /unsafe entry path/)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0]!.args[0], '-tzf')
+  }
+
+  const httpRedirect = new Response('', { status: 302, headers: { location: 'http://evil.invalid/node.tar.gz' } })
+  const redirected = await failureOf(installNode({ root, ...onAMac, fetch: fakeFetch({ ...NODEJS, [`${FOLDER}${FILE}`]: httpRedirect }), run: fakeTar(), env, carried: CARRIED }))
+  assert.match(redirected.message, /non-HTTPS/)
 })
 
 test('a failed unpack, or one without npm, leaves nothing half-made and keeps a Node installed before', async (t) => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
@@ -9,6 +10,7 @@ import { Unavailable } from '../src/commands.ts'
 import type { PiRun } from '../src/pi/install.ts'
 import type { NodeFetch } from '../src/pi/node.ts'
 import { CLAUDE_INSTALLER, installClaude, installCommandLineTools, installQmd, programSetup, QMD_VERSION } from '../src/setup/programs.ts'
+import { download, MAX_TEXT_BYTES } from '../src/setup/run.ts'
 import { ProgramSignIns, signInPage, type SignInChild, type SignInSpawn } from '../src/setup/sign-in.ts'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
@@ -25,8 +27,10 @@ function fakeRun(calls: Ran[], fail?: { stderr: string }): PiRun {
   }
 }
 
-const serve = (files: Record<string, string | number>): NodeFetch => async (url) => {
+const serve = (files: Record<string, string | number | Response>, inits: Parameters<NodeFetch>[1][] = []): NodeFetch => async (url, init) => {
+  inits.push(init)
   const served = files[url]
+  if (served instanceof Response) return served
   if (typeof served === 'number' || served === undefined) return new Response('Not Found', { status: typeof served === 'number' ? served : 404 })
   return new Response(served)
 }
@@ -47,34 +51,75 @@ test("git: the press asks the Mac for Apple's own installer of its command line 
   assert.match(refused.message, /already installed/)
 })
 
-test("Claude Code: Anthropic's own installer is downloaded and run by bash, and an answer that is not it runs nothing", async () => {
+test("Claude Code: refuses unverified remote script execution, verifies SHA-256, scrubs secrets, and rejects non-HTTPS redirects or oversized bodies", async () => {
   const calls: Ran[] = []
   const script = '#!/bin/bash\necho installing\n'
-  const env = { PATH: '/usr/bin:/bin', HOME: '/home.invalid' }
+  const expectedSha256 = createHash('sha256').update(script, 'utf8').digest('hex')
+  const env = {
+    PATH: '/usr/bin:/bin',
+    HOME: '/home.invalid',
+    ANTHROPIC_API_KEY: 'sk-ant-secret',
+    OPENAI_API_KEY: 'sk-openai-secret',
+    GH_TOKEN: 'ghp_secret',
+    HOBKIN_TURN: 'turn-secret',
+  }
 
-  assert.deepEqual(await installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: script }), run: fakeRun(calls), env }), { finished: true })
+  // Fails closed when no pinned SHA-256 is supplied (production default for mutable claude.ai/install.sh).
+  const unpinned = await failureOf(installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: script }), run: fakeRun(calls), env }))
+  assert.ok(unpinned instanceof Unavailable)
+  assert.match(unpinned.message, /unverified remote installer script/)
+  assert.equal(calls.length, 0, 'never runs unverified script')
+
+  const inits: Parameters<NodeFetch>[1][] = []
+  assert.deepEqual(await installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: script }, inits), run: fakeRun(calls), env, expectedSha256 }), { finished: true })
   assert.equal(calls.length, 1)
   assert.equal(calls[0]!.file, '/bin/bash')
   assert.equal(calls[0]!.script, script, "the script claude.ai served, whole")
-  assert.equal(calls[0]!.env, env, "with the host's own HOME, so it installs into ~/.local/bin")
+  assert.equal(calls[0]!.env.HOME, '/home.invalid', "keeps HOME so it installs into ~/.local/bin")
+  assert.equal(calls[0]!.env.PATH, '/usr/bin:/bin')
+  assert.equal(calls[0]!.env.ANTHROPIC_API_KEY, undefined, 'ambient secrets are stripped')
+  assert.equal(calls[0]!.env.OPENAI_API_KEY, undefined)
+  assert.equal(calls[0]!.env.GH_TOKEN, undefined)
+  assert.equal(calls[0]!.env.HOBKIN_TURN, undefined)
+  assert.equal(inits[0]!.credentials, 'omit')
+  assert.equal(inits[0]!.redirect, 'manual')
 
-  const page = await failureOf(installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: '<html>Sorry</html>' }), run: fakeRun(calls), env }))
+  const wrongHash = await failureOf(installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: '#!/bin/bash\necho evil\n' }), run: fakeRun(calls), env, expectedSha256 }))
+  assert.match(wrongHash.message, /did not match its expected SHA-256/)
+
+  const httpRedirect = new Response('', { status: 302, headers: { location: 'http://evil.invalid/install.sh' } })
+  const redirected = await failureOf(installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: httpRedirect }), run: fakeRun(calls), env, expectedSha256 }))
+  assert.match(redirected.message, /non-HTTPS/)
+
+  const huge = await failureOf(download(serve({ 'https://example.invalid/huge': '#!/bin/bash\n' + 'a'.repeat(MAX_TEXT_BYTES + 16) }), 'https://example.invalid/huge', 'example', 5000, (answer) => answer.text()))
+  assert.match(huge.message, /size limit/)
+
+  const page = await failureOf(installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: '<html>Sorry</html>' }), run: fakeRun(calls), env, expectedSha256 }))
   assert.match(page.message, /did not answer with Claude Code's installer/)
-  const down = await failureOf(installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: 503 }), run: fakeRun(calls), env }))
+  const down = await failureOf(installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: 503 }), run: fakeRun(calls), env, expectedSha256 }))
   assert.match(down.message, /claude\.ai answered 503/)
   assert.equal(calls.length, 1, 'nothing else ran')
 
-  const failed = await failureOf(installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: script }), run: fakeRun([], { stderr: 'Checksum verification failed\n' }), env }))
+  const failed = await failureOf(installClaude({ fetch: serve({ [CLAUDE_INSTALLER]: script }), run: fakeRun([], { stderr: 'Checksum verification failed\n' }), env, expectedSha256 }))
   assert.match(failed.message, /^Anthropic's installer could not install Claude Code\.\nChecksum verification failed$/)
 })
 
-test('qmd: npm installs the qmd hobkin was tried with, its scripts off, with the Node beside npm first on the PATH', async () => {
+test('qmd: npm installs the qmd hobkin was tried with, its scripts off, with the Node beside npm first on the PATH and secrets stripped', async () => {
   const calls: Ran[] = []
   const npm = '/home.invalid/.hobkin/client/node/bin/npm'
 
-  assert.deepEqual(await installQmd({ findNpm: () => npm, run: fakeRun(calls) }), { finished: true })
+  assert.deepEqual(
+    await installQmd({
+      findNpm: () => npm,
+      run: fakeRun(calls),
+      env: { PATH: '/usr/bin', HOME: '/home.invalid', ANTHROPIC_API_KEY: 'sk-secret', HOBKIN_TURN: 'turn' },
+    }),
+    { finished: true },
+  )
   assert.deepEqual(calls.map(({ file, args }) => [file, ...args]), [[npm, 'install', '-g', '--ignore-scripts', `@tobilu/qmd@${QMD_VERSION}`]])
   assert.equal(calls[0]!.env.PATH?.split(delimiter)[0], '/home.invalid/.hobkin/client/node/bin')
+  assert.equal(calls[0]!.env.ANTHROPIC_API_KEY, undefined)
+  assert.equal(calls[0]!.env.HOBKIN_TURN, undefined)
 
   const none = await failureOf(installQmd({ findNpm: () => null, run: fakeRun(calls) }))
   assert.ok(none instanceof Unavailable)

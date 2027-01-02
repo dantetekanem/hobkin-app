@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
 import { useReports } from '@/features/reports/store.ts'
-import { useHasHost, useHost } from '@/lib/host/index.ts'
+import { subscribeClock } from '@/lib/clock.ts'
+import { hostStore, useHasHost, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { SAMPLE_DREAM, dreamHeading, parseDreamTime, useDream } from './dream.ts'
 import { Choice, Tile } from './SettingsScreen.tsx'
@@ -76,6 +77,7 @@ function SettingToggle({
  */
 export function DreamTile() {
   const hasHost = useHasHost()
+  const connected = useHost((state) => state.link === 'open')
   const status = useDream((state) => state.status)
   const notice = useDream((state) => state.notice)
   const problem = useDream((state) => state.problem)
@@ -92,17 +94,25 @@ export function DreamTile() {
   )
 
   useEffect(() => {
-    if (hasHost) void useDream.getState().load()
-  }, [hasHost, dreamRunActive])
+    if (hasHost && connected) void useDream.getState().load()
+  }, [hasHost, connected, dreamRunActive])
 
   // Poll status while a dream pass or historical backfill is running so progress updates live.
   useEffect(() => {
-    if (!hasHost || (!status?.running && !dreamRunActive)) return
-    const timer = window.setInterval(() => {
-      void useDream.getState().load()
-    }, 1500)
-    return () => window.clearInterval(timer)
-  }, [hasHost, status?.running, dreamRunActive])
+    if (!hasHost || !connected || (!status?.running && !dreamRunActive)) return
+    let live = true
+    let pending = false
+    const tick = () => {
+      if (!live || pending || hostStore.getState().link !== 'open') return
+      pending = true
+      void useDream.getState().load().finally(() => { pending = false })
+    }
+    const stop = subscribeClock(1500, tick)
+    return () => {
+      live = false
+      stop()
+    }
+  }, [hasHost, connected, status?.running, dreamRunActive])
 
   const shown = hasHost && status ? status : SAMPLE_DREAM
   const disabled = !hasHost || status === null

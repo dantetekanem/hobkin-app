@@ -162,15 +162,19 @@ test('work starts while Chat is busy, because nothing waits for the main chat', 
   assert.equal(h.calls.length, 1);
 });
 
-// In the project's own folder, on real repositories.
+// Every code run works in an isolated linked worktree under `work/<slug>/trees/`, never switching or mutating the user's checkout.
 
-test('a clean folder runs on a branch in place, and comes back with the work left on that branch', async t => {
+test('a clean folder still runs in an isolated worktree, leaving the user checkout untouched on main', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
-  fileItem(h.root, 'api', item('fix'), h.clock);
+  const filed = fileItem(h.root, 'api', item('fix'), h.clock);
   let during;
   h.agent = request => {
-    during = { cwd: request.cwd, branch: git(request.cwd, 'branch', '--show-current') };
+    during = {
+      cwd: request.cwd,
+      branch: git(request.cwd, 'branch', '--show-current'),
+      checkoutBranch: git(checkout, 'branch', '--show-current'),
+    };
     writeFileSync(join(request.cwd, 'new.txt'), 'the agent\n');
     git(request.cwd, 'add', 'new.txt');
     git(request.cwd, 'commit', '-qm', 'agent work');
@@ -178,15 +182,17 @@ test('a clean folder runs on a branch in place, and comes back with the work lef
 
   await h.tick();
 
-  assert.equal(during.cwd, checkout);
+  assert.equal(during.cwd, itemTree(h.root, 'api', filed));
+  assert.equal(h.work(h.calls[0]).place, 'tree');
   assert.match(during.branch, /^hobkin\//);
+  assert.equal(during.checkoutBranch, 'main', 'the user checkout is never switched even while a run is active');
   assert.equal(git(checkout, 'branch', '--show-current'), 'main');
   assert.equal(existsSync(join(checkout, 'new.txt')), false);
   assert.equal(git(checkout, 'log', '-1', '--format=%s', during.branch), 'agent work');
-  assert.equal(existsSync(paths(h.root, 'api').trees), false, 'no worktree was needed');
+  assert.equal(existsSync(paths(h.root, 'api').trees), true);
 });
 
-test('a dirty folder falls back to a worktree, says so, and nothing in the folder changes', async t => {
+test('a dirty folder runs in a worktree and nothing in the folder changes', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
   writeFileSync(join(checkout, 'app.txt'), 'half-finished\n');
@@ -200,7 +206,6 @@ test('a dirty folder falls back to a worktree, says so, and nothing in the folde
 
   assert.equal(h.calls[0].cwd, itemTree(h.root, 'api', filed));
   assert.equal(h.work(h.calls[0]).place, 'tree');
-  assert.match(h.director.running()[0].note, /uncommitted changes/);
   release.resolve();
   await h.settled();
   assert.equal(git(checkout, 'status', '--porcelain=v1', '--branch'), before);
@@ -219,52 +224,52 @@ test('a user on another branch keeps it, and the run takes a worktree', async t 
   assert.equal(git(checkout, 'branch', '--show-current'), 'my-work');
 });
 
-test('the user switching branches mid-run stops the run, and the item stays in the queue', async t => {
+test('the user switching branches mid-run never interrupts the isolated worktree run', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
-  fileItem(h.root, 'api', item('fix'), h.clock);
-  h.agent = untilAborted;
+  const filed = fileItem(h.root, 'api', item('fix'), h.clock);
+  const release = h.deferred();
+  h.agent = () => release.promise;
   await h.startedRun();
-  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
+  await waitFor(() => h.director.running()[0]?.tree, 'running agent worktree');
 
+  assert.equal(h.calls[0].cwd, itemTree(h.root, 'api', filed));
   git(checkout, 'switch', '-qc', 'my-work');
   writeFileSync(join(checkout, 'mine.txt'), 'theirs\n');
-  await h.tick();
+  await h.director.tick();
 
-  assert.equal(h.calls[0].signal.aborted, true);
+  assert.equal(h.calls[0].signal.aborted, false, 'the isolated worktree run keeps running');
   assert.equal(git(checkout, 'branch', '--show-current'), 'my-work', 'nothing moved them back');
   assert.equal(readFileSync(join(checkout, 'mine.txt'), 'utf8'), 'theirs\n');
-  const [filed] = readItems(h.root, 'api');
-  assert.deepEqual([filed.state, filed.attempts], ['open', 0]);
-  assert.match(readState(h.root, 'api').folderNote, /left the run's branch/);
-  assert.deepEqual(workStatus(h.root).folderLines.map(({ line }) => line), ['api\'s folder left the branch for "fix" while it ran, so that run stopped. Nothing was forced.']);
+  release.resolve();
+  await h.settled();
 });
 
-const insideARebase = (checkout, branch) => {
-  writeFileSync(join(checkout, 'app.txt'), 'the run\n');
-  git(checkout, 'commit', '-qam', 'the run');
-  git(checkout, 'switch', '-q', 'main');
+const insideARebase = (tree, checkout, branch) => {
+  writeFileSync(join(tree, 'app.txt'), 'the run\n');
+  git(tree, 'commit', '-qam', 'the run');
   writeFileSync(join(checkout, 'app.txt'), 'main moved on\n');
   git(checkout, 'commit', '-qam', 'main moved on');
-  git(checkout, 'switch', '-q', branch);
-  assert.throws(() => execFileSync('git', ['-C', checkout, 'rebase', 'main'], { stdio: 'ignore' }));
+  assert.throws(() => execFileSync('git', ['-C', tree, 'rebase', 'main'], { stdio: 'ignore' }));
 };
 
-test('a run rebasing in the folder keeps going, because a rebase reads as no branch and the folder has not moved', async t => {
+test('a run rebasing in its worktree keeps going while the user checkout stays clean on main', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
   fileItem(h.root, 'api', item('fix'), h.clock);
   h.agent = untilAborted;
   await h.startedRun();
-  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
-  insideARebase(checkout, h.director.running()[0].folder.branch);
-  assert.equal(git(checkout, 'branch', '--show-current'), '');
+  await waitFor(() => h.director.running()[0]?.tree, 'running agent worktree');
+  const run = h.director.running()[0];
+  insideARebase(run.tree, checkout, run.branch);
+  assert.equal(git(run.tree, 'branch', '--show-current'), '');
+  assert.equal(git(checkout, 'branch', '--show-current'), 'main');
 
   await h.director.tick();
 
   assert.equal(h.calls[0].signal.aborted, false);
-  git(checkout, 'rebase', '--abort');
-  await h.runner.kill(h.director.running()[0].id);
+  git(run.tree, 'rebase', '--abort');
+  await h.runner.kill(run.id);
   await h.settled();
 });
 
@@ -282,7 +287,6 @@ test('a pr-fix item always runs in a worktree, because a rebase must never be le
   assert.deepEqual([h.calls[0].cwd, h.work(h.calls[0]).place], [itemTree(h.root, 'api', filed), 'tree']);
   assert.equal(git(h.calls[0].cwd, 'branch', '--show-current'), 'hobkin/old');
   assert.equal(git(checkout, 'branch', '--show-current'), 'main');
-  assert.match(h.director.running()[0].note, /this item rebases/);
   release.resolve();
   await h.settled();
 });
@@ -311,20 +315,22 @@ test('cancelling a run stuck getting ready holds no tick, so checks carry on', a
   await h.settled();
 });
 
-test('stopping a run whose folder moved holds no tick', async t => {
+test('stopping a run whose guarded folder moved holds no tick', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
   fileItem(h.root, 'api', item('fix'), h.clock);
   h.agent = untilAborted;
   await h.startedRun();
-  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
+  await waitFor(() => h.director.running()[0]?.tree, 'running agent worktree');
+  const run = h.director.running()[0];
+  run.folder = { repo: run.tree, branch: run.branch };
   h.runner.kill = neverBack;
-  git(checkout, 'switch', '-qc', 'my-work');
+  git(run.tree, 'switch', '-qc', 'my-work');
 
   await backSoon(h.director.tick());
 
   delete h.runner.kill;
-  await h.runner.kill(h.director.running()[0].id);
+  await h.runner.kill(run.id);
   await h.settled();
 });
 
@@ -480,22 +486,25 @@ test('a tree that cannot be released does not hide how the run ended', async t =
   assert.equal(readItems(h.root, 'api')[0].state, 'branch');
 });
 
-test('the folder stays guarded after work mode is turned off, because the agent keeps working', async t => {
+test('turning work mode off lets a worktree agent finish even if the user switches branches in their checkout', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
   fileItem(h.root, 'api', item('fix'), h.clock);
-  h.agent = untilAborted;
+  const release = h.deferred();
+  h.agent = () => release.promise;
   await h.startedRun();
-  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
+  await waitFor(() => h.director.running()[0]?.tree, 'running agent worktree');
 
   writeMode(h.root, { enabled: false });
   await h.director.tick();
   assert.equal(h.calls[0].signal.aborted, false, 'turning it off lets the agent finish');
 
   git(checkout, 'switch', '-qc', 'my-work');
-  await h.tick();
+  await h.director.tick();
 
-  assert.equal(h.calls[0].signal.aborted, true);
+  assert.equal(h.calls[0].signal.aborted, false, 'the user checkout is isolated from the worktree run');
+  release.resolve();
+  await h.settled();
 });
 
 test('a folder that vanishes during a run does not hide how the run ended', async t => {
@@ -510,19 +519,18 @@ test('a folder that vanishes during a run does not hide how the run ended', asyn
   assert.deepEqual([filed.state, filed.attempts], ['open', 1]);
 });
 
-test('changes left in the folder at the end keep it where it is, and Chat hears it once, by the project and the work', async t => {
+test('uncommitted edits left by a run stay in its isolated worktree and never dirty or strand the user checkout', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
-  fileItem(h.root, 'api', item('fix'), h.clock);
-  h.agent = request => writeFileSync(join(request.cwd, 'app.txt'), 'someone typed here\n');
+  const filed = fileItem(h.root, 'api', item('fix'), h.clock);
+  h.agent = request => writeFileSync(join(request.cwd, 'app.txt'), 'agent left this\n');
 
   await h.tick();
 
-  assert.match(git(checkout, 'branch', '--show-current'), /^hobkin\//);
-  assert.equal(readFileSync(join(checkout, 'app.txt'), 'utf8'), 'someone typed here\n');
-  assert.match(workStatus(h.root).projects[0].folderNote, /uncommitted changes/);
-  const lines = workStatus(h.root).folderLines.map(({ line }) => line);
-  assert.deepEqual(lines, ['api\'s folder stays on the branch for "fix", because it has uncommitted changes. Nothing in it was changed.']);
+  assert.equal(git(checkout, 'branch', '--show-current'), 'main');
+  assert.equal(git(checkout, 'status', '--porcelain'), '');
+  assert.equal(readFileSync(join(checkout, 'app.txt'), 'utf8'), 'one\n');
+  assert.equal(readFileSync(join(itemTree(h.root, 'api', filed), 'app.txt'), 'utf8'), 'agent left this\n');
 });
 
 test('the folder Hobkin runs from is never switched, so its work goes to a worktree', async t => {
@@ -539,9 +547,10 @@ test('the folder Hobkin runs from is never switched, so its work goes to a workt
   assert.equal(during.branch, 'main', 'the folder stayed on its default branch while the run worked');
 });
 
-test('a default branch behind origin is brought up to date before a run', async t => {
+test('a default branch behind origin starts the worktree from origin without mutating or fast-forwarding the user checkout', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
+  const beforeMain = git(checkout, 'rev-parse', 'main');
   const origin = withOrigin(h.base, checkout);
   const pusher = join(h.base, 'pusher');
   execFileSync('git', ['clone', '-q', origin, pusher]);
@@ -557,8 +566,9 @@ test('a default branch behind origin is brought up to date before a run', async 
 
   await h.tick();
 
-  assert.equal(seen, true);
-  assert.equal(git(checkout, 'rev-parse', 'main'), git(pusher, 'rev-parse', 'HEAD'));
+  assert.equal(seen, true, 'the isolated worktree starts from the latest fetched origin/main');
+  assert.equal(git(checkout, 'rev-parse', 'main'), beforeMain, 'the user checkout main is never fast-forwarded');
+  assert.equal(existsSync(join(checkout, 'upstream.txt')), false);
 });
 
 test('a diverged default branch sends the run to a worktree from origin, and the user\'s folder stays as it is', async t => {
@@ -592,33 +602,33 @@ test('a diverged default branch sends the run to a worktree from origin, and the
   assert.equal(git(checkout, 'status', '--porcelain'), '');
 });
 
-test('a second run on one repository waits when small, and takes a worktree when not', async t => {
+test('a second run on one repository waits when small, even though the first runs in a worktree', async t => {
   const h = director(t);
   const checkout = studied(h, 'api', 'critical');
-  fileItem(h.root, 'api', item('first', { urgent: true, effort: 'small' }), h.clock);
+  const first = fileItem(h.root, 'api', item('first', { urgent: true, effort: 'small' }), h.clock);
   h.agent = untilAborted;
   await h.startedRun();
-  await waitFor(() => h.director.running()[0]?.folder, 'running agent folder');
-  assert.equal(h.calls[0].cwd, checkout);
+  await waitFor(() => h.director.running()[0]?.tree, 'running agent worktree');
+  assert.equal(h.calls[0].cwd, itemTree(h.root, 'api', first));
 
   fileItem(h.root, 'api', item('small second'), h.clock);
   writeState(h.root, 'api', { lastLensAt: null });
   await h.director.tick();
   await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(h.calls.length, 1, 'the look and the item both wait for the folder');
+  assert.equal(h.calls.length, 1, 'the look and the item both wait for the small item');
 
   for (const run of h.director.running()) await h.runner.kill(run.id);
   await h.settled();
 });
 
-test('a look stays on the default branch with no branch at all, and one that runs tests takes a worktree', async t => {
+test('every code look runs in the project\'s isolated look worktree, never inside the user\'s checkout', async t => {
   const h = director(t);
   const checkout = studied(h, 'api', 'critical');
   writeState(h.root, 'api', { lastLensAt: null, lensIndex: 0 });
 
   await h.tick();
 
-  assert.deepEqual([h.work(h.calls[0]).focus, h.calls[0].cwd, h.work(h.calls[0]).place], ['security', checkout, 'folder']);
+  assert.deepEqual([h.work(h.calls[0]).focus, h.calls[0].cwd, h.work(h.calls[0]).place], ['security', paths(h.root, 'api').lookTree, 'tree']);
   assert.match(h.work(h.calls[0]).commands.tree, /work tree api --home/);
   assert.equal(git(checkout, 'branch', '--list'), '* main');
 
@@ -628,7 +638,7 @@ test('a look stays on the default branch with no branch at all, and one that run
   assert.deepEqual([h.work(h.calls[1]).focus, h.calls[1].cwd, h.work(h.calls[1]).place], ['bugs', paths(h.root, 'api').lookTree, 'tree']);
 });
 
-test('a look that leaves files behind is reported, and they stay put', async t => {
+test('files a look leaves behind stay in its look worktree and never pollute the user\'s checkout', async t => {
   const h = director(t);
   const checkout = studied(h, 'api', 'critical');
   writeState(h.root, 'api', { lastLensAt: null, lensIndex: 0 });
@@ -636,8 +646,8 @@ test('a look that leaves files behind is reported, and they stay put', async t =
 
   await h.tick();
 
-  assert.match(readState(h.root, 'api').folderNote, /After the look, it has uncommitted changes/);
-  assert.equal(existsSync(join(checkout, 'coverage.txt')), true);
+  assert.equal(existsSync(join(checkout, 'coverage.txt')), false);
+  assert.equal(existsSync(join(paths(h.root, 'api').lookTree, 'coverage.txt')), true);
 });
 
 test('hobkin work tree gives a look that needs tests its worktree', async t => {

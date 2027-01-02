@@ -572,3 +572,29 @@ test('a durable Claude conferenceTurn routes without Chrome, schedules, sharedPi
   assert.equal(launches[0]!.directions, 'Conference rules only')
   assert.equal(launches[0]!.env?.HOBKIN_TURN, undefined)
 })
+
+test('a resumed durable Claude turn omits sharedPi and schedule directions for prompt caching while keeping turn and schedule tokens in env', async () => {
+  let sharedPiReads = 0
+  const launches: ClaudeLaunch[] = []
+  const run = routeHarness({
+    pi: async () => { throw Error('unexpected pi') },
+    claude: async (_request, _options, launch) => { launches.push(launch); return { status: 'completed' } },
+    settings: () => CLAUDE_CODE_DEFAULTS,
+    findClaude: () => '/usr/local/bin/claude',
+    runFor: async () => ({ id: 'hobkin:a1b2c3d4:2', scheduleId: 'hobkin.a1b2c3d4', title: 'Cache Test' }),
+    directions: () => 'unused',
+    sharedPi: () => { sharedPiReads++; return 'LIVE SHARED PI' },
+    scheduling: async () => SCHEDULING,
+  })
+  await run({ ...durableTurn, resume: '5d1c8e0a-7b2f-4c3d-9e4a-6f5b8a7c9d01' }, {})
+  assert.equal(sharedPiReads, 0, 'resumed durable turn should not re-read sharedPi')
+  assert.equal(launches[0]!.directions, '')
+  assert.equal(launches[0]!.env?.HOBKIN_TURN, 'a'.repeat(32))
+  assert.equal(launches[0]!.env?.HOBKIN_SCHEDULE_TOKEN, SCHEDULING.HOBKIN_SCHEDULE_TOKEN)
+
+  // Explicit resumePromptUnchanged: false re-attaches directions when requested.
+  await run({ ...durableTurn, resume: '5d1c8e0a-7b2f-4c3d-9e4a-6f5b8a7c9d01', resumePromptUnchanged: false }, {})
+  assert.equal(sharedPiReads, 1)
+  assert.match(launches[1]!.directions, /LIVE SHARED PI/)
+  assert.match(launches[1]!.directions, /hobkin schedule make/)
+})

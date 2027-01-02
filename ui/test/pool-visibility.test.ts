@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { PoolJob, PoolMachine, PoolOverview } from '#shared/protocol/pool.ts'
 import { DelegatedJobs, poolJobWords } from '../src/app/pool-jobs.tsx'
-import { refreshPool, type PoolReading } from '../src/lib/host/pool.ts'
+import { POOL_ACTIVE_MS, POOL_IDLE_MS, refreshPool, type PoolReading } from '../src/lib/host/pool.ts'
 
 const job: PoolJob = {
   id: 'p1', title: 'Check the build', state: 'queued', machine: null, pin: null, contactLost: false, cancelPending: false,
@@ -101,4 +101,62 @@ test('a stopped read cannot publish or subscribe after a host or project change'
   await pending.promise
   expect(values).toEqual([])
   expect(subscriptions).toBe(0)
+})
+
+test('pool polling backs off to 30s when idle (no machines or jobs) and snaps back to 2s when active', async () => {
+  const replies: PoolOverview[] = [
+    { machines: [], jobs: [] },
+    { machines: [], jobs: [job] },
+    { machines: [], jobs: [] },
+  ]
+  const intervals: number[] = []
+  let tick!: () => Promise<void>
+  const stop = refreshPool(
+    async () => replies.shift()!,
+    () => {},
+    (refresh, everyMs) => {
+      intervals.push(everyMs)
+      tick = refresh
+      return () => {}
+    },
+  )
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(intervals).toEqual([POOL_IDLE_MS])
+
+  await tick()
+  expect(intervals).toEqual([POOL_IDLE_MS, POOL_ACTIVE_MS])
+
+  await tick()
+  expect(intervals).toEqual([POOL_IDLE_MS, POOL_ACTIVE_MS, POOL_IDLE_MS])
+  stop()
+})
+
+test('usePoolVisibility deduplicates concurrent callers sharing (home, epoch, cwd) into one ref-counted poll', async () => {
+  const { spyOn } = await import('bun:test')
+  const { HostConnection } = await import('../src/lib/host/connection.ts')
+  const { hostStore } = await import('../src/lib/host/client.ts')
+  const { usePoolVisibility } = await import('../src/lib/host/pool.ts')
+  const { mountView } = await import('./view-draws.ts')
+
+  const previous = hostStore.getState()
+  const command = spyOn(HostConnection.prototype, 'command').mockResolvedValue({ machines: [], jobs: [job] })
+  hostStore.setState({ ...previous, home: '/pool-dedup-home', epoch: 77, link: 'open', snapshotReady: true }, true)
+
+  const seen: PoolReading[] = []
+  function Reader({ cwd }: { cwd?: string }) {
+    seen.push(usePoolVisibility(cwd))
+    return null
+  }
+
+  const view = await mountView(() => createElement('div', null, createElement(Reader), createElement(Reader)))
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(command.mock.calls.filter(([name]) => name === 'pool.overview')).toHaveLength(1)
+    expect(seen.at(-1)).toEqual({ status: 'live', snapshot: { machines: [], jobs: [job] } })
+  } finally {
+    await view.unmount()
+    command.mockRestore()
+    hostStore.setState(previous, true)
+  }
 })

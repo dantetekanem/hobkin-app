@@ -81,6 +81,25 @@ function keeper(limit: number) {
 const TASKPOLICY = '/usr/sbin/taskpolicy'
 const HAS_TASKPOLICY = process.platform === 'darwin' && existsSync(TASKPOLICY)
 
+/** Detached process groups started by `runProgram` that must be reaped if this process exits before they finish. */
+const activeProcessGroups = new Set<number>()
+let groupReaperRegistered = false
+
+function registerGroupReaper(): void {
+  if (groupReaperRegistered) return
+  groupReaperRegistered = true
+  process.once('exit', () => {
+    for (const pgid of activeProcessGroups) {
+      try {
+        process.kill(-pgid, 'SIGKILL')
+      } catch {
+        // Already gone.
+      }
+    }
+    activeProcessGroups.clear()
+  })
+}
+
 /** Whether `program` is a file that can run where spawn would find it: a path from `cwd`, or a name on the PATH. */
 function runnable(program: string, cwd: string, env: NodeJS.ProcessEnv): boolean {
   const places = program.includes('/') ? [program] : (env.PATH ?? '').split(delimiter).filter(Boolean).map((folder) => join(folder, program))
@@ -136,6 +155,10 @@ export function runProgram(program: string, args: readonly string[], options: Ru
       const stdio: StdioOptions = [input === undefined ? 'ignore' : 'pipe', ignoreStdout ? 'ignore' : 'pipe', 'pipe']
       const started = atUtilityPriority(program, args, { cwd, env, group })
       child = spawn(started.program, started.args, { cwd, env, detached: group, windowsHide: true, stdio })
+      if (group && child.pid !== undefined) {
+        registerGroupReaper()
+        activeProcessGroups.add(child.pid)
+      }
     } catch (error) {
       return resolve({ started: false, reason: error instanceof Error ? error.message : String(error) })
     }
@@ -170,8 +193,12 @@ export function runProgram(program: string, args: readonly string[], options: Ru
       stop()
     }
     signal?.addEventListener('abort', onAbort, { once: true })
+    const untrackGroup = () => {
+      if (group && child.pid !== undefined) activeProcessGroups.delete(child.pid)
+    }
     const done = () => {
       settled = true
+      untrackGroup()
       clearTimeout(timer)
       clearTimeout(killTimer)
       clearTimeout(closeTimer)
@@ -221,6 +248,7 @@ export function runProgram(program: string, args: readonly string[], options: Ru
     child.on('exit', (code, closedBy) => {
       clearTimeout(timer)
       if (group) send('SIGKILL')
+      untrackGroup()
       closeTimer = setTimeout(() => setImmediate(() => finish(code, closedBy)), CLOSE_GRACE_MS)
     })
     child.on('close', finish)
@@ -238,8 +266,17 @@ const GIT_MAX_BYTES = 512 * 1024 * 1024
 
 /** git never prompts, never takes optional locks, and speaks the same language everywhere so its errors can be read. */
 const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PAGER: 'cat', LC_ALL: 'C', LANGUAGE: '' }
-/** Settings that would change git's output: quoted paths, colors, a file-system monitor that stays running. */
-const GIT_CONFIG = ['-c', 'core.quotePath=false', '-c', 'color.ui=never', '-c', 'core.fsmonitor=false', '-c', 'grep.column=false']
+/** Settings that keep git read-only and deterministic: no hooks, no fsmonitor/untracked cache, no external diff, no ext:: transport. */
+const GIT_CONFIG = [
+  '-c', 'core.quotePath=false',
+  '-c', 'color.ui=never',
+  '-c', 'core.hooksPath=/dev/null',
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.untrackedCache=false',
+  '-c', 'diff.external=',
+  '-c', 'protocol.ext.allow=never',
+  '-c', 'grep.column=false',
+]
 /** Patches as written in the repository, with the usual prefixes, whatever the user's diff settings are. */
 const PATCH = ['--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/']
 
@@ -268,9 +305,11 @@ const FULL_HEX_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 const BATCH_OBJECT = /^[0-9a-f]{40}(?:[0-9a-f]{24})? (blob|tree|commit|tag) (\d+)$/
 const CAT_FILE_BATCH_CHUNK = 64
 
-/** A revision or name handed to git is never read as an option. */
+/** A revision or name handed to git is never read as an option or control payload. */
 function revision(value: string): string {
-  if (value.startsWith('-')) throw new GitError(`"${value}" looks like an option, not a revision.`)
+  if (!value || value.startsWith('-') || /[\x00-\x1f\x7f]/.test(value)) {
+    throw new GitError(`"${value}" looks like an option, not a revision.`)
+  }
   return value
 }
 
@@ -468,7 +507,7 @@ export function gitRepo(
       if (paths && paths.length === 0) return []
       if (!paths) {
         // Read path names, not blobs. Stop the listing early on a giant or incomplete checkout.
-        const tree = await runProgram('git', ['ls-tree', '-r', '-z', '--name-only', revision(rev)], {
+        const tree = await runProgram('git', [...GIT_CONFIG, 'ls-tree', '-r', '-z', '--name-only', revision(rev)], {
           cwd: await top(), env: { ...env, GIT_NO_LAZY_FETCH: '1' }, group: true, timeoutMs: Math.min(searchTimeoutMs, 1000), maxBytes: 16 * 1024,
         })
         if (!tree.started || tree.code !== 0 || tree.timedOut || tree.overflow || tree.stdout.toString().split('\0').length - 1 > SMALL_TREE_PATHS) {
@@ -483,8 +522,8 @@ export function gitRepo(
     async meta(base, head, range) {
       const [baseSha, headSha] = await Promise.all([mustResolve(base), mustResolve(head)])
       const [combined, log] = await Promise.all([
-        out(['diff', '--raw', '--numstat', '-M', '-z', '--no-ext-diff', '--no-textconv', baseSha, headSha]),
-        out(['log', '-z', '--no-color', '--no-show-signature', '--encoding=UTF-8', '--reverse', '--date=short', '--format=%H%x1f%ad%x1f%an%x1f%s%x1f%b', `${baseSha}..${headSha}`]),
+        out(['diff', '--raw', '--numstat', '-M', '-z', '--no-ext-diff', '--no-textconv', baseSha, headSha, '--']),
+        out(['log', '-z', '--no-color', '--no-show-signature', '--encoding=UTF-8', '--reverse', '--date=short', '--format=%H%x1f%ad%x1f%an%x1f%s%x1f%b', `${baseSha}..${headSha}`, '--']),
       ])
       const commits = commitsOf(log)
       return {
@@ -505,7 +544,7 @@ export function gitRepo(
       if (paths) {
         // A rename is found only when both of its sides are in the pathspec, so each path brings its old one along.
         wanted = new Set(paths)
-        const sides = renameSides(await out(['diff', '--name-status', '-M', '-z', '--no-ext-diff', baseSha, headSha]))
+        const sides = renameSides(await out(['diff', '--name-status', '-M', '-z', '--no-ext-diff', '--no-textconv', baseSha, headSha, '--']))
         pathspec = ['--', ...new Set(paths.flatMap((path) => [path, ...(sides.get(path) ?? [])]))]
       }
       const patch = await out(['diff', ...PATCH, '-U3', '-M', baseSha, headSha, ...pathspec])

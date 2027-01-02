@@ -7,13 +7,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { REVISION, safeRelative } from '../pool/protocol.mjs';
 
 /**
- * Runs one turn of the Antigravity CLI in a private project copy or the Mac's own Poetry folder. It is bundled
+ * Runs one turn of the Antigravity CLI in a private project copy or the Mac's own workspace folder. It is bundled
  * and runs on the remote Mac. The request says what to work on; what is started, with which flags and environment, is
  * decided here and is never part of a request.
  */
 
 export const EVIDENCE_FOLDER = '.hobkin-evidence';
 export const SCRATCH_FOLDER = '.hobkin-scratch';
+export const DEFAULT_MAC_WORKSPACE_DIR = 'Projects';
 
 const PRINT_TIMEOUT_SECONDS = 1200;
 // agy may take 30 seconds to shut down after its own limit, so this one ends only a run that is stuck.
@@ -27,6 +28,7 @@ const POLL_MS = 20;
 
 const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL = /^(?!default$)[a-z0-9][a-z0-9._-]{0,127}$/;
+const WORKSPACE_DIR = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CONVERSATION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const STATUS_WORD = /^[A-Z][A-Z_]{0,31}$/;
 const USAGE_FIELDS = ['input_tokens', 'output_tokens', 'thinking_tokens', 'cache_read_tokens', 'total_tokens'];
@@ -54,9 +56,26 @@ const holds = (folder, path) => {
   return way !== '..' && !way.startsWith('../');
 };
 const assertRunning = signal => { if (signal?.aborted) throw new MacAgentError('cancelled'); };
+const validAbsolutePath = value => typeof value === 'string' && isAbsolute(value) && !/[\0\r\n]/.test(value) ? value : null;
+
+/** Single safe folder name under the Mac's home directory, from explicit config, HOBKIN_MAC_WORKSPACE or the neutral default. */
+export function macWorkspaceDir(env = process.env, explicit) {
+  const raw = (typeof explicit === 'string' && explicit.trim() ? explicit : env?.HOBKIN_MAC_WORKSPACE ?? '').trim();
+  if (!raw) return DEFAULT_MAC_WORKSPACE_DIR;
+  const trimmed = raw.startsWith('~/') ? raw.slice(2) : raw;
+  if (!WORKSPACE_DIR.test(trimmed)) {
+    throw new MacAgentError('invalid-request', 'The Mac workspace folder name is invalid.');
+  }
+  return trimmed;
+}
+
+/** Display label (`~/<folder>`) for the Mac's workspace folder. */
+export function macWorkspaceLabel(env = process.env, explicit) {
+  return `~/${macWorkspaceDir(env, explicit)}`;
+}
 
 /** The checked request with its real folder, or an error that names the field and never repeats its value. */
-async function checked(request, home) {
+async function checked(request, home, env) {
   const refuse = field => { throw new MacAgentError('invalid-request', `The Mac agent request has an invalid ${field}.`); };
   if (!isObject(request)) refuse('shape');
   const { directory, relativeCwd, revision, model, effort = 'default', text, sessionId = null, signal } = request;
@@ -81,8 +100,8 @@ async function checked(request, home) {
   if (macHome) {
     const [base, thread, folder, extra] = relative(home, root).split('/');
     if (base !== 'Hobkin-Lab' || !CONVERSATION.test(thread) || folder !== 'project' || extra !== undefined) refuse('directory');
-    cwd = join(home, 'Poetry');
-    if (!await isFolder(cwd) || await realpath(cwd).catch(() => null) !== cwd) refuse('Poetry');
+    cwd = join(home, macWorkspaceDir(env, request.workspace));
+    if (!await isFolder(cwd) || await realpath(cwd).catch(() => null) !== cwd) refuse('workspace');
   }
   return { root, cwd, macHome, relativeCwd, revision, model, effort, text, sessionId, signal };
 }
@@ -95,7 +114,12 @@ function workspaceInstructions({ macHome, root, cwd, relativeCwd, revision }) {
 - Change files only inside this copy.`;
 }
 
-const goal = (request, home) => `You are working on a Mac. The task is at the end. How you do it is up to you.
+const goal = (request, env) => {
+  const playwrightPath = validAbsolutePath(env?.HOBKIN_MAC_PLAYWRIGHT_PATH?.trim());
+  const browserGuidance = playwrightPath
+    ? `- Google Chrome is installed. Playwright is at ${playwrightPath}; import it by that path and launch with chromiumSandbox: true.`
+    : '- If Playwright or Google Chrome is installed for the project or on this Mac, launch browsers with chromiumSandbox: true.';
+  return `You are working on a Mac. The task is at the end. How you do it is up to you.
 
 Where you work
 ${workspaceInstructions(request)}
@@ -103,7 +127,7 @@ ${workspaceInstructions(request)}
 - Put temporary files, including browser profiles, in ${join(request.root, SCRATCH_FOLDER)}.
 
 What you can use
-- Google Chrome is installed. Playwright is at ${join(home, 'lab/browser/node_modules/playwright')}; import it by that path and launch with chromiumSandbox: true.
+${browserGuidance}
 - Test against servers you start yourself on 127.0.0.1, with made-up data.
 
 Limits
@@ -114,27 +138,31 @@ Limits
 
 The task
 ${request.text}`;
+};
 
-function argumentsFor(request, home) {
+function argumentsFor(request, env) {
   const { model, effort, sessionId } = request;
   return ['--no-server', '--sandbox', '--disable-slash-commands', '--model', model, ...(effort === 'default' ? [] : ['--effort', effort]),
     ...(request.macHome ? ['--add-dir', request.root] : []),
     ...(sessionId === null ? [] : ['--conversation', sessionId]),
-    '--output-format', 'json', '--print-timeout', `${PRINT_TIMEOUT_SECONDS}s`, '--print', goal(request, home)];
+    '--output-format', 'json', '--print-timeout', `${PRINT_TIMEOUT_SECONDS}s`, '--print', goal(request, env)];
 }
 
 /** Everything agy is given. Nothing else of this process's environment goes along, so no token or local setting does. */
-const environment = ({ username, homedir, shell }) => ({
-  HOME: homedir,
-  USER: username,
-  LOGNAME: username,
-  // Bun reports "unknown" when its own environment names no shell.
-  SHELL: isAbsolute(shell ?? '') ? shell : '/bin/zsh',
-  // Not the scratch folder: Chrome's socket path would be longer than macOS allows.
-  TMPDIR: tmpdir(),
-  PATH: [join(homedir, '.local/bin'), join(homedir, '.bun/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
-  PLAYWRIGHT_BROWSERS_PATH: join(homedir, 'lab/qa/tools'),
-});
+const environment = ({ username, homedir, shell }, env) => {
+  const browsersPath = validAbsolutePath(env?.PLAYWRIGHT_BROWSERS_PATH?.trim());
+  return {
+    HOME: homedir,
+    USER: username,
+    LOGNAME: username,
+    // Bun reports "unknown" when its own environment names no shell.
+    SHELL: isAbsolute(shell ?? '') ? shell : '/bin/zsh',
+    // Not the scratch folder: Chrome's socket path would be longer than macOS allows.
+    TMPDIR: tmpdir(),
+    PATH: [join(homedir, '.local/bin'), join(homedir, '.bun/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
+    ...(browsersPath ? { PLAYWRIGHT_BROWSERS_PATH: browsersPath } : {}),
+  };
+};
 
 /** Whether anything of the group was there to signal. */
 function signalGroup(pid, name) {
@@ -258,13 +286,13 @@ function resultOf({ code, name, stdout }, sessionId) {
  * agy's process group is gone unless the error's code is `cleanup`. The second argument is for tests: a caller that
  * takes requests from another machine passes only the first.
  */
-export async function runMacAgent(request, { user = userInfo(), timeoutMs = RUN_LIMIT_MS, outputBytes = MOST_OUTPUT_BYTES,
+export async function runMacAgent(request, { user = userInfo(), env = process.env, timeoutMs = RUN_LIMIT_MS, outputBytes = MOST_OUTPUT_BYTES,
   killGraceMs = KILL_GRACE_MS, drainMs = DRAIN_MS } = {}) {
-  const run = await checked(request, user.homedir);
+  const run = await checked(request, user.homedir, env);
   const file = join(user.homedir, '.local/bin/agy');
   await access(file, constants.X_OK).catch(() => { throw new MacAgentError('unavailable', 'The Antigravity CLI is not installed on this Mac.'); });
   assertRunning(run.signal);
-  const output = await launch(file, argumentsFor(run, user.homedir), { cwd: run.cwd, env: environment(user), signal: run.signal,
+  const output = await launch(file, argumentsFor(run, env), { cwd: run.cwd, env: environment(user, env), signal: run.signal,
     timeoutMs, outputBytes, killGraceMs, drainMs });
   assertRunning(run.signal);
   return resultOf(output, run.sessionId);

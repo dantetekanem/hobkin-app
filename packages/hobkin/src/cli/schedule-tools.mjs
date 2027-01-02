@@ -30,13 +30,13 @@ const scheduleParameters = Type.Object({
   note: Type.String({ description: 'What to do when it wakes you, 1 to 1000 characters.' }),
   in: Type.Optional(Type.String({ description: 'When it first fires, as a duration such as 90s, 10m or 1h30m.' })),
   at: Type.Optional(Type.String({ description: "When it first fires, in the user's time zone: a 24-hour clock time such as 19:30, or a date and time such as 2026-11-27T09:00." })),
-  every: Type.Optional(Type.String({ description: 'Repeat this often, 1m or longer, such as 6h or 1d. Without it, it fires once.' })),
+  every: Type.Optional(Type.String({ description: 'Repeat this often: from 1m for shell commands with wakeOn change, failure or success, or from 5m for plain timed wakes and wakeOn always. Without it, it fires once.' })),
   wakeOn: Type.Optional(oneOf(WAKE_ON)),
   stopOn: Type.Optional(oneOf(STOP_ON)),
   pendingExit: Type.Optional(Type.Array(Type.Integer(), { description: 'Exit codes, 0 to 255, that mean "not yet".' })),
   maxRuns: Type.Optional(Type.Integer({ description: 'At most this many runs. No cap unless you say.' })),
-  maxWakes: Type.Optional(Type.Union([Type.Integer(), Type.Literal('none')], { description: 'At most this many wakes, or none for no cap. Default 12.' })),
-  expiresIn: Type.Optional(Type.String({ description: 'Its lifetime, 2h unless you say: any duration, such as 3d, or none for no end.' })),
+  maxWakes: Type.Optional(Type.Integer({ description: 'At most this many wakes, 1 to 50. Default 12.' })),
+  expiresIn: Type.Optional(Type.String({ description: 'Its lifetime, 1m to 7d (such as 2h or 3d). Default 2h.' })),
   timeoutMs: Type.Optional(Type.Integer({ description: 'How long one run may take, 5000 to 600000. Default 120000.' })),
 }, { additionalProperties: false });
 

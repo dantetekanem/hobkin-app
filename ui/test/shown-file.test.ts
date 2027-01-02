@@ -52,6 +52,28 @@ test('a sealed page keeps no link element, which could look up or reach a host t
   }
 })
 
+test('a sealed page strips meta http-equiv refresh and base elements while preserving safe meta tags and CSP', () => {
+  const attacks = [
+    '<meta http-equiv="refresh" content="0;url=https://evil.example">',
+    '<META\n  HTTP-EQUIV=Refresh CONTENT="0; URL=https://evil.example/bounce">',
+    '<base href="https://evil.example/">',
+    '<BASE target="_top" href="//evil.example">',
+    // Nested reconstruction tricks must not survive stripping.
+    '<me<base href="https://evil.example">ta http-equiv="refresh" content="0;url=https://evil.example">',
+    '<ba<link rel=x>se href="https://evil.example/">',
+  ]
+  const policy = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}">`
+  for (const attack of attacks) {
+    const sealed = sealedPage(`<!doctype html><head><meta charset="utf-8">${attack}<style>p { color: blue }</style></head><p>Safe</p>`)
+    assert.ok(sealed.startsWith(`<!doctype html>${policy}`), 'CSP policy stays prepended after doctype')
+    const bodyAfterPolicy = sealed.slice(`<!doctype html>${policy}`.length)
+    assert.doesNotMatch(bodyAfterPolicy, /<meta\b[^>]*http-equiv/i, attack)
+    assert.doesNotMatch(bodyAfterPolicy, /<base\b/i, attack)
+    assert.match(bodyAfterPolicy, /<meta charset="utf-8">/, 'safe non-http-equiv meta stays')
+    assert.match(bodyAfterPolicy, /<style>p \{ color: blue \}<\/style>/, 'inline styles stay')
+  }
+})
+
 test('a file is read once for every picture of it, and what it showed is kept for a while', async () => {
   const reads: string[] = []
   const read = async (path: string) => {

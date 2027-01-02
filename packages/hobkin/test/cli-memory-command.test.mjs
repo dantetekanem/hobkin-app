@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import lockfile from 'proper-lockfile';
-import { MEMORY_REQUESTS, RUN_MARKER, answerMemoryRequest, runMemoryCommand } from '../src/cli/memory-command.mjs';
+import { MEMORY_REQUESTS, RUN_MARKER, TURN_MEMORY_SCOPE, answerMemoryRequest, runMemoryCommand } from '../src/cli/memory-command.mjs';
 import { memoryHandler } from '../src/cli/memory-tools.mjs';
 import { addMemory, readMemories } from '../src/cli/memories.mjs';
 import { readMemoryUse } from '../src/cli/memory-use.mjs';
@@ -117,4 +117,32 @@ test('hobkin memory runs from the command line, takes its own flags and prints i
   await main(['memory', 'search', 'lisbon', '--kind', 'user', '--home', root], output, { env: {} });
   assert.match(output.text, /^lives-in-lisbon \(about the user\): Lives in Lisbon\n/);
   assert.doesNotMatch(output.text, /partner/);
+});
+
+test('scoped shared-only durable turn tokens refuse reading, searching, or mutating private memories', async t => {
+  const root = home(t);
+  await runningHobkin(t, root);
+
+  for (const env of [
+    { [TURN_TOKEN]: TOKEN, [TURN_MEMORY_SCOPE]: 'shared' },
+    { [TURN_TOKEN]: `shared:${TOKEN}` },
+  ]) {
+    const listed = await runMemoryCommand(root, ['list'], { env, waitMs: 3000 });
+    assert.match(listed.text, /lives-in-lisbon/);
+    assert.doesNotMatch(listed.text, /partner|Ana/);
+
+    const gotShared = await runMemoryCommand(root, ['get', 'lives-in-lisbon'], { env, waitMs: 3000 });
+    assert.match(gotShared.text, /The user lives in Lisbon\./);
+
+    const gotPrivate = await runMemoryCommand(root, ['get', 'partner-name'], { env, waitMs: 3000 });
+    assert.match(gotPrivate.text, /^No memory matches/);
+
+    const searchedPrivate = await runMemoryCommand(root, ['search', 'ana'], { env, waitMs: 3000 });
+    assert.match(searchedPrivate.text, /^No memory matches/);
+
+    await assert.rejects(
+      runMemoryCommand(root, ['add'], { env, waitMs: 3000, input: json({ name: 'untrusted-note', kind: 'user', description: 'Should not save' }) }),
+      /Nothing was saved/,
+    );
+  }
 });

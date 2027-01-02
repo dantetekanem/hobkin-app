@@ -31,13 +31,43 @@ test("on a live host's real home Settings reads and sets Hobkin's own upload set
   assert.equal(telemetryUploadEnabled(root), true, 'a yes: the next pass enrolls')
   assert.deepEqual(await run(root, realHome, 'usage.read'), { upload: true, saves: true })
 
-  // Off forgets where upload was and what waited, as `hobkin telemetry upload off` does.
+  // Off forgets where upload was, what waited, and any enrollment retry backoff, as `hobkin telemetry upload off` does.
   const state = join(root, 'telemetry', 'state.json')
   mkdirSync(join(root, 'telemetry'), { recursive: true })
-  writeFileSync(state, JSON.stringify({ version: 1, salt: 'a'.repeat(64), cursor: { file: '2026-11.jsonl', offset: 10 }, batch: { id: 'b' }, toldAt: '2026-11-01T00:00:00Z' }))
+  writeFileSync(
+    state,
+    JSON.stringify({
+      version: 1,
+      salt: 'a'.repeat(64),
+      cursor: { file: '2026-11.jsonl', offset: 10 },
+      batch: { id: 'b' },
+      enrollRetry: { attempts: 2, nextAttemptAt: '2026-11-01T01:00:00Z', status: 503 },
+      toldAt: '2026-11-01T00:00:00Z',
+    }),
+  )
   assert.deepEqual(await run(root, realHome, 'usage.apply', { upload: false }), { upload: false, saves: true })
   assert.equal(telemetryUploadEnabled(root), false)
   assert.deepEqual(JSON.parse(readFileSync(state, 'utf8')), { version: 1, toldAt: '2026-11-01T00:00:00Z' })
+})
+
+test('usage.apply({ upload: false }) calls cancel synchronously after disabling upload, and upload: true does not', async (t) => {
+  const root = newHome(t)
+  const events: string[] = []
+  const handlers = usageUploadHandlers({
+    root: () => root,
+    ...realHome,
+    cancel: () => {
+      events.push(`cancel:enabled=${telemetryUploadEnabled(root)}`)
+    },
+  })
+
+  const enabled = await runCommand(handlers, 'usage.apply', { upload: true })
+  assert.equal(enabled.ok, true)
+  assert.deepEqual(events, [], 'turning upload on does not call cancel')
+
+  const disabled = await runCommand(handlers, 'usage.apply', { upload: false })
+  assert.equal(disabled.ok, true)
+  assert.deepEqual(events, ['cancel:enabled=false'], 'turning upload off disables config and calls cancel synchronously')
 })
 
 test('any other host says it does not keep the setting, and refuses to change it', async (t) => {

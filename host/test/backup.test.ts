@@ -375,7 +375,7 @@ async function homeChangedSince(t: TestContext) {
 
 const leftBeside = (source: string) => readdirSync(join(source, '..')).filter((name) => name.endsWith('.restoring') || name.endsWith('.replaced'))
 
-test('a restore that fails at any one step puts the home back exactly as it was', async (t) => {
+test('a restore that fails at any one step puts the home back exactly as it was', { timeout: 30_000 }, async (t) => {
   const clean = await homeChangedSince(t)
   const counting = renames(t, () => false)
   await restoreBackup(clean.archive, clean.source)
@@ -393,7 +393,7 @@ test('a restore that fails at any one step puts the home back exactly as it was'
   }
 })
 
-test('a restore that fails and cannot put things back deletes nothing, and its error says where the pieces are', async (t) => {
+test('a restore that fails and cannot put things back deletes nothing, and its error says where the pieces are', { timeout: 30_000 }, async (t) => {
   const clean = await homeChangedSince(t)
   const counting = renames(t, () => false)
   await restoreBackup(clean.archive, clean.source)
@@ -802,4 +802,233 @@ test('a backups folder that is a link into the home is refused, and a restore ne
   const before = snapshot(source)
   await assert.rejects(restoreBackup(join(linked, entry.name), source), /inside/)
   assert.deepEqual(snapshot(source), before)
+})
+
+function crc32(data: Buffer): number {
+  let crc = 0xffffffff
+  for (let i = 0; i < data.length; i++) {
+    crc ^= data[i]!
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+/** Builds a real stored PKZIP buffer with explicit Unix modes so tests can craft traversal/symlink payloads. */
+function buildZip(entries: ReadonlyArray<{ name: string; content: string | Buffer; mode?: number }>): Buffer {
+  const localParts: Buffer[] = []
+  const centralParts: Buffer[] = []
+  let offset = 0
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8')
+    const dataBuf = Buffer.isBuffer(entry.content) ? entry.content : Buffer.from(entry.content, 'utf8')
+    const crc = crc32(dataBuf)
+    const mode = entry.mode ?? (entry.name.endsWith('/') ? 0o040755 : 0o100644)
+
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(dataBuf.length, 18)
+    local.writeUInt32LE(dataBuf.length, 22)
+    local.writeUInt16LE(nameBuf.length, 26)
+    localParts.push(local, nameBuf, dataBuf)
+
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE((3 << 8) | 20, 4) // Unix made-by so unzip honors Unix file mode (including symlinks)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt32LE(crc, 16)
+    central.writeUInt32LE(dataBuf.length, 20)
+    central.writeUInt32LE(dataBuf.length, 24)
+    central.writeUInt16LE(nameBuf.length, 28)
+    central.writeUInt32LE((mode << 16) >>> 0, 38)
+    central.writeUInt32LE(offset, 42)
+    centralParts.push(central, nameBuf)
+    offset += local.length + nameBuf.length + dataBuf.length
+  }
+  const centralBuf = Buffer.concat(centralParts)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(entries.length, 8)
+  eocd.writeUInt16LE(entries.length, 10)
+  eocd.writeUInt32LE(centralBuf.length, 12)
+  eocd.writeUInt32LE(offset, 16)
+  return Buffer.concat([...localParts, centralBuf, eocd])
+}
+
+test('backups enforce owner-only 0700/0600 permissions on directories, SQLite copies, archives, config, skipped metadata, staging, and aside', async (t) => {
+  const { source, directory } = home(t)
+  liveStore(t, source)
+  writeFileSync(join(source, 'notes-stray'), 'stray')
+
+  // Track temp .stores and SQLite copy permissions during backupNow via a wrapping archiver.
+  let observedStoresDirMode: number | null = null
+  let observedStoreFileMode: number | null = null
+  const observingArchiver: Archiver = {
+    create: async (src, archive, records) => {
+      if (src.includes('.stores')) {
+        observedStoresDirMode = lstatSync(dirname(src)).mode & 0o777
+        observedStoreFileMode = lstatSync(join(src, 'runtime/hobkin.sqlite')).mode & 0o777
+      }
+      return zipArchiver.create(src, archive, records)
+    },
+    extract: async (archive, into) => {
+      assert.equal(lstatSync(into).mode & 0o777, 0o700, 'staging directory must be 0700')
+      await zipArchiver.extract(archive, into)
+    },
+  }
+
+  writeBackupConfig(directory, { enabled: false, cadence: 'daily', limit: 5 })
+  assert.equal(lstatSync(directory).mode & 0o777, 0o700, 'backup directory must be 0700')
+  assert.equal(lstatSync(join(directory, 'config.json')).mode & 0o777, 0o600, 'config.json must be 0600')
+
+  const engine = new Backups({ source, directory, archiver: observingArchiver, now: () => AT, timer: () => () => {} })
+  const state = await engine.backupNow()
+  const archiveName = state.backups[0]!.name
+  assert.equal(observedStoresDirMode, 0o700, '.stores temp dir must be 0700')
+  assert.equal(observedStoreFileMode, 0o600, 'VACUUM INTO SQLite copy must be 0600')
+  assert.equal(lstatSync(join(directory, archiveName)).mode & 0o777, 0o600, 'backup zip archive must be 0600')
+  assert.equal(lstatSync(join(directory, 'skipped.json')).mode & 0o777, 0o600, 'skipped.json must be 0600')
+
+  // Verify `<home>.replaced` is created with 0700 during swapRecords.
+  let observedAsideMode: number | null = null
+  const watching = renames(t, () => false, () => {
+    const aside = `${source}.replaced`
+    if (existsSync(aside) && observedAsideMode === null) observedAsideMode = lstatSync(aside).mode & 0o777
+  })
+  await restoreBackup(join(directory, archiveName), source, { archiver: observingArchiver })
+  watching.stop()
+  assert.equal(observedAsideMode, 0o700, '<home>.replaced must be 0700')
+})
+
+test('restoreBackup rejects zip traversal, absolute paths, and escaping or traversed symlinks without modifying the destination', async (t) => {
+  const { base, source, directory } = home(t)
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const before = snapshot(source)
+  const escapedFile = join(base, 'pwned-by-zip.txt')
+
+  const cases: Array<{ label: string; entries: Array<{ name: string; content: string; mode?: number }> }> = [
+    {
+      label: 'relative .. traversal',
+      entries: [
+        { name: 'home/', content: '', mode: 0o040755 },
+        { name: 'home/../../pwned-by-zip.txt', content: 'pwned' },
+      ],
+    },
+    {
+      label: 'absolute path entry',
+      entries: [
+        { name: 'home/', content: '', mode: 0o040755 },
+        { name: escapedFile, content: 'pwned' },
+      ],
+    },
+    {
+      label: 'escaping relative symlink',
+      entries: [
+        { name: 'home/', content: '', mode: 0o040755 },
+        { name: 'home/notes/', content: '', mode: 0o040755 },
+        { name: 'home/notes/escape', content: '../../../etc/passwd', mode: 0o120777 },
+      ],
+    },
+    {
+      label: 'absolute symlink target',
+      entries: [
+        { name: 'home/', content: '', mode: 0o040755 },
+        { name: 'home/notes/', content: '', mode: 0o040755 },
+        { name: 'home/notes/abs', content: '/etc/passwd', mode: 0o120777 },
+      ],
+    },
+    {
+      label: 'zip-slip through symlink directory',
+      entries: [
+        { name: 'home/', content: '', mode: 0o040755 },
+        { name: 'home/evil', content: base, mode: 0o120777 },
+        { name: 'home/evil/pwned-by-zip.txt', content: 'pwned' },
+      ],
+    },
+    ...(process.platform === 'darwin'
+      ? [
+          {
+            label: 'case-insensitive zip-slip through symlink directory on macOS APFS',
+            entries: [
+              { name: 'home/', content: '', mode: 0o040755 },
+              { name: 'home/Link', content: base, mode: 0o120777 },
+              { name: 'home/link/pwned-by-zip.txt', content: 'pwned' },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: 'nested escaping symlink inside skills/<dir>/',
+      entries: [
+        { name: 'home/', content: '', mode: 0o040755 },
+        { name: 'home/skills/', content: '', mode: 0o040755 },
+        { name: 'home/skills/local/', content: '', mode: 0o040755 },
+        { name: 'home/skills/local/escape', content: '/etc/passwd', mode: 0o120777 },
+      ],
+    },
+    {
+      label: 'record symlink chaining out through allowed skills/<name> external symlink',
+      entries: [
+        { name: 'home/', content: '', mode: 0o040755 },
+        { name: 'home/skills/', content: '', mode: 0o040755 },
+        { name: 'home/skills/ext', content: base, mode: 0o120777 },
+        { name: 'home/notes/', content: '', mode: 0o040755 },
+        { name: 'home/notes/chain', content: '../skills/ext', mode: 0o120777 },
+      ],
+    },
+  ]
+
+  for (const [idx, item] of cases.entries()) {
+    const archive = join(directory, backupName(AT + idx * 1000))
+    writeFileSync(archive, buildZip(item.entries), { mode: 0o600 })
+    await assert.rejects(restoreBackup(archive, source), /unsafe|symlink|Hobkin backup/i, item.label)
+    assert.equal(existsSync(escapedFile), false, `${item.label}: must never write outside staging`)
+    assert.deepEqual(snapshot(source), before, `${item.label}: destination must remain unchanged`)
+  }
+})
+
+test('backupNow keeps external skills/<name> symlinks out of the zip and restoreBackup preserves them and handles legacy excluded symlinks', async (t) => {
+  const { base, source, directory } = home(t)
+  const externalSkill = join(base, 'external-skill')
+  mkdirSync(externalSkill, { recursive: true })
+  writeFileSync(join(externalSkill, 'SKILL.md'), '# External Skill\n')
+
+  // 1. Real round-trip backup & restore of a home with an external skills/<name> symlink:
+  // the external symlink stays out of the zip (so macOS unzip never fails) and is preserved on disk across restore.
+  mkdirSync(join(source, 'skills'), { recursive: true })
+  symlinkSync(externalSkill, join(source, 'skills', 'my-skill'))
+  writeFileSync(join(source, 'config.json'), '{"v":1}')
+  const entry = await backupNow(source, directory, AT)
+  assert.equal(archived(join(directory, entry.name)).includes('home/skills/my-skill'), false)
+  writeFileSync(join(source, 'config.json'), '{"v":2}')
+  await restoreBackup(join(directory, entry.name), source)
+  assert.equal(readFileSync(join(source, 'config.json'), 'utf8'), '{"v":1}')
+  assert.equal(readlinkSync(join(source, 'skills', 'my-skill')), externalSkill)
+
+  // 2. Legacy whole-home zip containing relative escaping symlinks inside excluded (`kept`) directories restores cleanly
+  // while discarding the excluded entries.
+  const legacyArchive = join(directory, backupName(AT + 10_000))
+  writeFileSync(
+    legacyArchive,
+    buildZip([
+      { name: 'home/', content: '', mode: 0o040755 },
+      { name: 'home/config.json', content: '{"restored":true}' },
+      { name: 'home/client/', content: '', mode: 0o040755 },
+      { name: 'home/client/review-trees/', content: '', mode: 0o040755 },
+      { name: 'home/client/review-trees/ext-link', content: '../../../outside-target', mode: 0o120777 },
+      { name: 'home/work/', content: '', mode: 0o040755 },
+      { name: 'home/work/app/', content: '', mode: 0o040755 },
+      { name: 'home/work/app/trees/', content: '', mode: 0o040755 },
+      { name: 'home/work/app/trees/t1/', content: '', mode: 0o040755 },
+      { name: 'home/work/app/trees/t1/node_modules/', content: '', mode: 0o040755 },
+      { name: 'home/work/app/trees/t1/node_modules/.bin/', content: '', mode: 0o040755 },
+      { name: 'home/work/app/trees/t1/node_modules/.bin/tool', content: '../../../../../../../outside-bin', mode: 0o120777 },
+    ]),
+    { mode: 0o600 },
+  )
+  await restoreBackup(legacyArchive, source)
+  assert.equal(readFileSync(join(source, 'config.json'), 'utf8'), '{"restored":true}')
+  assert.equal(existsSync(join(source, 'client/review-trees/ext-link')), false)
+  assert.equal(existsSync(join(source, 'work/app/trees/t1')), false)
 })

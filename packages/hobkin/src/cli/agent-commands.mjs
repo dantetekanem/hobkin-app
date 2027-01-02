@@ -4,6 +4,7 @@ import { resolveDataRoot } from './migration/admission.mjs';
 import { runAgentInventory } from './agent-inventory.mjs';
 import { replyControl } from './agent-reply-control.mjs';
 import { childControl } from './agent-child-control.mjs';
+import { macWorkspaceLabel } from './native-mac/agent.mjs';
 import { inspectOps, parseInspection, runInspection } from './agent-inspect.mjs';
 
 export const AGENT_COMMANDS_HELP = `  agents list [--kind main|durable|job] [--state STATE] [--json]  discover live agents
@@ -278,7 +279,7 @@ async function runNew(ctx, action, preview) {
   const subagentMachine = select(subagents, 'owned-subagent-v1');
   if (machineTarget) payload.machine = machineTarget;
   if (subagentMachine) payload.subagentMachine = subagentMachine;
-  const expectedTransfers = nativeMac ? [macHome ? 'Only your message goes to the native Mac. Gemini starts in ~/Poetry there, chooses the project and can run commands. No local project files are sent.' : 'Filtered committed source and your message to a native Mac. Gemini can run commands there. Files and evidence return for review only.'] : [...(grant === 'project' ? [transfers[0]] : []), ...(machineTarget ? [transfers[1]] : subagentMachine ? [transfers[2]] : []), ...(workspace?.testing ? [transfers[3]] : [])];
+  const expectedTransfers = nativeMac ? [macHome ? `Only your message goes to the native Mac. Gemini starts in ${macWorkspaceLabel()} there, chooses the project and can run commands. No local project files are sent.` : 'Filtered committed source and your message to a native Mac. Gemini can run commands there. Files and evidence return for review only.'] : [...(grant === 'project' ? [transfers[0]] : []), ...(machineTarget ? [transfers[1]] : subagentMachine ? [transfers[2]] : []), ...(workspace?.testing ? [transfers[3]] : [])];
   const { version, plan, executionAvailable } = launchResult(await ctx.request('/agents/new/preview', payload), 'preview');
   if (typeof executionAvailable !== 'boolean' || !digest(version) || !plan || !safeText(plan.cwd, ctx.token, 2048) || !isAbsolute(plan.cwd) || (grant === 'project') !== (typeof plan.revision === 'string' && /^[a-f0-9]{40,64}$/.test(plan.revision)) || plan.firstMessage !== (text ? 'send' : 'wait')
     || !validPlanEngine(plan.engine, engine, ctx.token) || plan.grant !== grant || !sameTarget(plan.machine, machineTarget) || !sameTarget(plan.subagentMachine, subagentMachine)

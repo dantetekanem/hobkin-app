@@ -102,7 +102,12 @@ export class HostConnection {
     this.stopped = true
     this.confirmed = null
     this.revokeUiDrive?.()
-    this.socket?.close()
+    this.revokeUiDrive = undefined
+    const socket = this.socket
+    this.socket = null
+    for (const { reject } of this.waiting.values()) reject(new CommandError('disconnected', 'Disconnected from Hobkin.', true))
+    this.waiting.clear()
+    socket?.close()
   }
 
   private current(run: number): boolean {
@@ -194,11 +199,15 @@ export class HostConnection {
     return () => { this.requestFailures.delete(listener) }
   }
 
-  /** Sends a message the host needs no answer for. False when there is no connection. */
+  /** Sends a message the host needs no answer for. False when there is no open connection. */
   send(message: ClientMessage): boolean {
-    if (!this.socket) return false
-    this.socket.send(JSON.stringify(message))
-    return true
+    if (!this.socket || (typeof this.socket.readyState === 'number' && this.socket.readyState !== 1)) return false
+    try {
+      this.socket.send(JSON.stringify(message))
+      return true
+    } catch {
+      return false
+    }
   }
 
   /** Waits for the existing result packet, but submits only through the private native bridge. Never resends. */

@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appendFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { openCheck } from '../src/cli/checks.mjs';
 import { buildContext } from '../src/cli/context.mjs';
 import {
-  answerDecision, answeredByUser, decisionRow, fileDecision, findDecision, handDecision, markShown, openDecisions, recordedDecision, runActionCommand, runDecideCommand, tickDecisionDefaults,
+  answerDecision, answeredByUser, decisionRow, fileActionItem, fileDecision, findDecision, handDecision, markShown, openDecisions, recordedDecision, runActionCommand, runDecideCommand, tickDecisionDefaults,
 } from '../src/cli/decisions.mjs';
-import { readEvents } from '../src/cli/events.mjs';
+import { writeAnswersView } from '../src/cli/decided.mjs';
+import { readEvents, recordEvent } from '../src/cli/events.mjs';
 import { inboxToTell } from '../src/cli/inbox.mjs';
 import { readStandingRules, saveStandingRule } from '../src/cli/standing-rules.mjs';
 
@@ -510,4 +511,42 @@ test('a card whose asker cannot hear the default stays open for the next tick, a
 
   assert.deepEqual(await tickDecisionDefaults(root, Date.parse(LATER)), [routine.id]);
   assert.deepEqual(openDecisions(root).map(({ id }) => id), [work.id]);
+});
+
+test('private decisions and action items preserve private:true (even when refiled) and never appear in answers.md', t => {
+  const root = home(t);
+  const privAction = fileActionItem(root, {
+    key: 'dream:priv-tax',
+    from: 'Dreaming',
+    title: 'Review private tax return',
+    detail: 'Check sensitive CRA filing details.',
+    answerTo: { kind: 'action' },
+    private: true,
+  }, 1000);
+  // Refiling under the same key without private still keeps private:true (fail-closed).
+  fileActionItem(root, {
+    key: 'dream:priv-tax',
+    from: 'Dreaming',
+    title: 'Review private tax return (updated)',
+    detail: 'Check sensitive CRA filing details again.',
+    answerTo: { kind: 'action' },
+  }, 1500);
+  assert.equal(recordedDecision(root, privAction.id)?.private, true);
+
+  answerDecision(root, privAction.id, 'done', 2000);
+  recordEvent(root, 'decision_answered', { id: privAction.id }, 2000);
+  writeAnswersView(root);
+  assert.equal(existsSync(join(root, 'runtime', 'answers.md')), false, 'answers.md must not be written for private-only answers');
+
+  const pubDecision = fileDecision(root, {
+    from: 'Routine mail',
+    question: 'Archive old newsletters?',
+    choices: yesNo,
+  }, 2500);
+  answerDecision(root, pubDecision.id, 'yes', 3000);
+  recordEvent(root, 'decision_answered', { id: pubDecision.id }, 3000);
+  writeAnswersView(root);
+  const text = readFileSync(join(root, 'runtime', 'answers.md'), 'utf8');
+  assert.match(text, /Archive old newsletters\?/);
+  assert.doesNotMatch(text, /CRA|tax return/);
 });

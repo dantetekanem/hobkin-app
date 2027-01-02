@@ -4,6 +4,7 @@ import { turnRunId } from '../hobkin-ids.mjs';
 import { chatTurnJobId } from '../pool/placement.mjs';
 import { fingerprint } from '../pool/profile-wire.mjs';
 import { UUID } from '../pool/protocol.mjs';
+import { macWorkspaceLabel } from './agent.mjs';
 import { macAt, targetOfMac } from './registry.mjs';
 
 export function macBinding(engine) {
@@ -23,7 +24,7 @@ export function macGrant(root, args, source) {
     || (home ? source !== null : !/^[a-f0-9]{40}$/.test(source?.revision))) {
     throw Error('Choose a registered native Mac and either Home or a committed Git project.');
   }
-  const scope = home ? { macHome: true, project: '~/Poetry', revision: null, relativeCwd: '.', checkout: null }
+  const scope = home ? { macHome: true, project: macWorkspaceLabel(process.env, mac.workspace), revision: null, relativeCwd: '.', checkout: null }
     : { ...source, checkout: checkout(args.cwd) };
   return { nativeMac: true, ...scope, thread: randomUUID(), binding: macBinding(args.engine), machine: targetOfMac(mac) };
 }
@@ -32,7 +33,7 @@ export function checkMacGrant(root, record) {
   const mac = macAt(root, compute.machine);
   if (!mac || !UUID.test(compute.thread) || compute.subagentMachine || compute.workspace || record.mode
     || (compute.macHome === true
-      ? compute.project !== '~/Poetry' || compute.revision !== null || compute.relativeCwd !== '.' || compute.checkout !== null
+      ? compute.project !== macWorkspaceLabel(process.env, mac.workspace) || compute.revision !== null || compute.relativeCwd !== '.' || compute.checkout !== null
       : compute.macHome !== undefined || !/^[a-f0-9]{40}$/.test(compute.revision) || compute.checkout !== checkout(cwd))
     || fingerprint(macBinding(engine)) !== fingerprint(compute.binding)
     || workspaceGrant !== fingerprint({ root, cwd, compute })) throw Error('The native Mac, project or launch approval changed. Start a new conversation.');

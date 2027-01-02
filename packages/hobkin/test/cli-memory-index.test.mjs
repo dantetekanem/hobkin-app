@@ -13,7 +13,7 @@ import { recordEvent } from '../src/cli/events.mjs';
 import { runLearningCommand } from '../src/cli/learning/commands.mjs';
 import { injectedLessons, saveState, writeLessonsView } from '../src/cli/learning/store.mjs';
 import { main } from '../src/cli/main.mjs';
-import { indexStatus, MemoryIndex } from '../src/cli/memory-index.mjs';
+import { hasCachedQmdEmbedModel, indexStatus, MemoryIndex, privateCheckIgnores } from '../src/cli/memory-index.mjs';
 import { createQuestionTool } from '../src/cli/questions.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 import { readHeld } from '../src/cli/desk-queue.mjs';
@@ -103,7 +103,7 @@ if [ "$1" = status ]; then cat "$folder/status"; fi
 }
 
 function open(t, root, options = {}) {
-  const index = new MemoryIndex({ root, ...FAST, ...options }).start();
+  const index = new MemoryIndex({ root, ...FAST, embed: true, ...options }).start();
   cleanup(t, async () => {
     const { child } = index;
     const closed = child && new Promise(resolve => child.once('close', resolve));
@@ -359,16 +359,27 @@ test('nothing starts while a pass runs, and what changed meanwhile gets the next
   }
 });
 
-test('a missing qmd is noted once and breaks nothing', async t => {
+test('a missing qmd stays silently dormant on a fresh home, and notes once only if an index was built before', async t => {
   const { root } = fixture(t);
   withoutQmd(t);
+  const freshNotes = [];
+  const dormant = open(t, root, { onNote: () => freshNotes.push(dormant.takeNote()) });
+  await pause(150);
+  assert.deepEqual(freshNotes, [], 'fresh home without qmd injects no Chat error notice');
+  assert.equal(existsSync(join(root, 'runtime/.qmd')), false, 'does not create .qmd files when qmd is missing');
+  assert.equal(existsSync(join(root, 'runtime/memory-index.json')), false, 'does not write a failure health file');
+  assert.equal(indexStatus(root), 'Index not built yet');
+  await dormant.stop();
+
+  // Once a home previously built an index, a missing qmd is noted once across restarts.
+  atomicJson(join(root, 'runtime/memory-index.json'), { files: 7, pending: 0, checkedAt: '2026-11-01T00:00:00.000Z' });
   const notes = [];
   const index = open(t, root, { onNote: () => notes.push(index.takeNote()) });
   await settled(() => notes.length === 1, 'the note');
   assert.match(notes[0].content, /qmd is not installed/);
   assert.equal(notes[0].role, 'notice');
   assert.ok(notes[0].id.startsWith('notice:'));
-  assert.match(indexStatus(root), /^Index qmd is not installed/);
+  assert.match(indexStatus(root), /qmd is not installed/);
 
   await pause(200);
   assert.equal(notes.length, 1);
@@ -378,6 +389,70 @@ test('a missing qmd is noted once and breaks nothing', async t => {
   const again = open(t, root, { onNote: () => notes.push(again.takeNote()) });
   await pause(150);
   assert.equal(notes.length, 1, 'the same problem is not told again after a restart');
+});
+
+test('private finances and health routine check memories are excluded from the shared qmd checks collection', async t => {
+  const { root } = fixture(t);
+  const qmd = fakeQmd(t);
+  mkdirSync(join(root, 'routines/daily'), { recursive: true });
+  mkdirSync(join(root, 'checks/budget-watch'), { recursive: true });
+  mkdirSync(join(root, 'checks/wellness-log'), { recursive: true });
+  mkdirSync(join(root, 'checks/news-digest'), { recursive: true });
+  const routine = (id, category) => `---\n${JSON.stringify({
+    id,
+    title: id,
+    at: '09:00',
+    timezone: 'UTC',
+    enabled: true,
+    harness: 'pi',
+    effort: 'medium',
+    cwd: root,
+    context: [],
+    category,
+  }, null, 2)}\n---\nCheck ${id}.\n`;
+  writeFileSync(join(root, 'routines/daily/budget-watch.md'), routine('budget-watch', 'finances'));
+  writeFileSync(join(root, 'routines/daily/wellness-log.md'), routine('wellness-log', 'health'));
+  writeFileSync(join(root, 'routines/daily/news-digest.md'), routine('news-digest', 'general'));
+  writeFileSync(join(root, 'checks/budget-watch/memory.md'), 'Account balance is private.\n');
+  writeFileSync(join(root, 'checks/wellness-log/memory.md'), 'Doctor visit notes.\n');
+  writeFileSync(join(root, 'checks/news-digest/memory.md'), 'Public RSS feed moved.\n');
+
+  assert.deepEqual(privateCheckIgnores(root), ['budget-watch/memory.md', 'wellness-log/memory.md']);
+  open(t, root);
+  await settled(() => qmd.ended('status') === 1, 'the first pass finish');
+  assert.deepEqual(collections(root).checks.ignore, ['budget-watch/memory.md', 'wellness-log/memory.md']);
+
+  // Editing a private check memory does not trigger re-indexing.
+  writeFileSync(join(root, 'checks/budget-watch/memory.md'), 'Updated private finance note.\n');
+  await pause(120);
+  assert.equal(qmd.started('update'), 1);
+});
+
+test('auto embed skips qmd embed when no cached embedding GGUF exists and runs it when cached locally', async t => {
+  const { base, root } = fixture(t);
+  const qmd = fakeQmd(t);
+  const cacheDir = join(base, 'empty-cache');
+  const savedXdg = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = cacheDir;
+  cleanup(t, () => {
+    if (savedXdg === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = savedXdg;
+  });
+
+  assert.equal(hasCachedQmdEmbedModel(), false);
+  const first = open(t, root, { embed: 'auto' });
+  await settled(() => qmd.ended('status') === 1, 'update and status finish without embed');
+  assert.equal(qmd.started('update'), 1);
+  assert.equal(qmd.started('embed'), 0, 'does not trigger a 330 MB download when model is not cached');
+  await first.stop();
+
+  mkdirSync(join(cacheDir, 'qmd/models'), { recursive: true });
+  writeFileSync(join(cacheDir, 'qmd/models/hf_ggml-org_embeddinggemma-300M-Q8_0.gguf'), 'cached');
+  assert.equal(hasCachedQmdEmbedModel(), true);
+  writeFileSync(join(root, 'memory.md'), '- Now with cached model\n');
+  open(t, root, { embed: 'auto' });
+  await settled(() => qmd.ended('status') === 2, 'pass with cached model finish');
+  assert.equal(qmd.started('embed'), 1, 'runs qmd embed once cached weights are present');
 });
 
 test('a failing qmd is noted once, and telling starts over once it has worked', async t => {
@@ -617,19 +692,28 @@ test('the application opens and answers while qmd hangs, and closing it ends qmd
   assert.equal(qmd.ended('update'), 0);
 });
 
-test('a missing qmd is told once, in Chat or held for the next digest, and leaves the rest working', async t => {
+test('a missing qmd stays quiet on a fresh home, and is told once when an index existed before', async t => {
   const { root } = fixture(t);
   withoutQmd(t);
+  const freshHobkin = await openHobkin(root);
+  cleanup(t, () => freshHobkin.close());
+  await pause(150);
+  const told = () => (freshHobkin.chat().match(/qmd is not installed/g) ?? []).length
+    + readHeld(root).filter(({ content }) => /qmd is not installed/.test(content)).length;
+  assert.equal(told(), 0, 'fresh home without qmd injects no unsolicited Chat error notice');
+  await freshHobkin.close();
+
+  // If an index was previously built and qmd goes missing, tell once in Chat or held digest.
+  atomicJson(join(root, 'runtime/memory-index.json'), { files: 7, pending: 0, checkedAt: '2026-11-01T00:00:00.000Z' });
   const hobkin = await openHobkin(root);
   cleanup(t, () => hobkin.close());
 
-  // A quiet line may wait for the desk's next digest (075), so it counts in Chat or held, never both and never twice.
-  const told = () => (hobkin.chat().match(/qmd is not installed/g) ?? []).length
+  const toldAfter = () => (hobkin.chat().match(/qmd is not installed/g) ?? []).length
     + readHeld(root).filter(({ content }) => /qmd is not installed/.test(content)).length;
-  await settled(() => told() > 0, 'the missing qmd to be told');
+  await settled(() => toldAfter() > 0, 'the missing qmd to be told');
   await hobkin.send('Still fine?');
   await hobkin.heard(/Reply: Still fine\?/);
-  assert.equal(told(), 1);
+  assert.equal(toldAfter(), 1);
 });
 
 test('the application keeps the index current, and closing it stops it', async t => {

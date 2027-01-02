@@ -564,7 +564,13 @@ test('actions and routines lists project non-private items cleanly and hide priv
       reports: [{ id: 'r:1', title: 'Unread report should not inflate Action Items' }],
       branches: [{ slug: 'shop', item: '1', title: 'Work branch stays in Work' }],
       yours: [{ id: 'y1', title: 'Non-decision waiting item' }],
-      proposals: [{ id: 'a1b2c3', title: 'Refactor parser?', from: 'shop', at: AT }],
+      proposals: [
+        { id: 'a1b2c3', title: 'Refactor parser?', from: 'shop', at: AT },
+        { id: 'b2c3d4', title: 'Private learning proposal', from: 'finances', at: AT, private: true },
+      ],
+      asks: [
+        { kind: 'proposal', slug: 'private-proj', from: 'Private', offeredAt: AT, private: true },
+      ],
     },
     schedules: [
       { id: 'morning-brief', title: 'Morning brief', enabled: true, cadence: 'daily', at: '08:00', category: 'communication', nextRun: { state: 'scheduled', at: AT } },

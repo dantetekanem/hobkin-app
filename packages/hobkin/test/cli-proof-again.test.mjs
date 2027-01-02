@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { startProofAgain } from '../src/cli/proof/again-command.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -108,4 +108,18 @@ test('again rechecks the exact recorded model at the current registered checkout
   assert.equal(stop.status,0,stop.stdout);
   assert.match(receipt(stop).message,/Stopped run/);
   assert.equal(JSON.parse(readFileSync(join(home,'proofs',admission.id,'result.json'),'utf8')).outcome,'stopped');
+
+  // Stale dead-PID lockfile and aged 0-byte corrupt lockfile are both reclaimed cleanly by `proof again`.
+  writeFileSync(plan, JSON.stringify({ java:'21.0.2', log, sany:{stdout:'sany-ok.out'}, tlc:{stdout:'tlc-holds.out'}, graph:{stdout:'tlc-holds.out',dot:'states.dot'} }));
+  writeFileSync(lock, JSON.stringify({ pid: 2147483646, id: '20260101-000001-dead-beef' }));
+  const afterDead = receipt(cli(home,'again',oldId));
+  assert.equal(afterDead.status, 'admitted');
+  assert.equal(existsSync(lock), false);
+
+  writeFileSync(lock, '');
+  const aged = new Date(Date.now() - 10_000);
+  utimesSync(lock, aged, aged);
+  const afterCorrupt = receipt(cli(home,'again',oldId));
+  assert.equal(afterCorrupt.status, 'admitted');
+  assert.equal(existsSync(lock), false);
 });

@@ -35,6 +35,7 @@ import { agentPlaces, readCommentable, type PlaceAsk, type ReadSide } from './co
 import { Unavailable } from '../commands.ts'
 import { LOG_LINES, pendingSteps, type Assessments } from './assessment.ts'
 import { ghText, type GhCall } from './gh.ts'
+import type { GitHubRestClient } from './github-client.ts'
 import { explicitPullHolds } from 'hobkin/src/cli/work/yolo-pulls.mjs'
 import type { MergePlan } from './landing.ts'
 import { mergeOfPull, mergeOfView, PULL_VIEW_FIELDS, sameMerge, unreadMerge, type PullMerge } from './pull-merge.ts'
@@ -101,6 +102,10 @@ const UNREAD = /^(.+) could not be read$/
 const MERGE_AGAIN_MS = 5_000
 /** How long one read of a pull request's merge may take. */
 const MERGE_READ_MS = 15_000
+/** Overall deadline when polling GitHub's asynchronous merge endpoint. */
+const MERGE_ASYNC_TIMEOUT_MS = 5 * 60_000
+/** Maximum interval between asynchronous merge status polls under exponential backoff. */
+const MERGE_POLL_MAX_MS = 15_000
 
 /** What a finished change's card says a yes does, from the Work screen (`011-work`). */
 export interface ChangeCard {
@@ -150,8 +155,10 @@ export interface ReviewsOptions {
   card: (slug: string, item: string) => ChangeCard | null
   /** gh, for a verdict on a pull request. A host given none posts nothing. */
   gh?: GhCall
-  /** Optional shared GitHub REST client (ETag cache, coalescing, concurrency cap, rate-limit circuit breaker). */
+  /** Optional shared GitHub REST client API function (ETag cache, coalescing, concurrency cap, rate-limit circuit breaker). */
   githubApi?: HostApi
+  /** Optional shared GitHub REST client exposing breaker/budget checks and rate-limit recording for non-REST `gh` calls. */
+  githubClient?: GitHubRestClient
   /** Steady-state fallback cadence for following an open PR absent from batched knownPulls. */
   followPullFallbackMs?: number
   /** The quick model, for fixing the grammar of the user's words before a pull request gets them. A host that asks no models has none. */
@@ -186,6 +193,8 @@ export interface ReviewsOptions {
   now?: () => number
   /** How long to wait between asks of GitHub for the result of an asynchronous merge. */
   mergePollMs?: number
+  /** Overall deadline in milliseconds for polling GitHub's asynchronous merge endpoint (defaults to 5 minutes). */
+  mergeAsyncTimeoutMs?: number
   /** A pull request's check runs at a commit, on GitHub or on its named code host, for what its CI says. A host given none reads none on a named host. */
   pullChecks?: (target: PullTarget, head: string, priority?: 'interactive' | 'background') => Promise<HostedChecks>
   /** Optional normalized CI provider, polled independently of review preparation. */
@@ -1292,7 +1301,7 @@ export class Reviews {
       }
       // A pull request's merge is read with it, so its review says whether it conflicts or is behind, and how its CI
       // stands, before any press; and a review made while its CI was still to come reads its checks again.
-      const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target), this.lookChecks(target, head, target, at, reason), ...(!target.host ? [this.lookViewer(at)] : [])]) : null
+      const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target, true, reason), this.lookChecks(target, head, target, at, reason), ...(!target.host ? [this.lookViewer(at)] : [])]) : null
       // Hobkin's own change whose branch has a pull request reads its CI there too, for which tests ran (spec 087).
       const linked = target.kind === 'change' ? targetOfReviewId(this.options.card(target.slug, target.item)?.pr ?? '') : null
       if (target.kind === 'change' && linked?.kind === 'pull') void this.lookChecks(target, head, linked, at, reason)
@@ -1325,10 +1334,10 @@ export class Reviews {
   }
 
   private lookViewer(at: number): Promise<void> {
-    if (!this.options.gh && !this.options.githubApi) return Promise.resolve()
+    if (!this.options.gh && !this.options.githubApi && !this.options.githubClient) return Promise.resolve()
     if (this.viewerRead) return this.viewerRead
     if (this.viewerLookedAt != null && at - this.viewerLookedAt < VIEWER_TTL_MS) return Promise.resolve()
-    const api = this.options.githubApi ?? githubApi(this.options.gh!)
+    const api = this.options.githubClient?.api ?? this.options.githubApi ?? githubApi(this.options.gh!)
     const read = api({ path: 'user', priority: 'background' })
       .then((text) => {
         const parsed = JSON.parse(text) as { login?: unknown }
@@ -1386,17 +1395,17 @@ export class Reviews {
    * Reads a pull request's merge from its code host now and keeps it, and once more shortly after when the code host
    * was still working out whether it merges, as it does right after a push. A read under way is joined.
    */
-  private lookMerge(id: string, target: PullTarget, again = true): Promise<void> {
+  private lookMerge(id: string, target: PullTarget, again = true, reason: 'interactive' | 'background' = 'interactive'): Promise<void> {
     const under = this.mergeReads.get(id)
     if (under) return under
-    const read = this.readMerge(target)
+    const read = this.readMerge(target, reason)
       .then((merge) => {
         if (!merge || this.controller.signal.aborted) return
         this.rememberMerge(id, merge)
         if (!again || merge.state !== 'unknown' || this.mergeAgain.has(id)) return
         const wake = setTimeout(() => {
           this.mergeAgain.delete(id)
-          void this.lookMerge(id, target, false)
+          void this.lookMerge(id, target, false, 'background')
         }, this.options.mergeAgainMs ?? MERGE_AGAIN_MS)
         this.mergeAgain.set(id, wake)
       })
@@ -1443,21 +1452,34 @@ export class Reviews {
    * One read of a pull request's merge: `gh pr view` on GitHub, as an explicit merge reads it; its pull and its check runs
    * on a named code host. A read that fails says why. Null on a host that may ask neither.
    */
-  private async readMerge(target: PullTarget): Promise<PullMerge | null> {
+  private async readMerge(target: PullTarget, reason: 'interactive' | 'background' = 'interactive'): Promise<PullMerge | null> {
     const at = new Date(this.now()).toISOString()
     try {
       if (target.host) {
         const api = this.apiFor(target)
         if (!api) return null
-        const pull = JSON.parse(await api({ path: `repos/${target.owner}/${target.repo}/pulls/${target.number}` })) as Parameters<typeof mergeOfPull>[0]
+        const pull = JSON.parse(await api({ path: `repos/${target.owner}/${target.repo}/pulls/${target.number}`, priority: reason })) as Parameters<typeof mergeOfPull>[0]
         const head = pull.head?.sha
-        const checks = head && this.options.pullChecks ? await this.options.pullChecks(target, head).catch(() => null) : null
+        const checks = head && this.options.pullChecks ? await this.options.pullChecks(target, head, reason).catch(() => null) : null
         return mergeOfPull(pull, checks, at)
       }
-      const { gh } = this.options
+      const { gh, githubClient } = this.options
       if (!gh) return null
+      if (githubClient) {
+        if (reason === 'background' && !githubClient.canRunBackground()) return null
+        if (githubClient.isRateLimited()) return unreadMerge('GitHub API rate limit reached.', at)
+      }
       const address = `https://github.com/${target.owner}/${target.repo}/pull/${target.number}`
-      return mergeOfView(JSON.parse(await ghText(gh, ['pr', 'view', address, '--json', PULL_VIEW_FIELDS], undefined, { timeoutMs: MERGE_READ_MS })), at)
+      const runView = () => gh(['pr', 'view', address, '--json', PULL_VIEW_FIELDS], undefined, { timeoutMs: MERGE_READ_MS })
+      const outcome = githubClient ? await githubClient.runGuarded(reason, runView) : await runView()
+      if (outcome.kind !== 'done') {
+        if (outcome.kind === 'failed') {
+          githubClient?.recordRateLimit({ stdout: outcome.stdout, stderr: outcome.stderr })
+        }
+        // Reuse ghText's exact user-facing error classification without invoking gh a second time.
+        await ghText(async () => outcome, ['pr', 'view'])
+      }
+      return mergeOfView(JSON.parse((outcome as Extract<typeof outcome, { kind: 'done' }>).stdout), at)
     } catch (error) {
       return unreadMerge(messageOf(error), at)
     }
@@ -1528,7 +1550,7 @@ export class Reviews {
     if (this.mergeOrdered(target, head)) throw new Unavailable(`Review skipped: a merge was requested at ${head.slice(0, 7)}.`)
     const pull = target.kind === 'pull' ? target : this.pullOfChange(target)?.pull
     if (pull && this.autoSelected(target)) this.observePull(target, pull, head)
-    if (target.kind === 'pull') void this.lookMerge(id, target)
+    if (target.kind === 'pull') void this.lookMerge(id, target, true, 'interactive')
     return this.prepare(id, { head, refresh: true, asked: true, changeReview, byAgent, confirmedAgain: !!exact && 'guard' in exact })
   }
 
@@ -2348,7 +2370,7 @@ export class Reviews {
   /** Where a pull request's reads and verdicts go: shared GitHub REST client (or gh) for GitHub, else its code host's API. */
   private apiFor(target: PullTarget): HostApi | null {
     if (target.host) return this.options.apiOf?.(target) ?? null
-    return this.options.githubApi ?? (this.options.gh ? githubApi(this.options.gh) : null)
+    return this.options.githubClient?.api ?? this.options.githubApi ?? (this.options.gh ? githubApi(this.options.gh) : null)
   }
 
   /** The user's words checked for grammar once, by their exact texts. Null on a host that asks no models. */
@@ -3146,28 +3168,12 @@ export class Reviews {
         const api = this.apiFor(linked)
         if (api) {
           try {
-            const pull = JSON.parse(await api({ path: `repos/${linked.owner}/${linked.repo}/pulls/${linked.number}` })) as { merged?: boolean; state?: string; head?: { sha?: string } }
+            const pull = JSON.parse(await api({ path: `repos/${linked.owner}/${linked.repo}/pulls/${linked.number}`, fresh: true })) as { merged?: boolean }
             if (pull.merged === true) return { outcome: 'merged', message: firstLine(end.said) || `Merged ${card!.pr}.` }
-          } catch { /* fall through to Work check */ }
+          } catch { /* fall through to failed report */ }
         }
       }
-      if (end.status !== 'completed' || !card) return { outcome: 'failed', why: fallbackWhy }
-      const updatedHead = await this.options.sources.change.head(target).catch(() => null)
-      if (!updatedHead) return { outcome: 'failed', why: fallbackWhy }
-      try {
-        if (card.pr) {
-          const said = (await this.options.work().workAction('mergePr', target.slug, target.item, { head: updatedHead, expectedPr: card.pr })) as { ok?: boolean; message?: unknown } | null
-          if (said?.ok !== false) return { outcome: 'merged', message: String(said?.message ?? `Merged ${card.pr}.`) }
-        } else if (this.options.merging) {
-          const nextPlan = await this.options.merging(target, { reviewed: updatedHead, current: updatedHead, pr: false })
-          if (nextPlan.merges !== 'conflicts' && !nextPlan.keepEdits) {
-            const said = (await this.options.work().workAction('merge', target.slug, target.item, { head: updatedHead, ...(nextPlan.tip ? { expectedTip: nextPlan.tip } : {}) })) as { ok?: boolean; message?: unknown } | null
-            if (said?.ok !== false) return { outcome: 'merged', message: String(said?.message ?? `Merged into ${nextPlan.into}.`) }
-          }
-        }
-      } catch (error) {
-        return { outcome: 'failed', why: `${fallbackWhy} (${messageOf(error)})` }
-      }
+      // Never blindly land a branch when the conflict-fix agent stopped without merging (tests may fail or commits may be unreviewed).
       return { outcome: 'failed', why: fallbackWhy }
     }
 
@@ -3175,47 +3181,17 @@ export class Reviews {
     const api = this.apiFor(target)
     if (!api) return { outcome: 'failed', why: fallbackWhy }
     const pullPath = `repos/${target.owner}/${target.repo}/pulls/${target.number}`
-    type PullState = { merged?: boolean; state?: string; draft?: boolean; mergeable?: boolean | null; mergeable_state?: string; head?: { sha?: string }; base?: { ref?: string } }
+    type PullState = { merged?: boolean; state?: string }
     let pull: PullState
     try {
-      pull = JSON.parse(await api({ path: pullPath })) as PullState
+      pull = JSON.parse(await api({ path: pullPath, fresh: true })) as PullState
     } catch (error) {
       return { outcome: 'failed', why: `${fallbackWhy} (${messageOf(error)})` }
     }
     if (pull.merged === true) return { outcome: 'merged', message: firstLine(end.said) || `Merged ${name} into ${base}.` }
     if (pull.state !== 'open') return { outcome: 'failed', why: `${name} is closed without merging.` }
-    if (end.status !== 'completed' || !pull.head?.sha) return { outcome: 'failed', why: fallbackWhy }
-    if (planned.merge?.asks) {
-      if (pull.mergeable === false || pull.mergeable_state === 'dirty' || pull.mergeable_state === 'behind') return { outcome: 'failed', why: fallbackWhy }
-      try {
-        await api({ method: 'POST', path: `repos/${target.owner}/${target.repo}/issues/${target.number}/comments`, body: { body: planned.merge.asks.comment } })
-        const after = planned.merge.asks.after ?? `${target.host ?? 'The host'} merges it in its own time.`
-        return { outcome: 'waiting', message: after }
-      } catch (error) {
-        return { outcome: 'failed', why: messageOf(error) }
-      }
-    }
-    if (pull.draft || pull.mergeable === false || pull.mergeable_state === 'dirty' || pull.mergeable_state === 'behind') {
-      return { outcome: 'failed', why: fallbackWhy }
-    }
-    const method = planned.merge?.method ?? 'merge'
-    const body = { sha: pull.head.sha, merge_method: method }
-    try {
-      const result = JSON.parse(await api({ method: 'PUT', path: `${pullPath}/merge`, body })) as { merged?: boolean; message?: string }
-      if (result.merged === true) return { outcome: 'merged', message: `Resolved conflicts and merged ${name} into ${base}.` }
-      return { outcome: 'failed', why: result.message ?? fallbackWhy }
-    } catch (error) {
-      if (/asynchronous merge endpoint/i.test(messageOf(error))) {
-        try {
-          const queued = await this.mergedAsync(api, target, body)
-          if (queued) return { outcome: 'waiting', message: queued }
-          return { outcome: 'merged', message: `Resolved conflicts and merged ${name} into ${base}.` }
-        } catch (asyncError) {
-          return { outcome: 'failed', why: messageOf(asyncError) }
-        }
-      }
-      return { outcome: 'failed', why: `${fallbackWhy} (${messageOf(error)})` }
-    }
+    // Never blindly PUT .../merge or post a merge comment when the conflict-fix agent finished without merging.
+    return { outcome: 'failed', why: fallbackWhy }
   }
 
   private async decide(id: string, verdict: Verdict, summary: string, confirm: string, head?: string, exact = false, selection: VerdictSelection = {}): Promise<{ message: string }> {
@@ -3414,20 +3390,56 @@ export class Reviews {
     return { message: String(receipt?.message ?? 'Done.') }
   }
 
+  private sleepAbortable(ms: number): Promise<void> {
+    if (this.controller.signal.aborted) {
+      return Promise.reject(new Error('Hobkin stopped while waiting for GitHub to finish the merge.'))
+    }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(new Error('Hobkin stopped while waiting for GitHub to finish the merge.'))
+      }
+      const timer = setTimeout(() => {
+        this.controller.signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, Math.max(0, ms))
+      this.controller.signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
   /**
    * Merges a pull request through GitHub's asynchronous merge, pinned to `sha`, and follows its result until GitHub says
-   * merged or refused, asking again after a wait that leaves the host free. Null once merged; the words of a merge that
-   * was put in a queue, which is as far as GitHub says.
+   * merged or refused, with bounded exponential backoff, an overall deadline, and host-shutdown abort observation.
+   * Null once merged; the words of a merge that was put in a queue, which is as far as GitHub says.
    */
   private async mergedAsync(api: HostApi, target: PullTarget, body: { sha: string; merge_method: MergeMethod }): Promise<string | null> {
     const path = `repos/${target.owner}/${target.repo}/pulls/${target.number}/merge-async`
+    const timeoutMs = Math.max(1, this.options.mergeAsyncTimeoutMs ?? MERGE_ASYNC_TIMEOUT_MS)
+    const basePollMs = Math.max(0, this.options.mergePollMs ?? 2000)
+    const startedWall = Date.now()
+    const startedNow = this.now()
     type Result = { status?: string; details?: { uuid?: string; message?: string } }
     let result = JSON.parse((await api({ method: 'PUT', path, body })) || '{}') as Result
     const uuid = result.details?.uuid
+    let attempt = 0
     while (result.status === 'pending') {
       if (!uuid) throw new Error('GitHub took the merge but gave no way to follow it. Look at the pull request on GitHub.')
-      await new Promise((resolve) => setTimeout(resolve, this.options.mergePollMs ?? 2000))
-      result = JSON.parse(await api({ path: `${path}/${uuid}` })) as Result
+      if (this.controller.signal.aborted) {
+        throw new Error('Hobkin stopped while waiting for GitHub to finish the merge.')
+      }
+      const elapsed = Math.max(Date.now() - startedWall, this.now() - startedNow)
+      const remaining = timeoutMs - elapsed
+      if (remaining <= 0) {
+        const windowLabel = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)}s` : `${timeoutMs}ms`
+        throw new Error(`GitHub did not finish the asynchronous merge within ${windowLabel}. Look at the pull request on GitHub.`)
+      }
+      const delay = basePollMs === 0 ? 0 : Math.min(MERGE_POLL_MAX_MS, basePollMs * 2 ** Math.min(attempt, 4))
+      await this.sleepAbortable(Math.min(delay, remaining))
+      if (this.controller.signal.aborted) {
+        throw new Error('Hobkin stopped while waiting for GitHub to finish the merge.')
+      }
+      attempt += 1
+      result = JSON.parse(await api({ path: `${path}/${uuid}`, fresh: true })) as Result
     }
     if (result.status === 'merged') return null
     if (result.status === 'enqueued') return result.details?.message ?? 'GitHub put it in its merge queue.'

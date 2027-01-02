@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { CanvasState } from '#shared/protocol/canvas.ts'
 import { frameOf, loadFresh, markLoaded, markReady, onScreen, readFrameMessage, revise, settle, startFrames } from '../src/features/canvas-panel/live-frame.ts'
-import { canSave, canvasKey, drawingOf, frameSrc, labelFor, passedKey, sandboxFor, windowCanvas, type FrameKey } from '../src/features/canvas-panel/rules.ts'
+import { canSave, canvasKey, drawingOf, frameSrc, isLocalPage, labelFor, passedKey, sandboxFor, windowCanvas, type FrameKey } from '../src/features/canvas-panel/rules.ts'
 import { hereOf, savedNote, useCanvasBoards } from '../src/features/canvas-panel/store.ts'
 
 const boards = () => useCanvasBoards.getState()
@@ -15,6 +15,24 @@ test('a page on this Mac runs with its own origin, any other page without it', (
     assert.doesNotMatch(sandboxFor(other), /allow-same-origin/, other)
   }
   assert.doesNotMatch(sandboxFor('https://example.com'), /top-navigation/)
+})
+
+test('isLocalPage and sandboxFor exclude the window own origin and Hobkin UI ports 5187/4848', () => {
+  for (const uiUrl of ['http://localhost:5187/', 'http://127.0.0.1:5187/app', 'http://localhost:4848/', 'http://127.0.0.1:4848/']) {
+    assert.equal(isLocalPage(uiUrl), false, uiUrl)
+    assert.doesNotMatch(sandboxFor(uiUrl), /allow-same-origin/, uiUrl)
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: 'http://localhost:3000' } } })
+  try {
+    assert.equal(isLocalPage('http://localhost:3000/dashboard'), false, 'same origin as host window must never get allow-same-origin')
+    assert.doesNotMatch(sandboxFor('http://localhost:3000/dashboard'), /allow-same-origin/)
+    assert.equal(isLocalPage('http://localhost:3001/preview'), true, 'distinct loopback port stays local')
+    assert.match(sandboxFor('http://localhost:3001/preview'), /allow-same-origin/)
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
 })
 
 test('the canvas is named by its title, or by its host', () => {

@@ -12,7 +12,7 @@ export function waitingPlacement(root, home, record, binding) {
     if (binding.harness !== 'pi') throw Error('Unsupported engine.');
     return null;
   }
-  // Neither an empty workspace nor the other Mac's Poetry folder has a local checkout.
+  // Neither an empty workspace nor the other Mac's workspace folder has a local checkout.
   const path = compute?.workspace?.source === 'empty' || compute?.macHome ? null : realpathSync(cwd);
   const stat = path && statSync(path);
   if (stat && !stat.isDirectory()) throw Error('Checkout unavailable.');

@@ -28,6 +28,12 @@ import { dreamPaths, readDreamSettings, readDreamState, writeDreamState } from '
 
 const DAY_MS = 86400000;
 const CLOCK = /^([01]\d|2[0-3]):([0-5]\d)$/;
+export const MAX_RECALIBRATION_ATTEMPTS = 5;
+const RECALIBRATION_BACKOFF_BASE_MS = 30000;
+const RECALIBRATION_BACKOFF_MAX_MS = 3600000;
+
+// Per-home in-flight guard so concurrent 15s ticks never spawn duplicate recalibration Hobkins.
+const deliveringRecalibration = new Set();
 
 function clockMinutes(value) {
   const match = CLOCK.exec(String(value ?? ''));
@@ -161,6 +167,7 @@ export function routeDreamProposals(root, proposals, { settings, dreamId, mode =
           recommended: proposal.recommended === 'no' ? 'drop' : 'hobkin',
           reversible: proposal.reversible !== false,
           sure: proposal.confidence ?? 'medium',
+          ...(proposal.private === true ? { private: true } : {}),
         }, now);
         if (filed.id) actionItemIds.push(filed.id);
       } catch {
@@ -211,69 +218,110 @@ export function canDeliverRecalibration(root, app, pending, { now = Date.now(), 
   return true;
 }
 
+function recordDeliveryFailure(home, pending, error, now) {
+  const attempts = (Number.isInteger(pending.deliveryAttempts) ? pending.deliveryAttempts : 0) + 1;
+  const message = String(error?.message ?? error);
+  const exhausted = attempts >= MAX_RECALIBRATION_ATTEMPTS;
+  const backoffMs = Math.min(RECALIBRATION_BACKOFF_BASE_MS * (2 ** (attempts - 1)), RECALIBRATION_BACKOFF_MAX_MS);
+  const nextDeliveryAttemptAt = exhausted ? null : new Date(now + backoffMs).toISOString();
+  const lastError = exhausted
+    ? `Recalibration delivery stopped after ${attempts} attempts: ${message}`
+    : message;
+  writeDreamState(home, {
+    pendingRecalibration: {
+      ...pending,
+      deliveryAttempts: attempts,
+      nextDeliveryAttemptAt,
+    },
+    lastError,
+  });
+  return {
+    delivered: false,
+    error: message,
+    attempts,
+    exhausted,
+    ...(nextDeliveryAttemptAt ? { nextDeliveryAttemptAt } : {}),
+  };
+}
+
 /**
  * Materializes a staged `pendingRecalibration` into a durable Hobkin (deduplicating against any open recalibration Hobkin).
+ * Uses a per-home in-flight lock, exponential backoff (`30s * 2^(attempts-1)` capped at `1h`), and a 5-attempt cap.
  */
 export async function deliverPendingRecalibration(root, app, { now = Date.now(), immediate = false } = {}) {
-  const state = readDreamState(root);
-  const pending = state.pendingRecalibration;
-  if (!pending) return { delivered: false };
-  if (!app?.hobkins) return { delivered: false, deferred: true };
-  if (!canDeliverRecalibration(root, app, pending, { now, immediate })) {
-    return { delivered: false, deferred: true };
-  }
+  const home = dreamPaths(root).home;
+  if (deliveringRecalibration.has(home)) return { delivered: false, deferred: true };
+  deliveringRecalibration.add(home);
+  try {
+    const state = readDreamState(home);
+    const pending = state.pendingRecalibration;
+    if (!pending) return { delivered: false };
+    if (!app?.hobkins) return { delivered: false, deferred: true };
 
-  const settings = readDreamSettings(root);
-  const mode = pending.mode ?? 'incremental';
-  const trigger = pending.trigger ?? (immediate ? 'manual' : 'scheduled');
-  const title = recalibrationHeading({ mode, trigger, day: pending.day });
-  const dreamBlockPayload = {
-    kind: 'recalibration',
-    label: `${title} (${pending.count} proposal${pending.count === 1 ? '' : 's'})`,
-    briefPath: pending.briefPath,
-    count: pending.count,
-    mode,
-    trigger,
-    instructions: [
-      `Read the recalibration brief at ${pending.briefPath}.`,
-      'Present a concise bottom-line summary (under 140 words) of the highest-leverage proposals and ask the user which ones they want to act on or discuss first.',
-      trigger === 'scheduled' ? 'You may refer to overnight dreaming.' : 'Do not call it "overnight" or "morning"; this was triggered directly by the user.',
-      'Do not edit routines, standing rules, or memories until the user confirms.',
-    ].join(' '),
-  };
-  const briefPrompt = `<hobkin-dream>\n${JSON.stringify(dreamBlockPayload).replaceAll('</', '<\\/')}\n</hobkin-dream>`;
-
-  // Deduplicate: if an earlier recalibration Hobkin is still open, reuse it instead of spawning a second one.
-  const existingId = state.openRecalibrationHobkinId;
-  const existing = existingId ? app.hobkins.records?.[existingId] : null;
-  if (existing && existing.state !== 'ended') {
-    try {
-      await app.hobkins.say(existing.id, { text: briefPrompt, from: { kind: 'dream' } });
-      writeDreamState(root, { pendingRecalibration: null });
-      app.requestRefresh?.();
-      return { delivered: true, reused: true, hobkinId: existing.id };
-    } catch {
-      // If reusing failed (e.g., busy or closed in race), fall through to spawn or retry next tick.
+    const attempts = Number.isInteger(pending.deliveryAttempts) ? pending.deliveryAttempts : 0;
+    if (attempts >= MAX_RECALIBRATION_ATTEMPTS) {
+      return { delivered: false, exhausted: true };
+    }
+    const nextAttemptMs = pending.nextDeliveryAttemptAt ? Date.parse(pending.nextDeliveryAttemptAt) : 0;
+    if (Number.isFinite(nextAttemptMs) && nextAttemptMs > now) {
       return { delivered: false, deferred: true };
     }
-  }
+    if (!canDeliverRecalibration(home, app, pending, { now, immediate })) {
+      return { delivered: false, deferred: true };
+    }
 
-  try {
-    const started = await app.hobkins.start({
-      title,
-      cwd: dreamPaths(root).home,
-      engine: { kind: 'tier', tier: mode === 'foundation' ? 'high' : settings.tier },
-      text: briefPrompt,
-      origin: 'dream',
-    });
-    writeDreamState(root, {
-      pendingRecalibration: null,
-      openRecalibrationHobkinId: started.id,
-    });
-    app.requestRefresh?.();
-    return { delivered: true, reused: false, hobkinId: started.id };
-  } catch (error) {
-    writeDreamState(root, { lastError: String(error?.message ?? error) });
-    return { delivered: false, error: String(error?.message ?? error) };
+    const settings = readDreamSettings(home);
+    const mode = pending.mode ?? 'incremental';
+    const trigger = pending.trigger ?? (immediate ? 'manual' : 'scheduled');
+    const title = recalibrationHeading({ mode, trigger, day: pending.day });
+    const dreamBlockPayload = {
+      kind: 'recalibration',
+      label: `${title} (${pending.count} proposal${pending.count === 1 ? '' : 's'})`,
+      briefPath: pending.briefPath,
+      count: pending.count,
+      mode,
+      trigger,
+      instructions: [
+        `Read the recalibration brief at ${pending.briefPath}.`,
+        'Present a concise bottom-line summary (under 140 words) of the highest-leverage proposals and ask the user which ones they want to act on or discuss first.',
+        trigger === 'scheduled' ? 'You may refer to overnight dreaming.' : 'Do not call it "overnight" or "morning"; this was triggered directly by the user.',
+        'Do not edit routines, standing rules, or memories until the user confirms.',
+      ].join(' '),
+    };
+    const briefPrompt = `<hobkin-dream>\n${JSON.stringify(dreamBlockPayload).replaceAll('</', '<\\/')}\n</hobkin-dream>`;
+
+    // Deduplicate: if an earlier recalibration Hobkin is still open, reuse it instead of spawning a second one.
+    const existingId = state.openRecalibrationHobkinId;
+    const existing = existingId ? app.hobkins.records?.[existingId] : null;
+    if (existing && existing.state !== 'ended') {
+      try {
+        await app.hobkins.say(existing.id, { text: briefPrompt, from: { kind: 'dream' } });
+        writeDreamState(home, { pendingRecalibration: null });
+        app.requestRefresh?.();
+        return { delivered: true, reused: true, hobkinId: existing.id };
+      } catch (error) {
+        return recordDeliveryFailure(home, pending, error, now);
+      }
+    }
+
+    try {
+      const started = await app.hobkins.start({
+        title,
+        cwd: home,
+        engine: { kind: 'tier', tier: mode === 'foundation' ? 'high' : settings.tier },
+        text: briefPrompt,
+        origin: 'dream',
+      });
+      writeDreamState(home, {
+        pendingRecalibration: null,
+        openRecalibrationHobkinId: started.id,
+      });
+      app.requestRefresh?.();
+      return { delivered: true, reused: false, hobkinId: started.id };
+    } catch (error) {
+      return recordDeliveryFailure(home, pending, error, now);
+    }
+  } finally {
+    deliveringRecalibration.delete(home);
   }
 }

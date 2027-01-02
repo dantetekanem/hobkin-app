@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterRun, askedSchedule, isExpired, scheduleForAgent, scheduledText, scheduleView, spanWords } from '../src/cli/agent-schedules.mjs';
+import { afterRun, askedSchedule, isExpired, MAX_LIFETIME_MS, MAX_WAKES, scheduleForAgent, scheduledText, scheduleView, spanWords } from '../src/cli/agent-schedules.mjs';
 import { AgentScheduleRunner } from '../src/cli/agent-schedule-runner.mjs';
+import { createAgentScheduleTool } from '../src/cli/schedule-tools.mjs';
 
 // How long, how often and how many wakes are the agent's to say (the client's _specs/056-agent-schedules, 2026-11-24).
 const NOW = Date.parse('2026-11-24T14:00:00Z');
@@ -21,42 +22,61 @@ const make = asked => {
   return schedule;
 };
 
-test('a schedule lives as long as its agent says, with no most, or with no end when it says none, and two hours when it says nothing', () => {
+test('a schedule lives 1m to 7d (2h default), refuses none or past 7d, and still tolerates legacy endless records', () => {
   const threeDays = make({ every: '1h', note: 'Look at the job.', expiresIn: '72h' });
   assert.equal(threeDays.until, iso(NOW + 3 * DAY));
   assert.equal(make({ every: '1h', note: 'Look.', expiresIn: '3d' }).until, iso(NOW + 3 * DAY), 'days are a duration too');
+  assert.equal(make({ every: '1h', note: 'Look.', expiresIn: '7d' }).until, iso(NOW + MAX_LIFETIME_MS), '7d ceiling is allowed');
   assert.equal(make({ in: '2d', note: 'Look once, in two days.', expiresIn: '3d' }).nextAt, iso(NOW + 2 * DAY), 'a first time past a day is the lifetime\'s to bound');
 
-  const endless = make({ every: '1h', note: 'Look at the job.', expiresIn: 'none' });
-  assert.deepEqual([endless.until, endless.lifetimeMs], [null, null], 'stored as no end, never a far date');
-  assert.equal(isExpired(endless, NOW + 365 * DAY), false);
-  assert.equal(scheduleView(endless).until, undefined, 'the window reads no end time');
-  assert.equal(scheduleForAgent(endless).until, undefined);
-  assert.match(scheduledText(endless, main), / It has no end: cancel it when you are done\./);
+  assert.match(ask({ every: '1h', note: 'Look at the job.', expiresIn: 'none' }).refused, /expiresIn is a duration from 1m to 7d/);
+  assert.match(ask({ every: '1h', note: 'Look at the job.', expiresIn: 'NONE' }).refused, /expiresIn is a duration from 1m to 7d/);
+  assert.match(ask({ every: '1h', note: 'Look at the job.', expiresIn: '8d' }).refused, /expiresIn is a duration from 1m to 7d/);
+  assert.match(ask({ every: '1h', note: 'Look at the job.', expiresIn: '7d1s' }).refused, /expiresIn is a duration from 1m to 7d/);
+
+  // Legacy persisted records with until: null still behave safely without crashing.
+  const legacyEndless = { ...threeDays, until: null, lifetimeMs: null };
+  assert.equal(isExpired(legacyEndless, NOW + 365 * DAY), false);
+  assert.equal(scheduleView(legacyEndless).until, undefined);
+  assert.equal(scheduleForAgent(legacyEndless).until, undefined);
+  assert.match(scheduledText(legacyEndless, main), / It has no end: cancel it when you are done\./);
 
   assert.equal(make({ every: '1h', note: 'Look.' }).until, iso(NOW + 2 * HOUR), 'a schedule an agent forgot still ends');
-  assert.match(ask({ every: '1h', note: 'Look.', expiresIn: 'forever' }).refused, /expiresIn is a duration from 1m, such as 2h or 3d, or none for no end/);
-  assert.match(ask({ every: '1h', note: 'Look.', expiresIn: '30s' }).refused, /expiresIn is a duration from 1m/);
+  assert.match(ask({ every: '1h', note: 'Look.', expiresIn: 'forever' }).refused, /expiresIn is a duration from 1m to 7d/);
+  assert.match(ask({ every: '1h', note: 'Look.', expiresIn: '30s' }).refused, /expiresIn is a duration from 1m to 7d/);
 });
 
-test('a schedule with no end runs on and on: its lifetime never ends it after a run', () => {
-  let schedule = make({ every: '1h', note: 'Look.', expiresIn: 'none' });
-  for (let at = 0; at < 30; at += 1) {
-    const fired = NOW + at * DAY;
-    schedule = afterRun(schedule, { fired }, fired + 1000).schedule;
-    if (schedule.state !== 'waiting') break;
-  }
-  assert.equal(schedule.state, 'done', 'its wakes cap still ends it, which is the agent\'s to say');
-  assert.notEqual(schedule.endedWhy, undefined);
-  assert.doesNotMatch(schedule.endedWhy, /ran out/);
-});
-
-test('a schedule repeats as often as its agent says, from one minute up with no most, so every six hours and every day work', () => {
+test('plain timed wakes and wakeOn always require at least 5m; bounded shell commands allow 1m', () => {
+  assert.equal(make({ every: '5m', note: 'Look.' }).every, 300);
   assert.equal(make({ every: '6h', note: 'Look at the job.', expiresIn: '3d' }).every, 6 * 3600);
-  assert.equal(make({ every: '1d', note: 'Look at the job.', expiresIn: 'none' }).every, 24 * 3600);
+  assert.equal(make({ every: '1d', note: 'Look at the job.', expiresIn: '7d' }).every, 24 * 3600);
   assert.equal(make({ every: '1d12h', note: 'Look.', expiresIn: '7d' }).every, 36 * 3600);
-  assert.match(ask({ every: '30s', note: 'Look.' }).refused, /every is a duration from 1m, such as 2m, 6h or 1d/, 'the one-minute least stays');
+  assert.match(ask({ every: '30s', note: 'Look.' }).refused, /every is a duration from 1m, such as 2m, 6h or 1d/);
   assert.match(ask({ every: 'daily', note: 'Look.' }).refused, /every is a duration from 1m/);
+
+  // Plain timed wakes under 5m are refused.
+  assert.match(ask({ every: '1m', note: 'Look.' }).refused, /at most every 5m/);
+  assert.match(ask({ every: '2m', note: 'Look.' }).refused, /at most every 5m/);
+  assert.match(ask({ every: '4m', note: 'Look.' }).refused, /at most every 5m/);
+
+  // Shell commands with wakeOn: 'always' under 5m are refused, even with pendingExit.
+  assert.match(ask({ command: 'gh pr checks 412', every: '1m', wakeOn: 'always', pendingExit: [8], note: 'Check.' }).refused, /at most every 5m/);
+  assert.match(ask({ command: 'gh pr checks 412', every: '2m', wakeOn: 'always', note: 'Check.' }).refused, /at most every 5m/);
+  assert.equal(make({ command: 'gh pr checks 412', every: '5m', wakeOn: 'always', note: 'Check.' }).every, 300);
+
+  // Bounded shell commands with wakeOn !== 'always' (change/failure/success/never) still allow 1m.
+  for (const wakeOn of [undefined, 'change', 'failure', 'success', 'never']) {
+    const made = make({ command: 'gh pr checks 412', every: '1m', ...(wakeOn ? { wakeOn } : {}), pendingExit: [8], note: 'Check.' });
+    assert.equal(made.every, 60, `shell watch with wakeOn=${wakeOn ?? 'default'} allows 1m`);
+  }
+
+  // Tool schema reflects the hard caps and no longer advertises "none".
+  const schema = createAgentScheduleTool(() => {}).parameters;
+  assert.equal(schema.properties.maxWakes.type, 'integer');
+  assert.match(schema.properties.maxWakes.description, /1 to 50/);
+  assert.match(schema.properties.expiresIn.description, /1m to 7d/);
+  assert.doesNotMatch(schema.properties.expiresIn.description, /no end/);
+  assert.match(schema.properties.every.description, /5m/);
 });
 
 /** A fake clock and a shell whose runs end when the test says, around Hobkin's own runner and store. */
@@ -82,11 +102,11 @@ function harness(t) {
   return { root, clock, calls, open };
 }
 
-test('after a restart an overdue daily schedule fires once, and one with no end is never ended as expired', async t => {
+test('after a restart an overdue daily schedule fires once, and one within 7d survives downtime', async t => {
   const h = harness(t);
   let runner = h.open();
   const daily = runner.make(main, '/work', { command: 'true', every: '1d', note: 'Look at the job.', expiresIn: '7d' });
-  const endless = runner.make(main, '/work', { every: '1h', note: 'Look.', expiresIn: 'none', in: '1h' });
+  const week = runner.make(main, '/work', { every: '1h', note: 'Look.', expiresIn: '7d', in: '1h' });
   runner.tick();
   h.calls.at(-1).end({ code: 0, stdout: 'ok', stderr: '', killed: false });
   await new Promise(resolve => setImmediate(resolve));
@@ -99,9 +119,9 @@ test('after a restart an overdue daily schedule fires once, and one with no end 
   h.clock.now = NOW + 3 * DAY;
   const calls = h.calls.length;
   runner = h.open();
-  const [overdue, still] = [daily, endless].map(item => runner.view().find(view => view.id === item.id));
+  const [overdue, still] = [daily, week].map(item => runner.view().find(view => view.id === item.id));
   assert.deepEqual([overdue.state, still.state], ['waiting', 'waiting'], 'neither ended while Hobkin was closed');
-  assert.equal(still.until, undefined);
+  assert.equal(still.until, iso(NOW + 7 * DAY));
 
   runner.tick();
   runner.tick();
@@ -121,7 +141,7 @@ function fired(schedule, times) {
   return current;
 }
 
-test('a schedule wakes its agent as many times as the agent says, or with no cap when it says none, and twelve when it says nothing', () => {
+test('a schedule wakes its agent up to MAX_WAKES (50), defaults to 12, and refuses none or above 50', () => {
   const plain = { every: '1h', note: 'Look at the job.', expiresIn: '3d' };
 
   const thirty = fired(make({ ...plain, maxWakes: 30 }), 40);
@@ -129,19 +149,17 @@ test('a schedule wakes its agent as many times as the agent says, or with no cap
   assert.equal(thirty.endedWhy, 'it woke its agent 30 times, its cap on wakes');
   assert.equal(scheduleForAgent(thirty).endedWhy, 'it woke you 30 times, its cap on wakes');
 
-  const uncapped = make({ ...plain, maxWakes: 'none' });
-  assert.equal(uncapped.maxWakes, null, 'stored as no cap, never a big number');
-  const after = fired(uncapped, 60);
-  assert.deepEqual([after.state, after.wakes], ['waiting', 60]);
-  assert.equal(scheduleView(after).maxWakes, undefined, 'the window reads no cap');
-  assert.match(scheduledText(uncapped, main), /Hobkin wakes you with your note, with no cap on wakes\./);
+  const fifty = fired(make({ ...plain, maxWakes: MAX_WAKES }), 60);
+  assert.deepEqual([fifty.state, fifty.wakes, fifty.maxWakes], ['done', MAX_WAKES, MAX_WAKES]);
 
   const usual = make(plain);
   assert.equal(usual.maxWakes, 12);
   assert.deepEqual([fired(usual, 20).wakes, scheduleView(usual).maxWakes], [12, 12]);
   assert.match(scheduledText(usual, main), /with your note, 12 times at most\./);
-  assert.match(ask({ ...plain, maxWakes: 0 }).refused, /maxWakes is a number of wakes from 1, or none for no cap/);
-  assert.match(ask({ ...plain, maxWakes: 'lots' }).refused, /maxWakes is a number of wakes from 1/);
+  assert.match(ask({ ...plain, maxWakes: 'none' }).refused, /maxWakes is a number of wakes from 1 to 50/);
+  assert.match(ask({ ...plain, maxWakes: MAX_WAKES + 1 }).refused, /maxWakes is a number of wakes from 1 to 50/);
+  assert.match(ask({ ...plain, maxWakes: 0 }).refused, /maxWakes is a number of wakes from 1 to 50/);
+  assert.match(ask({ ...plain, maxWakes: 'lots' }).refused, /maxWakes is a number of wakes from 1 to 50/);
 });
 
 test('a span of days reads in days, so a schedule of three days reads "3 days", not 72 hours', () => {
@@ -154,7 +172,7 @@ test('a span of days reads in days, so a schedule of three days reads "3 days", 
 });
 
 test('a schedule runs as many times as its agent caps it at, with no most, and with no cap when it says nothing', () => {
-  const plain = { every: '1m', note: 'Look at the job.', expiresIn: 'none', maxWakes: 'none' };
+  const plain = { command: 'bin/check', every: '1m', note: 'Look at the job.', expiresIn: '7d', maxWakes: 50 };
   assert.equal(make({ ...plain, maxRuns: 5000 }).maxRuns, 5000);
   assert.equal(make(plain).maxRuns, undefined, 'no cap unless it says one');
   assert.match(ask({ ...plain, maxRuns: 0 }).refused, /maxRuns is a number of runs from 1/);

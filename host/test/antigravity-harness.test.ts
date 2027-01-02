@@ -1121,3 +1121,51 @@ rl.on('line', (line) => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('runAntigravityHarness fails closed on conferenceTurn without touching warm sessions, MCP, or spawning agy', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-conf-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let keptTouched = false
+  let mcpPrepared = false
+  let spawned = false
+  const fakeKept = {
+    take: () => { keptTouched = true; return null },
+    put: () => { keptTouched = true },
+    close: () => { keptTouched = true },
+    reserveMediaCheckpoint: () => true,
+  }
+  const fakeMcp = {
+    prepare: async () => { mcpPrepared = true; return { servers: [], key: 'k', release: () => {} } },
+  }
+
+  const res = await runAntigravityHarness(
+    {
+      id: 'conf-1',
+      cwd: dir,
+      prompt: 'Debate point',
+      resume: 'agy-sess-1',
+      conferenceTurn: true,
+      sessionFile: join(dir, 'conf.jsonl'),
+    },
+    {},
+    {
+      agy: '/usr/local/bin/agy',
+      settings: { ...ANTIGRAVITY_DEFAULTS, permissions: 'all', sandbox: false },
+      title: 'Conference Agent',
+      directions: 'Conference rules only',
+      ask: async () => null,
+      durable: true,
+      kept: fakeKept as unknown as KeptAcpSessions,
+      mcp: fakeMcp as never,
+      spawnProcess: (() => {
+        spawned = true
+        throw Error('spawnProcess must not be called on conferenceTurn')
+      }) as never,
+    },
+  )
+  assert.equal(res.status, 'failed')
+  assert.match(res.error ?? '', /Conference Room|no-tools/i)
+  assert.equal(keptTouched, false, 'warm ACP pool must not be touched on conferenceTurn')
+  assert.equal(mcpPrepared, false, 'MCP bridge must not be prepared on conferenceTurn')
+  assert.equal(spawned, false, 'agy must not spawn when ACP lacks a no-tools mode')
+})

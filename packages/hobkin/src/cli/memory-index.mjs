@@ -1,15 +1,17 @@
 import { spawn } from 'node:child_process';
-import { qmdCommand } from './qmd-command.mjs';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync } from 'node:fs';
 import { glob, lstat, readFile } from 'node:fs/promises';
-import { constants, setPriority } from 'node:os';
+import { constants, homedir, setPriority } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { atomicJson } from './config.mjs';
 import { writeAnswersView } from './decided.mjs';
 import { writeLessonsView } from './learning/store.mjs';
+import { findQmd, qmdCommand } from './qmd-command.mjs';
 import { writePrivate } from './reports.mjs';
+import { autoFitCategory } from './routine-categories.mjs';
+import { loadSchedules } from './schedules.mjs';
 
 const POLL_MS = 10000;
 const QUIET_MS = 20000;
@@ -20,6 +22,7 @@ const LIMIT_MS = { update: 120000, embed: 3600000, status: 30000 };
 const MAX_OUTPUT_LENGTH = 65536;
 // qmd counts a file of spaces as empty, and one this short costs nothing to read.
 const BLANK_BELOW_BYTES = 16;
+const PRIVATE_CATEGORIES = new Set(['finances', 'health']);
 
 // Reports and check logs are left out: this is what agents and the user chose to keep.
 const KEPT = [
@@ -58,6 +61,50 @@ const readHealth = root => {
   }
 };
 
+/** Where qmd caches its local GGUF models (`$XDG_CACHE_HOME/qmd/models` or `~/.cache/qmd/models`). */
+export function qmdModelsDir(env = process.env) {
+  return env?.XDG_CACHE_HOME
+    ? join(env.XDG_CACHE_HOME, 'qmd', 'models')
+    : join(env?.HOME || homedir(), '.cache', 'qmd', 'models');
+}
+
+/** True when a local qmd embedding GGUF model is already cached on disk so `qmd embed` will not trigger a ~330 MB download. */
+export function hasCachedQmdEmbedModel(env = process.env) {
+  try {
+    return readdirSync(qmdModelsDir(env)).some(name => name.endsWith('.gguf') && /embed/i.test(name));
+  } catch {
+    return false;
+  }
+}
+
+/** Relative `checks` collection paths (`<id>/memory.md`) for private-category (`finances`/`health`) routines that must never enter the shared qmd index. */
+export function privateCheckIgnores(root) {
+  const excluded = new Set();
+  const knownIds = new Set();
+  try {
+    const { schedules } = loadSchedules(root);
+    for (const schedule of schedules) {
+      knownIds.add(schedule.id);
+      if (PRIVATE_CATEGORIES.has(schedule.category)) {
+        excluded.add(`${schedule.id}/memory.md`);
+      }
+    }
+  } catch {
+    // Missing or unreadable routines folder: fall back to check directory names below.
+  }
+  try {
+    for (const entry of readdirSync(join(root, 'checks'), { withFileTypes: true })) {
+      if (!entry.isDirectory() || knownIds.has(entry.name)) continue;
+      if (PRIVATE_CATEGORIES.has(autoFitCategory({ id: entry.name, title: '', prompt: '' }).category)) {
+        excluded.add(`${entry.name}/memory.md`);
+      }
+    }
+  } catch {
+    // No checks folder yet.
+  }
+  return [...excluded].toSorted();
+}
+
 /** The line `hobkin status` shows, from the last pass. It starts nothing, so it works without qmd. */
 export function indexStatus(root) {
   const { files, pending, problem, checkedAt } = readHealth(root);
@@ -79,19 +126,24 @@ function keepPrivate(root) {
   chmodSync(directory, 0o700);
 }
 
-function collectionsFor(root, blank) {
-  const entries = [...KEPT, ...VIEWS].map(({ name, folder, pattern, about }) => [name, {
-    path: join(root, folder),
-    pattern,
-    ...(blank[name] ? { ignore: blank[name].toSorted() } : {}),
-    context: { '/': about },
-  }]);
+function collectionsFor(root, blank, privateChecks = []) {
+  const entries = [...KEPT, ...VIEWS].map(({ name, folder, pattern, about }) => {
+    const ignored = name === 'checks'
+      ? [...new Set([...(blank[name] ?? []), ...privateChecks])].toSorted()
+      : [...new Set(blank[name] ?? [])].toSorted();
+    return [name, {
+      path: join(root, folder),
+      pattern,
+      ...(ignored.length ? { ignore: ignored } : {}),
+      context: { '/': about },
+    }];
+  });
   return Object.fromEntries(entries);
 }
 
 /** qmd rewrites this file to add its models, so a stamp says what it was written for, and a copied or moved home gets it again. */
-function writeCollections(root, blank = {}) {
-  const collections = collectionsFor(root, blank);
+function writeCollections(root, blank = {}, privateChecks = privateCheckIgnores(root)) {
+  const collections = collectionsFor(root, blank, privateChecks);
   const stamp = createHash('sha256').update(JSON.stringify(collections)).digest('hex');
   const file = join(indexDirectory(root), 'index.yml');
   if (readText(file).includes(stamp)) return;
@@ -110,10 +162,14 @@ async function isBlank(path, { size }) {
 async function readCoverage(root) {
   const seen = [];
   const smallCandidates = [];
+  const privateChecks = privateCheckIgnores(root);
+  const privateSet = new Set(privateChecks);
+  if (privateChecks.length) seen.push(`private-checks:${privateChecks.join(',')}`);
 
   for (const { name, folder, pattern } of KEPT) {
     const cwd = join(root, folder);
     for (const file of await Array.fromAsync(glob(pattern, { cwd }))) {
+      if (name === 'checks' && privateSet.has(file)) continue;
       const path = join(cwd, file);
       const stat = await lstat(path).catch(() => null);
       if (!stat?.isFile()) continue;
@@ -128,7 +184,7 @@ async function readCoverage(root) {
     if (stat) seen.push(`${file} ${stat.mtimeMs} ${stat.size}`);
   }
 
-  return { signature: seen.toSorted().join('\n'), smallCandidates };
+  return { signature: seen.toSorted().join('\n'), smallCandidates, privateChecks };
 }
 
 async function blankFiles(candidates) {
@@ -182,12 +238,17 @@ export class MemoryIndex {
   note = null;
   child = null;
 
-  constructor({ root, onNote = () => {}, pollMs = POLL_MS, quietMs = QUIET_MS, retryMs = RETRY_MS, graceMs = GRACE_MS }) {
-    Object.assign(this, { root, onNote, pollMs, quietMs, retryMs, graceMs });
+  constructor({ root, onNote = () => {}, pollMs = POLL_MS, quietMs = QUIET_MS, retryMs = RETRY_MS, graceMs = GRACE_MS, embed = 'auto' }) {
+    Object.assign(this, { root, onNote, pollMs, quietMs, retryMs, graceMs, embed });
     this.retryAt = -Infinity;
   }
 
   start() {
+    const installed = Boolean(findQmd(qmdEnvironment(this.root)));
+    const priorFiles = readHealth(this.root).files;
+    // On a clean Mac where qmd is not installed and no index was ever built, stay silently dormant.
+    if (!installed && priorFiles === undefined) return this;
+
     try {
       keepPrivate(this.root);
       writeCollections(this.root);
@@ -208,7 +269,7 @@ export class MemoryIndex {
 
     this.busy = true;
     try {
-      const { signature, smallCandidates } = await readCoverage(this.root);
+      const { signature, smallCandidates, privateChecks } = await readCoverage(this.root);
       if (signature !== this.seen) {
         this.seen = signature;
         this.changedAt = Date.now();
@@ -218,7 +279,7 @@ export class MemoryIndex {
       if (this.stopped || !quiet || signature === this.indexed || Date.now() < this.retryAt) return;
 
       const blank = await blankFiles(smallCandidates);
-      await this.pass(blank);
+      await this.pass(blank, privateChecks);
       this.indexed = signature;
     } catch (error) {
       this.fail(error.problem ?? 'its files could not be written', error.counts);
@@ -227,15 +288,18 @@ export class MemoryIndex {
     }
   }
 
-  async pass(blank) {
-    writeCollections(this.root, blank);
+  async pass(blank, privateChecks = privateCheckIgnores(this.root)) {
+    writeCollections(this.root, blank, privateChecks);
     writeLessonsView(this.root);
     writeAnswersView(this.root);
     const tool = qmdCommand(qmdEnvironment(this.root));
     await this.qmd('update', tool);
 
+    const shouldEmbed = this.embed === true || (this.embed !== false && hasCachedQmdEmbedModel(tool.env));
     // Metal can abort qmd on its way out after everything was saved, so what is left to embed decides, not how it ended.
-    const failure = await this.qmd('embed', tool).then(() => null, error => error);
+    const failure = shouldEmbed
+      ? await this.qmd('embed', tool).then(() => null, error => error)
+      : null;
     const counts = readCounts(await this.qmd('status', tool));
     if (failure && counts.pending) throw Object.assign(failure, { counts });
 

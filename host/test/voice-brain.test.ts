@@ -159,6 +159,7 @@ test('buildVoiceBrainSystemPrompt loads Hobkin & Pi AGENTS.md directions and bui
       agentDir,
       nativeBrowser: true,
       integrationToolNames: ['gmail_search', 'calendar_list'],
+      brain: { now: 'Fri, Jan 2, 2027, 09:00 AM EST' },
       context: { screen: 'agent', openAgent: 'hobkin:6020a530', openAgentTitle: 'Fix Voice Mode' },
     })
     assert.match(sys, /Standing rule: always verify before shipping/)
@@ -168,6 +169,25 @@ test('buildVoiceBrainSystemPrompt loads Hobkin & Pi AGENTS.md directions and bui
     assert.match(sys, /NEVER compress a rich multi-sentence user request/)
     assert.match(sys, /read_agent/)
     assert.match(sys, /Brief:/i)
+
+    // Volatile timestamp & active screen context MUST trail static instructions and AGENTS.md for prompt caching.
+    const staticAgentsIdx = sys.indexOf('Standing rule: always verify before shipping.')
+    const piRulesIdx = sys.indexOf('Global rule: keep responses concise and evidence-backed.')
+    const timeIdx = sys.indexOf('Current local time: Fri, Jan 2, 2027, 09:00 AM EST.')
+    const screenIdx = sys.indexOf('Screen: agent')
+    assert.ok(staticAgentsIdx > 0 && piRulesIdx > staticAgentsIdx)
+    assert.ok(timeIdx > piRulesIdx, 'Current local time must come after AGENTS.md and piDirections')
+    assert.ok(screenIdx > timeIdx, 'Screen context must come at the end of the system prompt')
+
+    const sysLater = buildVoiceBrainSystemPrompt({
+      dataRoot: root,
+      agentDir,
+      nativeBrowser: true,
+      integrationToolNames: ['gmail_search', 'calendar_list'],
+      brain: { now: 'Fri, Jan 2, 2027, 10:15 AM EST' },
+      context: { screen: 'home', openAgent: null },
+    })
+    assert.equal(sys.slice(0, timeIdx), sysLater.slice(0, timeIdx), 'static prefix before volatile tail must be byte-identical across sessions')
 
     const turn = buildVoiceBrainTurnPrompt({
       request: 'Send issue to agent',

@@ -1,13 +1,14 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { CanvasEntry } from 'hobkin/src/cli/canvas.mjs'
 import { CANVAS_CLOSED, canvasUrl, MAIN_CANVAS, type CanvasContent, type CanvasSaved, type CanvasState } from '#shared/protocol/canvas.ts'
 import { canvasRuntime, withRuntime, type CanvasRuntime } from './canvas-runtime/inject.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
+import { parseRequestUrl } from './server.ts'
 
 /** The parts of Hobkin's canvas store the host calls. The runtime's module fits; a test passes a copy over a folder. */
 export interface CanvasStore {
@@ -46,11 +47,21 @@ const DEBOUNCE_MS = 60
 const KEYED_PATH = /^\/canvas\/([0-9a-f]{32})$/
 const KEYED_PAGE_PATH = /^\/canvas-page\/([0-9a-f]{32})$/
 const KEYED_FILE_PATH = /^\/canvas-file\/([0-9a-f]{32})(?:\/(.*))?$/
-const SANDBOX = 'sandbox allow-scripts allow-forms allow-popups allow-modals'
-const INTERACTIVE_PAGE_CSP = "default-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; frame-ancestors 'none'"
-const LOCAL_HTML_CSP = "default-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'"
+const INTERACTIVE_PAGE_CSP = "sandbox allow-scripts allow-forms; default-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; worker-src 'none'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'"
+const LOCAL_HTML_CSP = "default-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; media-src 'self' data: blob:; worker-src 'none'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'"
+const LOCAL_SINGLE_HTML_CSP = "sandbox allow-scripts allow-forms; default-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; media-src 'self' data: blob:; worker-src 'none'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'"
 const LOCAL_STATIC_CSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; media-src 'self'; frame-ancestors 'none'"
 const MAX_LOCAL_FILE_BYTES = 100 * 1024 * 1024
+
+const SENSITIVE_DIR_SEGMENTS = new Set(['.hobkin', '.ssh', '.gnupg', '.aws', '.kube', 'remote-auth.v1', 'dev.hobkin.remote-voice.noindex'])
+const SENSITIVE_SEGMENT_PATTERNS: readonly RegExp[] = [
+  /^\.env(?:\..+)?$/i,
+  /\.key$/i,
+  /\.pem$/i,
+  /^(?:host|voice|remote|auth)\.json$/i,
+  /credentials/i,
+  /^remote-auth\./i,
+]
 
 function validLoopbackHost(request: IncomingMessage, fallbackPort: number): boolean {
   const host = request.headers?.host
@@ -65,6 +76,40 @@ function hasHiddenSegment(relPath: string): boolean {
 
 function resolveRealOrLiteral(path: string): string {
   try { return realpathSync(path) } catch { return path }
+}
+
+function insideRootCaseFold(rootDir: string, candidate: string): boolean {
+  const normRoot = process.platform === 'darwin' ? rootDir.toLowerCase() : rootDir
+  const normCandidate = process.platform === 'darwin' ? candidate.toLowerCase() : candidate
+  return insideRoot(normRoot, normCandidate)
+}
+
+/**
+ * Denylist of sensitive directories and secret-bearing files/ancestors that must never be served through Canvas,
+ * evaluated against the canonical resolved `realPath`.
+ */
+export function isSensitiveLocalPath(realPath: string, homeDir: string = homedir()): boolean {
+  const homes = new Set([resolveRealOrLiteral(homeDir), resolveRealOrLiteral(homedir())])
+  for (const home of homes) {
+    for (const rel of [
+      ['.hobkin'],
+      ['.ssh'],
+      ['.gnupg'],
+      ['.aws'],
+      ['.kube'],
+      ['Library', 'Keychains'],
+      ['Library', 'Application Support', 'dev.hobkin.remote-voice.noindex'],
+    ]) {
+      const blocked = resolveRealOrLiteral(join(home, ...rel))
+      if (insideRootCaseFold(blocked, realPath)) return true
+    }
+  }
+  const segments = realPath.split(sep).filter(Boolean)
+  for (const segment of segments) {
+    if (SENSITIVE_DIR_SEGMENTS.has(segment.toLowerCase())) return true
+    if (SENSITIVE_SEGMENT_PATTERNS.some((pattern) => pattern.test(segment))) return true
+  }
+  return false
 }
 
 const LOCAL_MIME: Readonly<Record<string, string>> = {
@@ -130,13 +175,30 @@ function resolveLocalInputPath(raw: string, homeDir: string): string {
   }
 }
 
+function broadUserDirs(homeDir: string, downloads?: string): Set<string> {
+  const realHome = resolveRealOrLiteral(homeDir)
+  const realDownloads = resolveRealOrLiteral(downloads ?? join(homeDir, 'Downloads'))
+  const sysTmp = tmpdir()
+  return new Set([
+    realHome,
+    realDownloads,
+    resolveRealOrLiteral(join(homeDir, 'Desktop')),
+    resolveRealOrLiteral(join(homeDir, 'Documents')),
+    '/tmp',
+    '/private/tmp',
+    resolveRealOrLiteral('/tmp'),
+    sysTmp,
+    resolveRealOrLiteral(sysTmp),
+  ])
+}
+
 function insideRoot(rootDir: string, candidate: string): boolean {
   return candidate === rootDir || candidate.startsWith(rootDir.endsWith(sep) ? rootDir : `${rootDir}${sep}`)
 }
 
-function renderDirectoryHtml(dirPath: string, key: string, relDir: string): Buffer {
+function renderDirectoryHtml(dirPath: string, key: string, relDir: string, homeDir: string): Buffer {
   const entries = readdirSync(dirPath, { withFileTypes: true })
-    .filter((entry) => !entry.name.startsWith('.'))
+    .filter((entry) => !entry.name.startsWith('.') && !isSensitiveLocalPath(resolveRealOrLiteral(join(dirPath, entry.name)), homeDir))
     .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
   const prefix = relDir ? `${relDir.replace(/\/+$/, '')}/` : ''
   const rows = entries.map((entry) => {
@@ -266,6 +328,9 @@ export class Canvases {
     this.clearInteractivePageForOwner(owner)
     const homeDir = this.options.home ?? homedir()
     const realPath = resolveLocalInputPath(rawPath, homeDir)
+    if (isSensitiveLocalPath(realPath, homeDir)) {
+      throw Error('That local path cannot be opened in Canvas.')
+    }
     const stat = statSync(realPath)
     const key = randomBytes(16).toString('hex')
     if (stat.isDirectory()) {
@@ -283,10 +348,9 @@ export class Canvases {
     const fileName = basename(realPath)
     const isHtml = /\.(?:html?|xhtml)$/i.test(fileName)
     const parentDir = dirname(realPath)
-    const realHome = resolveRealOrLiteral(homeDir)
-    const realDownloads = resolveRealOrLiteral(this.options.downloads ?? join(homeDir, 'Downloads'))
-    // Opening an HTML file directly in $HOME or ~/Downloads must not expose every sibling file there.
-    const allowSiblings = isHtml && parentDir !== realHome && parentDir !== realDownloads
+    const broadDirs = broadUserDirs(homeDir, this.options.downloads)
+    // Opening an HTML file directly in a broad user or temp folder must not expose every sibling file there.
+    const allowSiblings = isHtml && !broadDirs.has(parentDir)
     this.localFiles.set(key, {
       owner,
       kind: 'file',
@@ -400,7 +464,12 @@ export class Canvases {
    */
   serve(request: IncomingMessage, response: ServerResponse): boolean {
     if (request.method !== 'GET') return false
-    const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+    const parsedUrl = parseRequestUrl(request.url)
+    if (!parsedUrl) {
+      response.writeHead(400).end()
+      return true
+    }
+    const { pathname } = parsedUrl
     const fileMatch = KEYED_FILE_PATH.exec(pathname)
     if (fileMatch) {
       if (!validLoopbackHost(request, this.options.port())) {
@@ -418,10 +487,11 @@ export class Canvases {
       }
       if (!matched) return false
       try {
+        const homeDir = this.options.home ?? homedir()
         const decodedTail = rawTail.split('/').filter(Boolean).map(decodeURIComponent).join('/')
         let targetPath: string
         if (matched.kind === 'file' && (!decodedTail || decodedTail === matched.fileName)) {
-          targetPath = matched.filePath!
+          targetPath = realpathSync(matched.filePath!)
         } else if (matched.allowSiblings) {
           if (hasHiddenSegment(decodedTail)) return false
           const candidate = resolve(matched.rootDir, decodedTail)
@@ -433,10 +503,11 @@ export class Canvases {
         } else {
           return false
         }
+        if (isSensitiveLocalPath(targetPath, homeDir)) return false
         const stat = statSync(targetPath)
         if (stat.isDirectory()) {
           if (matched.kind !== 'dir') return false
-          const listing = renderDirectoryHtml(targetPath, fileKey, decodedTail)
+          const listing = renderDirectoryHtml(targetPath, fileKey, decodedTail, homeDir)
           response.writeHead(200, {
             'content-type': 'text/html; charset=utf-8',
             'content-length': listing.length,
@@ -453,7 +524,10 @@ export class Canvases {
         const body = readFileSync(targetPath)
         const ext = extname(targetPath).toLowerCase()
         const mime = LOCAL_MIME[ext] ?? 'application/octet-stream'
-        const csp = ext === '.html' || ext === '.htm' || ext === '.xhtml' ? LOCAL_HTML_CSP : LOCAL_STATIC_CSP
+        const isHtml = ext === '.html' || ext === '.htm' || ext === '.xhtml'
+        const broadDirs = broadUserDirs(homeDir, this.options.downloads)
+        const inBroadDir = broadDirs.has(matched.rootDir) || broadDirs.has(dirname(targetPath))
+        const csp = isHtml ? (matched.allowSiblings && !inBroadDir ? LOCAL_HTML_CSP : LOCAL_SINGLE_HTML_CSP) : LOCAL_STATIC_CSP
         response.writeHead(200, {
           'content-type': mime,
           'content-length': body.length,
@@ -497,6 +571,10 @@ export class Canvases {
     }
     const key = KEYED_PATH.exec(pathname)?.[1]
     if (!key) return false
+    if (!validLoopbackHost(request, this.options.port())) {
+      response.writeHead(403).end()
+      return true
+    }
     try {
       const root = this.options.root()
       const entries = Object.entries(this.options.store.readCanvases(root))
@@ -504,13 +582,15 @@ export class Canvases {
       if (!owner) return false
       const drawing = readFileSync(this.options.store.drawingFile(root, owner))
       const body = this.asServed(drawing)
+      const port = request.socket?.localPort ?? this.options.port()
+      const drawingCsp = `sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src http://127.0.0.1:${port}/canvas/${key}; form-action 'none'`
       response.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'content-length': body.length,
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
         'referrer-policy': 'no-referrer',
-        'content-security-policy': SANDBOX,
+        'content-security-policy': drawingCsp,
         // The drawing runs with no origin of its own, and fetches its next revision from here to change in place.
         'access-control-allow-origin': '*',
       })

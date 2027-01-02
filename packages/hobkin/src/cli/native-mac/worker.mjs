@@ -1,11 +1,15 @@
-import { lstatSync, mkdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, lstatSync, mkdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { MacAgentError, runMacAgent } from './agent.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { MacAgentError, macWorkspaceDir, runMacAgent } from './agent.mjs';
 import { collectEvidence, digest, privateDirectory, readRegular } from './evidence.mjs';
 import { collectChanges, collectOutputs, prepareSource } from './source.mjs';
 
 const limit = 192 * 1024 * 1024;
+const SLOT_MAX_BYTES = 512;
+const SLOT_CORRUPT_GRACE_MS = 15_000;
+const RECLAIM_LOCK_STALE_MS = 5_000;
 const hex = /^[0-9a-f]{64}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const create = path => mkdirSync(path, { mode: 0o700 });
@@ -14,12 +18,99 @@ function receipt(folder, turn) {
   return JSON.parse(readRegular(join(folder, `turn-${turn}`, 'receipt.json'), 96 * 1024 * 1024));
 }
 
-// The peer, never the caller, supplies both paths. Bind follow-ups to the same folders without scanning Poetry.
-function poetryIdentity(directory) {
-  const poetry = join(homedir(), 'Poetry');
-  const root = lstatSync(poetry), output = lstatSync(directory);
-  if (!root.isDirectory() || root.uid !== process.getuid() || (root.mode & 0o022) || realpathSync(poetry) !== poetry) throw Error();
-  return digest(JSON.stringify([poetry, root.dev, root.ino, directory, output.dev, output.ino]));
+function pidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means another process owns that PID; only ESRCH proves it is gone.
+    return error?.code !== 'ESRCH';
+  }
+}
+
+function writeSlotExclusive(base, slot, owner) {
+  const staging = join(base, `.agent-slot.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  save(staging, owner);
+  try {
+    linkSync(staging, slot);
+  } finally {
+    try { unlinkSync(staging); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+  }
+}
+
+function slotStatus(slot, now = Date.now()) {
+  let stat;
+  try {
+    stat = lstatSync(slot);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return 'missing';
+    throw error;
+  }
+  if (!stat.isFile() || stat.uid !== process.getuid() || realpathSync(slot) !== slot) {
+    throw new MacAgentError('busy', 'The Mac is still reserved.');
+  }
+  let raw;
+  try {
+    raw = readRegular(slot, SLOT_MAX_BYTES).toString('utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return 'missing';
+    return now - stat.mtimeMs >= SLOT_CORRUPT_GRACE_MS ? 'stale' : 'busy';
+  }
+  let parsed = null;
+  try { parsed = JSON.parse(raw); } catch { /* corrupt or legacy claim */ }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Number.isSafeInteger(parsed.pid) && parsed.pid > 0) {
+    return pidAlive(parsed.pid) ? 'busy' : 'stale';
+  }
+  return now - stat.mtimeMs >= SLOT_CORRUPT_GRACE_MS ? 'stale' : 'busy';
+}
+
+async function claimSlot(base, slot, owner) {
+  const reclaimLock = join(base, '.agent-slot.reclaim');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      writeSlotExclusive(base, slot, owner);
+      return;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+    }
+    const status = slotStatus(slot);
+    if (status === 'busy') throw new MacAgentError('busy', 'The Mac is still reserved.');
+    if (status === 'missing') continue;
+    let locked = false;
+    try {
+      mkdirSync(reclaimLock, { mode: 0o700 });
+      locked = true;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      try {
+        const lockStat = lstatSync(reclaimLock);
+        if (lockStat.isDirectory() && lockStat.uid === process.getuid() && Date.now() - lockStat.mtimeMs >= RECLAIM_LOCK_STALE_MS) {
+          rmdirSync(reclaimLock);
+        }
+      } catch { /* Another worker released or removed the lock. */ }
+      await delay(50);
+      continue;
+    }
+    try {
+      if (slotStatus(slot) === 'stale') {
+        try { unlinkSync(slot); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+      }
+    } finally {
+      if (locked) {
+        try { rmdirSync(reclaimLock); } catch { /* Already removed. */ }
+      }
+    }
+  }
+  throw new MacAgentError('busy', 'The Mac is still reserved.');
+}
+
+// The peer, never the caller, supplies both paths. Bind follow-ups to the same folders without scanning the workspace.
+function workspaceIdentity(directory) {
+  const workspace = join(homedir(), macWorkspaceDir(process.env));
+  const root = lstatSync(workspace), output = lstatSync(directory);
+  if (!root.isDirectory() || root.uid !== process.getuid() || (root.mode & 0o022) || realpathSync(workspace) !== workspace) throw Error();
+  return digest(JSON.stringify([workspace, root.dev, root.ino, directory, output.dev, output.ino]));
 }
 
 async function handle(request, signal) {
@@ -53,7 +144,7 @@ async function handle(request, signal) {
       if (sessionId) throw Error();
       create(directory);
       if (macHome) {
-        sourceId = poetryIdentity(directory);
+        sourceId = workspaceIdentity(directory);
       } else {
         source = request.source;
         if (!source || source.revision !== revision) throw Error();
@@ -70,7 +161,7 @@ async function handle(request, signal) {
       privateDirectory(directory); privateDirectory(join(directory, '.hobkin-scratch'));
       sourceId = prior.sourceId;
       if (macHome) {
-        if (poetryIdentity(directory) !== sourceId) throw Error();
+        if (workspaceIdentity(directory) !== sourceId) throw Error();
       } else {
         const saved = readRegular(baseline, limit);
         if (digest(saved) !== sourceId) throw Error();
@@ -80,13 +171,10 @@ async function handle(request, signal) {
     create(evidence);
     signal.throwIfAborted();
     phase = 'execution';
-    // SSH can die before the owned process group does. A different coordinator or a restart must
-    // not borrow that slot. Never reclaim a stale claim by age or overwrite another turn's claim.
-    const slot = join(base, '.agent-slot'), owner = thread + ':' + turn;
-    try { save(slot, owner); } catch (error) {
-      if (error.code === 'EEXIST') throw new MacAgentError('busy', 'The Mac is still reserved.');
-      throw error;
-    }
+    // Record the worker PID so a crashed or SIGKILL'd turn is reclaimed automatically while a live turn stays protected.
+    const slot = join(base, '.agent-slot');
+    const owner = JSON.stringify({ pid: process.pid, thread, turn, at: Date.now() });
+    await claimSlot(base, slot, owner);
     let result, drained = false;
     try {
       result = await runMacAgent({ directory, relativeCwd, revision, macHome, model, effort, text, sessionId, signal });
@@ -96,12 +184,18 @@ async function handle(request, signal) {
       if (!drained) throw new MacAgentError('cleanup');
       throw error;
     } finally {
-      if (drained && readRegular(slot, 80).toString() === owner) unlinkSync(slot);
+      if (drained) {
+        try {
+          if (readRegular(slot, SLOT_MAX_BYTES).toString('utf8') === owner) unlinkSync(slot);
+        } catch (error) {
+          if (error?.code !== 'ENOENT') throw error;
+        }
+      }
     }
     signal.throwIfAborted();
     phase = 'collection';
     privateDirectory(folder); privateDirectory(directory); privateDirectory(attempt);
-    if (macHome && poetryIdentity(directory) !== sourceId) throw Error();
+    if (macHome && workspaceIdentity(directory) !== sourceId) throw Error();
     const files = collectEvidence(evidence);
     renameSync(evidence, join(attempt, 'evidence'));
     const changes = macHome ? collectOutputs(directory) : await collectChanges(directory, source);

@@ -21,11 +21,21 @@ import { findGh, spawnGh } from './review/gh.ts'
 import { findClaude } from './claude-code/install.ts'
 import { addOwnGh, installGh } from './setup/gh.ts'
 import { defaultHobkinMain, defaultPiCli, ensureCliShims } from './setup/cli-shims.ts'
-import { installClaude, installCommandLineTools, installQmd } from './setup/programs.ts'
+import { CLAUDE_INSTALLER_SHA256, installClaude, installCommandLineTools, installQmd } from './setup/programs.ts'
 import { ProgramSignIns } from './setup/sign-in.ts'
 import { ApplePush, readAppleKey } from './remote/apple-push.ts'
 import { readMacUse } from './remote/mac-use.ts'
-import { stayAwake } from 'hobkin/src/cli/stay-awake.mjs'
+import { hasAwakeWork, manageStayAwake } from 'hobkin/src/cli/stay-awake.mjs'
+
+declare module 'hobkin/src/cli/stay-awake.mjs' {
+  export function hasAwakeWork(root: string, options?: { env?: NodeJS.ProcessEnv }): boolean
+  export function manageStayAwake(options: {
+    shouldKeepAwake: () => boolean
+    platform?: NodeJS.Platform
+    pid?: number
+    pollMs?: number
+  }): { sync: () => boolean; stop: () => void; isHolding: () => boolean }
+}
 
 const isFolder = (path: string) => {
   try {
@@ -55,10 +65,21 @@ export function whyNotOrigin({ home: named, live, origin }: Pick<HostArguments, 
 }
 
 /**
- * Whether this host keeps the Mac awake while it runs. A Mac that sleeps misses its routines and pauses its durable
- * Hobkins, so the user's own Hobkin keeps it awake; a scripted host or a throwaway home never does.
+ * Whether this host should hold the Mac awake right now. A scripted host or a throwaway home never does; on the real
+ * live home, it holds the Mac awake only when explicitly requested (`HOBKIN_STAY_AWAKE=1`) or when enabled routines,
+ * live schedules, or Work mode actually need it — letting a fresh idle Mac sleep normally.
  */
-export const keepsMacAwake = (options: Pick<HostArguments, 'live'>, home: Pick<ResolvedHome, 'real'>): boolean => options.live && home.real
+export function keepsMacAwake(
+  options: Pick<HostArguments, 'live'>,
+  home: Pick<ResolvedHome, 'real'> & { root?: string },
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (!options.live || !home.real) return false
+  if (env.HOBKIN_STAY_AWAKE === '0') return false
+  if (env.HOBKIN_STAY_AWAKE === '1') return true
+  if (!home.root) return false
+  return hasAwakeWork(home.root, { env })
+}
 
 /** The host's entry. The shell starts it, reads `client/host.json` in the home for the port and the token, and stops it with a signal. */
 async function main(args: readonly string[]): Promise<void> {
@@ -135,7 +156,7 @@ async function main(args: readonly string[]): Promise<void> {
               await installGh({ root: home.root })
               return { finished: true }
             },
-            claude: () => installClaude(),
+            ...(CLAUDE_INSTALLER_SHA256 ? { claude: () => installClaude() } : {}),
             qmd: () => installQmd(),
           },
           programSignIns: new ProgramSignIns({ find: (name) => (name === 'gh' ? findGh() : findClaude()) }),
@@ -158,14 +179,17 @@ async function main(args: readonly string[]): Promise<void> {
   if (options.origin) console.log(`It also talks to the page at ${options.origin}.`)
   // The token is never printed. It is in the home, readable by the user only.
   console.log(`Hobkin host listening on 127.0.0.1:${host.port} for ${home.root} with the ${options.live ? 'live' : 'scripted'} model`)
-  // caffeinate -i -s ends with this process (-w), so a host that restarts onto newer code starts a fresh one.
-  // The display still sleeps; a closed lid on battery still sleeps the Mac.
-  if (keepsMacAwake(options, home)) stayAwake()
+  // Hold caffeinate -i -s only while this real live home has enabled routines, live schedules, or Work mode active
+  // (or HOBKIN_STAY_AWAKE=1), releasing it automatically when idle so a fresh MacBook still sleeps normally.
+  const awake = options.live && home.real
+    ? manageStayAwake({ shouldKeepAwake: () => keepsMacAwake(options, home) })
+    : null
 
   let stopping = false
   const stop = () => {
     if (stopping) return
     stopping = true
+    awake?.stop()
     void host.close().finally(() => process.exit(0))
   }
   // These stay registered for good. Hobkin's lock ends the process on a signal as soon as nobody else listens

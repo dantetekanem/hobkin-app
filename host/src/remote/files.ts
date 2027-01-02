@@ -61,12 +61,18 @@ const ANY_TYPE = { mime: 'application/octet-stream', kind: 'file' } as const
 
 const SENSITIVE_SEGMENTS = new Set([
   '.ssh', '.aws', '.gnupg', '.gpg', '.kube', '.docker', '.npmrc', '.netrc', '.pypirc',
-  '.pi', '.codex', '.gemini', '.claude', '.hobkin-backups',
+  '.pi', '.codex', '.gemini', '.claude', '.cursor', '.hobkin-backups',
   'keychains', 'cookies', 'credentials',
 ])
 
 const SENSITIVE_FILE_PATTERN =
-  /^(?:\.env(?:\..+)?|\.claude\.json|id_(?:rsa|dsa|ecdsa|ed25519).*|known_hosts|authorized_keys|remote-vault.*|remote-auth\..*|voice\.json|host\.json|.*\.pem|.*\.key|.*\.p12|.*\.pfx|.*\.kdbx|.*\.keystore|.*credentials.*\.json|.*secrets?.*\.json|.*token.*\.json|.*auth.*\.json|.*oauth.*\.json)$/i
+  /^(?:\.env(?:\..+)?|\.claude\.json|claude_desktop_config\.json|id_(?:rsa|dsa|ecdsa|ed25519).*|known_hosts|authorized_keys|remote-vault.*|remote-auth\..*|voice\.json|host\.json|.*\.pem|.*\.key|.*\.p12|.*\.pfx|.*\.kdbx|.*\.keystore|.*credentials.*\.json|.*secrets?.*\.json|.*token.*\.json|.*auth.*\.json|.*oauth.*\.json)$/i
+
+const SENSITIVE_PATH_PATTERNS: readonly RegExp[] = [
+  /(?:^|\/)\.cursor\/mcp\.json$/i,
+  /(?:^|\/)code(?:\s*-\s*insiders)?\/user\/settings\.json$/i,
+  /(?:^|\/)memories\/private(?:\/|$)/i,
+]
 
 const MAX_AUTHORIZED_ENTRIES = 2048
 const IN_FLIGHT_CHUNKS = 8
@@ -88,6 +94,8 @@ function isInside(dir: string, candidate: string): boolean {
 }
 
 function isSensitivePath(realPath: string, home: string, dataRoot: string | null = null, backupsDir: string | null = null): boolean {
+  const normalized = sep === '/' ? realPath : realPath.replaceAll(sep, '/')
+  if (SENSITIVE_PATH_PATTERNS.some((pattern) => pattern.test(normalized))) return true
   const parts = realPath.split(sep).filter(Boolean)
   const file = parts.at(-1) ?? ''
   if (SENSITIVE_FILE_PATTERN.test(file)) return true
@@ -104,17 +112,17 @@ function isSensitivePath(realPath: string, home: string, dataRoot: string | null
   const hobkinRoots = [join(home, '.hobkin'), ...(dataRoot ? [dataRoot] : [])]
   for (const hobkinDir of hobkinRoots) {
     if (isInside(hobkinDir, realPath)) {
-      // Never expose Hobkin internal config, vault, or private memory/state files.
-      const rel = realPath.slice(hobkinDir.length + 1)
-      if (!rel.startsWith(`canvas${sep}`) && !rel.startsWith(`exports${sep}`) && !rel.startsWith(`reports${sep}`)) {
+      // Never expose Hobkin internal config, vault, exports, or private memory/state files.
+      const rel = realPath.slice(hobkinDir.length + 1).toLowerCase()
+      if (!rel.startsWith(`canvas${sep}`) && !rel.startsWith(`reports${sep}`)) {
         return true
       }
     }
   }
-  const hobkinIdx = parts.indexOf('.hobkin')
+  const hobkinIdx = parts.findIndex((part) => part.toLowerCase() === '.hobkin')
   if (hobkinIdx >= 0) {
-    const next = parts[hobkinIdx + 1]
-    if (next !== 'canvas' && next !== 'exports' && next !== 'reports') return true
+    const next = parts[hobkinIdx + 1]?.toLowerCase()
+    if (next !== 'canvas' && next !== 'reports') return true
   }
   return false
 }
@@ -238,6 +246,12 @@ export class RemoteFiles {
     return this.#authorized.get(id) ?? null
   }
 
+  /** Re-checks right before streaming whether a real path is allowed to leave this Mac. */
+  isSensitive(realPath: string): boolean {
+    if (this.#isFromPhone(realPath)) return false
+    return isSensitivePath(realPath, this.#home, this.#dataRoot, this.#backupsDir)
+  }
+
   /** Authorizes one host file path if it passes all safety checks, returning its opaque descriptor or null. */
   authorizePath(rawTarget: string): AuthorizedFile | null {
     const candidate = resolveCandidatePath(rawTarget, this.#home)
@@ -252,7 +266,7 @@ export class RemoteFiles {
     if (!isItsOwn && isSensitivePath(realPath, this.#home, this.#dataRoot, this.#backupsDir)) return null
     let fd: number | null = null
     try {
-      fd = openSync(realPath, constants.O_RDONLY | constants.O_NONBLOCK)
+      fd = openSync(realPath, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
       const info = fstatSync(fd)
       if (!info.isFile() || info.size <= 0 || info.size > (isItsOwn ? MAX_UPLOAD_BYTES : this.#maxBytes)) return null
       if ((info.mode & 0o111) !== 0) return null
@@ -405,9 +419,18 @@ interface ActiveTransfer {
 type FileRead = { readonly data: Buffer } | { readonly error: 'denied' | 'not_found' | 'too_large' }
 
 /** The file as it is now, which may not be what it was when a message named it. */
-async function readAuthorized(file: AuthorizedFile): Promise<FileRead> {
+async function readAuthorized(file: AuthorizedFile, isSensitive: (realPath: string) => boolean): Promise<FileRead> {
+  let currentRealPath: string
   try {
-    const handle = await open(file.realPath, constants.O_RDONLY | constants.O_NONBLOCK)
+    currentRealPath = realpathSync(file.realPath)
+  } catch {
+    return { error: 'not_found' }
+  }
+  if (currentRealPath !== file.realPath || isSensitive(currentRealPath)) {
+    return { error: 'denied' }
+  }
+  try {
+    const handle = await open(file.realPath, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
     try {
       const info = await handle.stat()
       if (!info.isFile() || (info.mode & 0o111) !== 0) return { error: 'denied' }
@@ -418,7 +441,9 @@ async function readAuthorized(file: AuthorizedFile): Promise<FileRead> {
     } finally {
       await handle.close()
     }
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code
+    if (code === 'ELOOP' || code === 'EACCES' || code === 'EPERM') return { error: 'denied' }
     return { error: 'not_found' }
   }
 }
@@ -483,7 +508,7 @@ export class RemoteFileTransfers {
   }
 
   async #loadAndStart(transferId: string, authorized: AuthorizedFile, width: number | undefined): Promise<void> {
-    const file = await readAuthorized(authorized)
+    const file = await readAuthorized(authorized, (realPath) => this.#options.files.isSensitive(realPath))
     const copy = 'data' in file && width && authorized.kind === 'image' ? await screenCopy(file.data, width) : null
     // Whatever came of it, its place is free for the next one. It is gone already when the phone gave the file up, or left.
     if (!this.#loading.delete(transferId)) return

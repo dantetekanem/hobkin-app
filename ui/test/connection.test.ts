@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { UiDriveAction, UiDriveReceipt, UiDriveView } from '#shared/protocol/ui-drive.ts'
 import type { HostMessage, StateMessage } from '#shared/protocol/messages.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
-import { HostConnection, type ConnectionOptions, type HostAddress, type SocketLike, type WindowDrive } from '../src/lib/host/connection.ts'
+import { CommandError, HostConnection, type ConnectionOptions, type HostAddress, type SocketLike, type WindowDrive } from '../src/lib/host/connection.ts'
 import { applyHostMessage, applyLink, initialHostState, type HostState } from '../src/lib/host/state.ts'
 
 class FakeSocket implements SocketLike {
@@ -14,6 +14,7 @@ class FakeSocket implements SocketLike {
   readonly sent: string[] = []
   readonly url: string
   closed = false
+  readyState: number | undefined
 
   constructor(url: string) {
     this.url = url
@@ -543,4 +544,41 @@ test('native reload consumes only its queued live receipt; protected state, stal
    }else{assert.deepEqual(order,[]);assert.equal(results.length,0)}
   }finally{Date.now=clock;h.connection.stop()}
  }
+})
+
+test('send guards non-OPEN readyState and send errors, and stop nulls the socket and rejects pending commands', async () => {
+  const h = harness([address])
+  h.connection.start()
+  await settle()
+  const socket = h.sockets[0]!
+
+  // CONNECTING (0), CLOSING (2), CLOSED (3) must return false without invoking socket.send or throwing.
+  for (const state of [0, 2, 3]) {
+    socket.readyState = state
+    assert.equal(h.connection.send({ type: 'presence', focused: true, typing: false }), false, `readyState=${state}`)
+    await assert.rejects(
+      h.connection.command('conversation.send', { text: 'early' }),
+      (error: unknown) => error instanceof CommandError && error.code === 'disconnected',
+    )
+  }
+  assert.deepEqual(socket.sent, [])
+
+  // OPEN (1): if socket.send throws synchronously, send() catches it and returns false cleanly.
+  socket.readyState = 1
+  const realSend = socket.send.bind(socket)
+  socket.send = () => { throw new DOMException('Still in CONNECTING state', 'InvalidStateError') }
+  assert.equal(h.connection.send({ type: 'presence', focused: true, typing: false }), false)
+  socket.send = realSend
+  assert.equal(h.connection.send({ type: 'presence', focused: true, typing: false }), true)
+  assert.equal(socket.sent.length, 1)
+
+  // stop() must null the socket immediately and reject waiting commands even when close() delays onclose.
+  const waiting = h.connection.command('conversation.send', { text: 'in flight' })
+  socket.close = () => { socket.closed = true }
+  h.connection.stop()
+  assert.equal(h.connection.send({ type: 'presence', focused: false, typing: false }), false, 'socket nulled on stop')
+  await assert.rejects(
+    waiting,
+    (error: unknown) => error instanceof CommandError && error.code === 'disconnected' && error.mayHaveRun === true,
+  )
 })

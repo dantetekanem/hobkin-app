@@ -41,18 +41,63 @@ fn file_in(home: &Path) -> PathBuf {
     home.join("client").join("host.json")
 }
 
+#[cfg(unix)]
+fn current_uid() -> u32 {
+    extern "C" {
+        fn getuid() -> u32;
+    }
+    // SAFETY: POSIX `getuid()` has no preconditions and cannot fail.
+    unsafe { getuid() }
+}
+
 fn parse(text: &str) -> Option<HostFile> {
-    serde_json::from_str(text).ok()
+    let host: HostFile = serde_json::from_str(text).ok()?;
+    if host.pid == 0 || host.port == 0 || host.token.trim().is_empty() {
+        return None;
+    }
+    Some(host)
 }
 
 /// The host this home's file names, whether or not that process still runs.
+/// Refuses symlinks, files owned by another user, and zero ports/PIDs.
 pub fn read(home: &Path) -> Option<HostFile> {
-    parse(&fs::read_to_string(file_in(home)).ok()?)
+    let path = file_in(home);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 8192 {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let uid = current_uid();
+        if meta.uid() != uid {
+            return None;
+        }
+        if let Some(parent) = path.parent() {
+            let parent_meta = fs::symlink_metadata(parent).ok()?;
+            if parent_meta.file_type().is_symlink()
+                || !parent_meta.is_dir()
+                || parent_meta.uid() != uid
+            {
+                return None;
+            }
+        }
+    }
+    parse(&fs::read_to_string(&path).ok()?)
 }
 
 /// A process's parent and command, or nothing once it has gone.
 pub fn process(pid: u32) -> Option<(u32, String)> {
-    let output = Command::new("ps").args(["-o", "ppid=,command=", "-p", &pid.to_string()]).output().ok()?;
+    if pid == 0 {
+        return None;
+    }
+    let output = Command::new("/bin/ps")
+        .args(["-o", "ppid=,command=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
     parse_process(&String::from_utf8(output.stdout).ok()?)
 }
 
@@ -61,10 +106,24 @@ fn parse_process(line: &str) -> Option<(u32, String)> {
     Some((parent.parse().ok()?, command.trim().to_string()))
 }
 
-/// The host serving this home: the one its file names, while that process runs. A file left by a host that died is
-/// ignored, as the host itself ignores it when it starts (`runningHost`).
+fn is_hobkin_host_command(command: &str) -> bool {
+    let lower = command.to_ascii_lowercase();
+    lower.contains("hobkin")
+        || lower.contains("host/src/main.ts")
+        || command
+            .split_whitespace()
+            .next()
+            .and_then(|argv0| Path::new(argv0).file_name().and_then(|n| n.to_str()))
+            .is_some_and(|bin| bin.eq_ignore_ascii_case("bun"))
+}
+
+/// The host serving this home: the one its file names, while that process runs and looks like a
+/// Hobkin/Bun host process. A file left by a host that died (or whose PID was recycled by an
+/// unrelated process) is ignored, as the host itself ignores it when it starts (`runningHost`).
 pub fn running(home: &Path) -> Option<HostFile> {
-    read(home).filter(|host| process(host.pid).is_some())
+    read(home).filter(|host| {
+        process(host.pid).is_some_and(|(_, command)| is_hobkin_host_command(&command))
+    })
 }
 
 fn wait_for(home: &Path, within: Duration) -> Option<HostFile> {
@@ -108,9 +167,48 @@ mod tests {
 
     #[test]
     fn a_file_cut_short_or_missing_a_field_names_no_host() {
-        for broken in ["", "{\"pid\":4242,\"port\":51", "{\"pid\":4242,\"port\":51234}", "{\"pid\":-1,\"port\":1,\"token\":\"t\"}"] {
+        for broken in [
+            "",
+            "{\"pid\":4242,\"port\":51",
+            "{\"pid\":4242,\"port\":51234}",
+            "{\"pid\":-1,\"port\":1,\"token\":\"t\"}",
+            "{\"pid\":4242,\"port\":0,\"token\":\"t\"}",
+            "{\"pid\":0,\"port\":51234,\"token\":\"t\"}",
+            "{\"pid\":4242,\"port\":51234,\"token\":\"\"}",
+        ] {
             assert_eq!(parse(broken), None, "{broken}");
         }
+    }
+
+    #[test]
+    fn host_command_validation_requires_hobkin_main_or_bun() {
+        assert!(is_hobkin_host_command("/opt/homebrew/bin/bun host/src/main.ts --live"));
+        assert!(is_hobkin_host_command("node host/src/main.ts --live"));
+        assert!(is_hobkin_host_command("/Applications/Hobkin.app/Contents/MacOS/hobkin"));
+        assert!(!is_hobkin_host_command("/sbin/launchd"));
+        assert!(!is_hobkin_host_command("/usr/bin/python3 -m http.server"));
+        assert!(!is_hobkin_host_command("/bin/sleep 60"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_host_file_and_unrelated_pid_are_rejected() {
+        let home = std::env::temp_dir().join(format!("hobkin-host-sec-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("client")).unwrap();
+        let target = home.join("real.json");
+        let valid_json = format!("{{\"pid\":{},\"port\":51234,\"token\":\"t\"}}", std::process::id());
+        fs::write(&target, &valid_json).unwrap();
+        std::os::unix::fs::symlink(&target, file_in(&home)).unwrap();
+        assert_eq!(read(&home), None, "symlink host.json must be refused");
+
+        // Replace with a regular file pointing to PID 1 (/sbin/launchd): read succeeds, running rejects.
+        fs::remove_file(file_in(&home)).unwrap();
+        fs::write(file_in(&home), "{\"pid\":1,\"port\":51234,\"token\":\"t\"}").unwrap();
+        assert!(read(&home).is_some());
+        assert_eq!(running(&home), None, "unrelated PID 1 must not pass host check");
+
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

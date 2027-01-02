@@ -22,21 +22,159 @@ export const JS_LOCKFILES: readonly { file: string; command: readonly string[] }
   { file: 'bun.lock', command: ['bun', 'install', '--frozen-lockfile', '--ignore-scripts'] },
   { file: 'bun.lockb', command: ['bun', 'install', '--frozen-lockfile', '--ignore-scripts'] },
   { file: 'package-lock.json', command: ['npm', 'ci', '--ignore-scripts'] },
-  { file: 'pnpm-lock.yaml', command: ['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts'] },
+  { file: 'pnpm-lock.yaml', command: ['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts', '--ignore-pnpmfile', '--config.ignore-scripts=true'] },
   { file: 'yarn.lock', command: ['yarn', 'install', '--immutable'] },
 ]
 
-const SENSITIVE_INSTALL_ENV = /^(?:HOBKIN_|GH_TOKEN$|GITHUB_TOKEN$|NPM_TOKEN$|NODE_AUTH_TOKEN$|SSH_AUTH_SOCK$|AWS_ACCESS_KEY_ID$|AWS_SECRET_ACCESS_KEY$|AWS_SESSION_TOKEN$|GOOGLE_APPLICATION_CREDENTIALS$)|(?:^|_)(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|SECRET|PASSWORD|PRIVATE_KEY)$/i
+const ALLOWED_INSTALL_ENV: readonly string[] = [
+  'PATH',
+  'HOME',
+  'TMPDIR',
+  'USER',
+  'LANG',
+  'LC_ALL',
+  'TERM',
+  'CI',
+  'NO_COLOR',
+  'COREPACK_ENABLE_DOWNLOAD_PROMPT',
+  'BUN_INSTALL',
+]
 
-/** Scrubs Hobkin control tokens and host credentials before running a package manager, and disables lifecycle scripts. */
+/** Restricts package-manager environment to a minimal allowlist and disables lifecycle scripts. */
 export function installEnv(inherited: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean: NodeJS.ProcessEnv = {}
-  for (const [key, value] of Object.entries(inherited)) {
-    if (value !== undefined && !SENSITIVE_INSTALL_ENV.test(key)) clean[key] = value
+  for (const key of ALLOWED_INSTALL_ENV) {
+    const value = inherited[key]
+    if (value !== undefined) clean[key] = value
   }
   clean.npm_config_ignore_scripts = 'true'
   clean.YARN_ENABLE_SCRIPTS = 'false'
   return clean
+}
+
+const EMPTY_YAML_VALUE = /^(?:|null|~|""|''|\[\s*\])$/i
+
+/** Strips inline `# ...` comments outside quotes on a single YAML line. */
+function stripYamlComment(line: string): string {
+  let quote: '"' | "'" | null = null
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!
+    if (quote) {
+      if (ch === '\\' && quote === '"') {
+        i += 1
+        continue
+      }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") quote = ch
+    else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]!))) return line.slice(0, i)
+  }
+  return line
+}
+
+function hasUnsafeYarnrcYml(content: string): string | null {
+  const lines = content.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = stripYamlComment(lines[i]!)
+    if (!raw.trim()) continue
+    const match = /(?:^|[\s{,])['"]?(yarnPath|plugins)['"]?\s*:(.*)$/.exec(raw)
+    if (!match) continue
+    const key = match[1]!
+    // Strip trailing flow-closing braces/commas when checking emptiness.
+    const rest = match[2]!.replace(/[},]+\s*$/, '').trim()
+    if (rest && !EMPTY_YAML_VALUE.test(rest)) {
+      return `configures ${key}`
+    }
+    if (!rest) {
+      const indent = raw.length - raw.trimStart().length
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const next = stripYamlComment(lines[j]!)
+        if (!next.trim()) continue
+        const nextIndent = next.length - next.trimStart().length
+        const nextTrim = next.trimStart()
+        if (nextIndent > indent || (key === 'plugins' && nextIndent === indent && nextTrim.startsWith('-'))) {
+          return `configures ${key}`
+        }
+        break
+      }
+    }
+  }
+  return null
+}
+
+function hasUnsafeNpmrc(content: string): string | null {
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue
+    const match = /^(script-shell|onload-script|pnpmfile|global-pnpmfile)\s*=/i.exec(line)
+    if (match) return `configures ${match[1]!.toLowerCase()}`
+  }
+  return null
+}
+
+/** Directories from `join(tree, dir)` walking up to `tree` (inclusive), since package managers inherit parent configs. */
+function ancestorDirs(tree: string, dir: string): string[] {
+  const dirs: string[] = []
+  let current = dir
+  for (;;) {
+    dirs.push(current ? join(tree, current) : tree)
+    if (!current) break
+    const slash = current.lastIndexOf('/')
+    current = slash >= 0 ? current.slice(0, slash) : ''
+  }
+  return dirs
+}
+
+/**
+ * Inspects repository package-manager config files before installing and returns a human-readable refusal reason if
+ * untrusted executable hooks, custom binaries, or plugins are configured; otherwise null.
+ */
+export async function unsafeInstallConfig(tree: string, dir: string, manager: string): Promise<string | null> {
+  const dirs = ancestorDirs(tree, dir)
+  const readRegularConfig = async (filePath: string, label: string): Promise<{ text: string | null; refusal: string | null }> => {
+    const stat = await entryAt(filePath)
+    if (!stat) return { text: null, refusal: null }
+    if (stat.isSymbolicLink() || !stat.isFile()) return { text: null, refusal: `${label} is not a regular file.` }
+    try {
+      return { text: await readFile(filePath, 'utf8'), refusal: null }
+    } catch {
+      return { text: null, refusal: `${label} could not be read safely.` }
+    }
+  }
+
+  for (const folder of dirs) {
+    if (manager === 'yarn') {
+      for (const name of ['.yarnrc.yml', '.yarnrc.yaml']) {
+        const { text, refusal } = await readRegularConfig(join(folder, name), name)
+        if (refusal) return refusal
+        if (text !== null) {
+          const problem = hasUnsafeYarnrcYml(text)
+          if (problem) return `${name} ${problem}, which can execute untrusted code during install.`
+        }
+      }
+      const classic = await readRegularConfig(join(folder, '.yarnrc'), '.yarnrc')
+      if (classic.refusal) return classic.refusal
+      if (classic.text !== null) {
+        for (const rawLine of classic.text.split(/\r?\n/)) {
+          const line = rawLine.trim()
+          if (!line || line.startsWith('#')) continue
+          if (/^yarn-path(?:\s|$)/i.test(line)) {
+            return '.yarnrc configures yarn-path, which can execute untrusted code during install.'
+          }
+        }
+      }
+    }
+    if (manager === 'npm' || manager === 'pnpm' || manager === 'yarn') {
+      const npmrc = await readRegularConfig(join(folder, '.npmrc'), '.npmrc')
+      if (npmrc.refusal) return npmrc.refusal
+      if (npmrc.text !== null) {
+        const problem = hasUnsafeNpmrc(npmrc.text)
+        if (problem) return `.npmrc ${problem}, which can execute untrusted code during install.`
+      }
+    }
+  }
+  return null
 }
 
 /** How long one install may take. */
@@ -132,6 +270,13 @@ export async function readyInstalls({ repo, tree, kept, git, run = runProgram, e
       continue
     }
     const command = JS_LOCKFILES.find((lockfile) => lockfile.file === file)!.command
+    const unsafe = await unsafeInstallConfig(tree, dir, command[0]!)
+    if (unsafe) {
+      const where = dir ? ` in ${dir}` : ''
+      delete done[key]
+      tell(`The change's packages${where} were not installed: ${unsafe}`)
+      continue
+    }
     done[key] = await install({ tree, dir, file, hash, command, modules, run, env: scrubbedEnv, git })
     tell(done[key].line)
   }

@@ -583,3 +583,163 @@ test('what the host hears has merged leaves the lists at once, and GitHub is rea
   assert.deepEqual(github.state.pulls, [])
   github.close()
 })
+
+test('scheduled ticks and readSoon() stop when gh is missing or signed-out, and manual refresh() restores polling', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  for (const stoppedOutcome of [{ found: 'missing' as const }, { found: 'signed-out' as const, message: null }]) {
+    let reads = 0
+    let outcome: GitHubRead = stoppedOutcome
+    const github = new GitHub({
+      source: {
+        sample: false,
+        read: async () => {
+          reads += 1
+          return outcome
+        },
+      },
+      onChange: () => {},
+    })
+    github.start()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(reads, 1)
+    assert.equal(github.state.connection, stoppedOutcome.found)
+
+    // Scheduled interval ticks and readSoon() are no-ops while missing / signed-out.
+    t.mock.timers.tick(GITHUB_EVERY_MS * 3)
+    await new Promise((resolve) => setImmediate(resolve))
+    github.readSoon()
+    t.mock.timers.tick(10_000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(reads, 1, `${stoppedOutcome.found}: skips scheduled polls and readSoon()`)
+
+    // Manual refresh() still works and restores scheduled polling once connected.
+    outcome = { found: 'connected', login: 'octocat', lists: lists(1), note: null }
+    await github.refresh()
+    assert.equal(reads, 2)
+    assert.equal(github.state.connection, 'connected')
+
+    t.mock.timers.tick(GITHUB_EVERY_MS)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(reads, 3, `${stoppedOutcome.found}: scheduled polling resumes after manual refresh connects`)
+    github.close()
+  }
+})
+
+test('failed reads apply exponential jittered backoff honoring Retry-After, gate ticks and readSoon(), and reset on success', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  let reads = 0
+  let clock = 1_000_000
+  let rand = 1
+  let nextRead: () => GitHubRead = () => ({ found: 'failed', message: 'HTTP 429 RATE_LIMITED; Retry-After: 180' })
+  const github = new GitHub({
+    source: {
+      sample: false,
+      read: async () => {
+        reads += 1
+        return nextRead()
+      },
+    },
+    onChange: () => {},
+    now: () => clock,
+    random: () => rand,
+  })
+  github.start()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 1)
+
+  // Within Retry-After (180s), scheduled ticks and readSoon() both skip.
+  clock += 60_000
+  t.mock.timers.tick(60_000)
+  github.readSoon()
+  t.mock.timers.tick(10_000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 1, 'skips ticks and readSoon() while inside Retry-After window')
+
+  clock += 60_000
+  t.mock.timers.tick(50_000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 1, 'still backed off at 120s < 180s')
+
+  // At 180s, next scheduled tick runs and fails again (attempt 1 -> 120s * 0.5 = 60s when random=0).
+  rand = 0
+  nextRead = () => ({ found: 'failed', message: 'HTTP 502 Bad Gateway' })
+  clock += 60_000
+  t.mock.timers.tick(60_000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 2)
+
+  // Next failure (attempt 2 -> 240s * 1.0 = 240s when random=1).
+  rand = 1
+  clock += 60_000
+  t.mock.timers.tick(60_000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 3)
+
+  clock += 180_000
+  t.mock.timers.tick(180_000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 3, 'exponential backoff keeps skipping at 180s < 240s')
+
+  // Manual refresh succeeds and resets backoff back to 0.
+  nextRead = () => ({ found: 'connected', login: 'octocat', lists: lists(1), note: null })
+  await github.refresh()
+  assert.equal(reads, 4)
+
+  // Regular 60s tick runs again right away.
+  clock += 60_000
+  t.mock.timers.tick(60_000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 5)
+  github.close()
+})
+
+test('readSoon() debounces repeated triggers into a single 10s follow-up timer instead of burst waves', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let reads = 0
+  const github = new GitHub({
+    source: {
+      sample: false,
+      read: async () => {
+        reads += 1
+        return { found: 'connected', login: 'octocat', lists: lists(1), note: null }
+      },
+    },
+    onChange: () => {},
+  })
+
+  // Trigger readSoon() three times spaced 3s apart; only ONE follow-up should fire 10s after the last call.
+  github.readSoon()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 1)
+
+  t.mock.timers.tick(3_000)
+  github.readSoon()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 2)
+
+  t.mock.timers.tick(3_000)
+  github.readSoon()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 3)
+
+  // At t=10s and t=13s (when the first two old timers would have fired), nothing runs because they were replaced.
+  t.mock.timers.tick(9_000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 3, 'replaced follow-up timers do not fire early')
+
+  // At t=16s (10s after the final readSoon), exactly one follow-up runs.
+  t.mock.timers.tick(1_000)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reads, 4, 'exactly one debounced follow-up read fires')
+  github.close()
+})
+
+test('ghSource preserves Retry-After past 300-character truncation and recognizes not-logged-in output', async () => {
+  const longStderr = `HTTP 429: ${'rate limited '.repeat(40)}\nRetry-After: 240`
+  const limited = await ghSource(async () => ({ kind: 'failed', code: 1, stdout: '', stderr: longStderr })).read()
+  assert.equal(limited.found, 'failed')
+  assert.equal(limited.found === 'failed' ? limited.retryAfterMs : null, 240_000)
+
+  const signedOut = await ghSource(async () => ({ kind: 'failed', code: 1, stdout: '', stderr: 'You are not logged into any GitHub hosts.' })).read()
+  assert.deepEqual(signedOut, { found: 'signed-out', message: null })
+})

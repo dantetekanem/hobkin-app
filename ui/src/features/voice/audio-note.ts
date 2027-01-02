@@ -92,11 +92,9 @@ export function enableMicReady(target: string) {
   openStandby(target, protection)
 }
 
-/** Only resume standby after Record has been used in this conversation. A new chat has no phase. */
+/** Leaving another chat releases its standby mic. Mic Ready is strictly opt-in and never auto-opens on chat entry. */
 export function enterAudioConversation(target: string) {
-  if (!headers.has(target) || document.hidden || active || otherMicInUse()) return
-  if (standby && standby.target !== target) disableMicReady(standby.target)
-  if (useMicReady.getState().get(target) === 'inactive') enableMicReady(target)
+  if (!active && standby && standby.target !== target) disableMicReady(standby.target)
 }
 
 function openStandby(target: string, protection: SpeechProtection): Standby {
@@ -228,8 +226,9 @@ async function start(target: string, owner: symbol) {
     restorePrevious(target, previous, error instanceof Error ? error.message : 'Could not protect the microphone.')
     return
   }
-  const lease = warm ?? (headers.has(target) && useMicReady.getState().get(target) !== 'off'
-    ? openStandby(target, protection) : undefined)
+  // Standby ("Mic Ready") is strictly opt-in via explicit user toggle (`enableMicReady`), never auto-armed by Record.
+  const lease = warm
+  if (!lease && headers.has(target) && !useMicReady.getState().has(target)) setMicPhase(target, 'off')
   const page = document
   const pageWindow = page.defaultView
   const interrupted = () => { if (otherMicInUse()) finish(capture) }

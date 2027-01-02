@@ -29,12 +29,16 @@ fn ready<R: Runtime>(view: &Webview<R>) -> bool {
     state.is_current(view.label()) && state.visible.load(Ordering::Acquire)
 }
 
-/// Resolves the active `WKWebView` on the main thread (the main pane or the currently focused popup).
+/// Resolves and retains the active `WKWebView` on the main thread (the main pane or the currently
+/// focused popup) so it cannot be freed mid-operation if the popup closes synchronously.
 ///
 /// # Safety
 /// Must run on the AppKit main thread while `platform` is alive.
-unsafe fn target_wk<'a>(label: &str, platform: &tauri::webview::PlatformWebview) -> &'a AnyObject {
-    &*super::ui_delegate::active_wk_ptr(label, platform.inner().cast::<AnyObject>())
+unsafe fn target_wk(
+    label: &str,
+    platform: &tauri::webview::PlatformWebview,
+) -> Option<Retained<AnyObject>> {
+    super::ui_delegate::active_wk_ptr(label, platform.inner().cast::<AnyObject>())
 }
 
 /// Returns macOS monotonic uptime for realistic `NSEvent` timestamps.
@@ -114,9 +118,9 @@ unsafe fn describe_webkit_error(error: &NSError, ns_string_cls: &AnyClass) -> St
 
 const UNCONFIRMED: &str = "WebKit did not confirm the action. Inspect the page before retrying.";
 
-fn eval_in_world_inner<R: Runtime>(
+fn eval_in_world_inner<R: Runtime, S: AsRef<str> + Send + 'static>(
     view: &Webview<R>,
-    script: String,
+    script: S,
     page_world: bool,
     timeout: Duration,
     require_foreground: bool,
@@ -126,9 +130,9 @@ fn eval_in_world_inner<R: Runtime>(
 }
 
 /// None means the native clock expired, not an exception or a disconnected channel.
-fn eval_with_deadline<R: Runtime>(
+fn eval_with_deadline<R: Runtime, S: AsRef<str> + Send + 'static>(
     view: &Webview<R>,
-    script: String,
+    script: S,
     page_world: bool,
     timeout: Duration,
     require_foreground: bool,
@@ -146,6 +150,11 @@ fn eval_with_deadline<R: Runtime>(
         };
         let Some(world_cls) = AnyClass::get(c"WKContentWorld") else {
             let _ = tx.send(Err("WebKit WKContentWorld class unavailable.".into()));
+            return;
+        };
+        // SAFETY: with_webview runs on the main thread; retaining `wk` keeps it alive until eval finishes.
+        let Some(wk) = (unsafe { target_wk(held.label(), &platform) }) else {
+            let _ = tx.send(Err("The canvas is closed.".into()));
             return;
         };
         let completion = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
@@ -168,19 +177,19 @@ fn eval_with_deadline<R: Runtime>(
         });
         // SAFETY: with_webview runs on the main thread; WebKit copies the completion block. No IPC capability is given to the site.
         unsafe {
-            let wk = target_wk(held.label(), &platform);
             let world: *mut AnyObject = if page_world {
                 msg_send![world_cls, pageWorld]
             } else {
                 msg_send![world_cls, defaultClientWorld]
             };
             let _: () = msg_send![
-                wk,
-                evaluateJavaScript: &*NSString::from_str(&script),
+                &*wk,
+                evaluateJavaScript: &*NSString::from_str(script.as_ref()),
                 inFrame: ptr::null_mut::<AnyObject>(),
                 inContentWorld: world,
                 completionHandler: &*completion
             ];
+            drop(script);
         }
     })
     .map_err(text)?;
@@ -209,6 +218,15 @@ fn eval_in_world<R: Runtime>(
 
 pub fn interact<R: Runtime>(view: &Webview<R>, script: String) -> Result<String, String> {
     eval_in_world(view, script, false, Duration::from_secs(8))
+}
+
+/// Evaluates a sensitive client-world script (such as 1Password credential injection) whose buffer
+/// is zeroized via its `Drop` guard immediately after `evaluateJavaScript:` or on any early return.
+pub fn interact_zeroized<R: Runtime>(
+    view: &Webview<R>,
+    script: super::onepassword::ZeroizingString,
+) -> Result<String, String> {
+    eval_in_world_inner(view, script, false, Duration::from_secs(8), true)
 }
 
 /// Evaluates an interaction script inside a dedicated background or routine WKWebView's private client world.
@@ -295,10 +313,13 @@ fn snapshot_png_inner<R: Runtime>(
     let (tx, rx) = mpsc::channel();
     let held = view.clone();
     view.with_webview(move |platform| {
-        // SAFETY: with_webview executes on the main AppKit thread while `wk` is alive.
+        // SAFETY: with_webview executes on the main AppKit thread while `wk` is retained.
         unsafe {
-            let wk = target_wk(held.label(), &platform);
-            if (require_foreground && !ready(&held)) || !at_url(wk, &expected) {
+            let Some(wk) = target_wk(held.label(), &platform) else {
+                let _ = tx.send(Err("The canvas is closed.".into()));
+                return;
+            };
+            if (require_foreground && !ready(&held)) || !at_url(&wk, &expected) {
                 let _ = tx.send(Err("The canvas page changed.".into()));
                 return;
             }
@@ -306,7 +327,7 @@ fn snapshot_png_inner<R: Runtime>(
                 let cls = AnyClass::get(c"WKSnapshotConfiguration")?;
                 let cfg: Option<Retained<AnyObject>> = msg_send![cls, new];
                 let cfg = cfg?;
-                let zoom: f64 = msg_send![wk, pageZoom];
+                let zoom: f64 = msg_send![&*wk, pageZoom];
                 let scale = if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 };
                 let ns_rect = NSRect::new(
                     NSPoint::new((r.x * scale).max(0.0), (r.y * scale).max(0.0)),
@@ -330,7 +351,7 @@ fn snapshot_png_inner<R: Runtime>(
                 .map(|c| Retained::as_ptr(c) as *mut AnyObject)
                 .unwrap_or(ptr::null_mut());
             let _: () = msg_send![
-                wk,
+                &*wk,
                 takeSnapshotWithConfiguration: cfg_ptr,
                 completionHandler: &*completion
             ];
@@ -381,7 +402,11 @@ pub fn stitch_vertical_pngs<R: Runtime>(
         return Err("No screenshot tiles to stitch.".into());
     }
     if tiles.len() == 1 {
-        return Ok(tiles.into_iter().next().unwrap().1);
+        return tiles
+            .into_iter()
+            .next()
+            .map(|(_, only)| only)
+            .ok_or_else(|| "No screenshot tiles to stitch.".to_owned());
     }
     let (tx, rx) = mpsc::channel();
     view.with_webview(move |_| {
@@ -489,8 +514,11 @@ fn create_pdf_inner<R: Runtime>(
     let held = view.clone();
     view.with_webview(move |platform| {
         unsafe {
-            let wk = target_wk(held.label(), &platform);
-            if (require_foreground && !ready(&held)) || !at_url(wk, &expected) {
+            let Some(wk) = target_wk(held.label(), &platform) else {
+                let _ = tx.send(Err("The canvas is closed.".into()));
+                return;
+            };
+            if (require_foreground && !ready(&held)) || !at_url(&wk, &expected) {
                 let _ = tx.send(Err("The canvas page changed.".into()));
                 return;
             }
@@ -511,7 +539,7 @@ fn create_pdf_inner<R: Runtime>(
                 let _ = tx.send(outcome);
             });
             let _: () = msg_send![
-                wk,
+                &*wk,
                 createPDFWithConfiguration: ptr::null_mut::<AnyObject>(),
                 completionHandler: &*completion
             ];
@@ -567,11 +595,13 @@ fn page_zoom_inner<R: Runtime>(
             if require_foreground && !ready(&held) {
                 return Err("The visible canvas changed.".into());
             }
-            let wk = target_wk(held.label(), &platform);
-            let current: f64 = msg_send![wk, pageZoom];
+            let Some(wk) = target_wk(held.label(), &platform) else {
+                return Err("The canvas is closed.".into());
+            };
+            let current: f64 = msg_send![&*wk, pageZoom];
             let next = compute_zoom(current, action.as_deref(), level)?;
             if action.as_deref() != Some("status") && (action.is_some() || level.is_some()) {
-                let _: () = msg_send![wk, setPageZoom: next];
+                let _: () = msg_send![&*wk, setPageZoom: next];
             }
             Ok(next)
         })();
@@ -614,7 +644,10 @@ fn find_native_inner<R: Runtime>(
                 let _ = tx.send(Err("The visible canvas changed.".into()));
                 return;
             }
-            let wk = target_wk(held.label(), &platform);
+            let Some(wk) = target_wk(held.label(), &platform) else {
+                let _ = tx.send(Err("The canvas is closed.".into()));
+                return;
+            };
             let Some(cfg_cls) = AnyClass::get(c"WKFindConfiguration") else {
                 let _ = tx.send(Ok(false));
                 return;
@@ -636,7 +669,7 @@ fn find_native_inner<R: Runtime>(
                 let _ = tx.send(Ok(found));
             });
             let _: () = msg_send![
-                wk,
+                &*wk,
                 findString: &*NSString::from_str(&query),
                 withConfiguration: &*cfg,
                 completionHandler: &*completion
@@ -726,7 +759,7 @@ unsafe fn normalized_to_window_and_hit(
     wk: &AnyObject,
     x: f64,
     y: f64,
-) -> Result<(NSPoint, *mut AnyObject), String> {
+) -> Result<(NSPoint, Retained<AnyObject>), String> {
     let bounds: NSRect = msg_send![wk, bounds];
     let flipped: bool = msg_send![wk, isFlipped];
     let point = NSPoint::new(
@@ -736,10 +769,10 @@ unsafe fn normalized_to_window_and_hit(
     let location: NSPoint = msg_send![wk, convertPoint: point, toView: ptr::null_mut::<AnyObject>()];
     let parent: *mut AnyObject = msg_send![wk, superview];
     let local: NSPoint = msg_send![wk, convertPoint: point, toView: parent];
-    let hit: *mut AnyObject = msg_send![wk, hitTest: local];
-    if hit.is_null() {
+    let hit_ptr: *mut AnyObject = msg_send![wk, hitTest: local];
+    let Some(hit) = Retained::retain(hit_ptr) else {
         return Err("The control cannot be hit.".into());
-    }
+    };
     Ok((location, hit))
 }
 
@@ -754,7 +787,7 @@ struct MouseEventSpec {
 
 unsafe fn send_mouse(
     ns_event_cls: &AnyClass,
-    hit: *mut AnyObject,
+    hit: &AnyObject,
     spec: MouseEventSpec,
 ) -> Result<(), String> {
     let timestamp = system_uptime();
@@ -821,25 +854,30 @@ pub fn pointer<R: Runtime>(
             let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
                 return Err("AppKit NSEvent class unavailable.".into());
             };
-            let wk = target_wk(held.label(), &platform);
-            if !ready(&held) || !at_url(wk, &expected) {
+            let Some(wk) = target_wk(held.label(), &platform) else {
+                return Err("The canvas is closed.".into());
+            };
+            if !ready(&held) || !at_url(&wk, &expected) {
                 return Err("The canvas page changed.".into());
             }
-            let win: *mut AnyObject = msg_send![wk, window];
-            if win.is_null() {
+            let win_ptr: *mut AnyObject = msg_send![&*wk, window];
+            let Some(win) = Retained::retain(win_ptr) else {
                 return Err("The canvas is closed.".into());
-            }
-            let (location, hit) = normalized_to_window_and_hit(wk, x, y)?;
-            let number: isize = msg_send![win, windowNumber];
+            };
+            let (location, hit) = normalized_to_window_and_hit(&wk, x, y)?;
+            let number: isize = msg_send![&*win, windowNumber];
             match action {
                 Pointer::Hover => {
-                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 5, location, modifiers: 0, window_number: number, click_count: 0, pressure: 0.0 })?;
+                    send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: 5, location, modifiers: 0, window_number: number, click_count: 0, pressure: 0.0 })?;
                     Ok("Hovered over the control.".into())
                 }
                 Pointer::Upload => {
-                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 5, location, modifiers: 0, window_number: number, click_count: 0, pressure: 0.0 })?;
-                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 1, location, modifiers: 0, window_number: number, click_count: 1, pressure: 1.0 })?;
-                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 2, location, modifiers: 0, window_number: number, click_count: 1, pressure: 0.0 })?;
+                    send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: 5, location, modifiers: 0, window_number: number, click_count: 0, pressure: 0.0 })?;
+                    send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: 1, location, modifiers: 0, window_number: number, click_count: 1, pressure: 1.0 })?;
+                    let hit_win: *mut AnyObject = msg_send![&*hit, window];
+                    if !hit_win.is_null() {
+                        send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: 2, location, modifiers: 0, window_number: number, click_count: 1, pressure: 0.0 })?;
+                    }
                     Ok("Activated the file picker. Verify the selected count before submitting.".into())
                 }
                 Pointer::Click(opts) => {
@@ -849,10 +887,18 @@ pub fn pointer<R: Runtime>(
                         MouseButton::Middle => (25usize, 26usize),
                     };
                     let clicks = opts.clicks.clamp(1, 3);
-                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 5, location, modifiers: opts.modifiers, window_number: number, click_count: 0, pressure: 0.0 })?;
+                    send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: 5, location, modifiers: opts.modifiers, window_number: number, click_count: 0, pressure: 0.0 })?;
                     for count in 1..=clicks {
-                        send_mouse(ns_event_cls, hit, MouseEventSpec { kind: down_kind, location, modifiers: opts.modifiers, window_number: number, click_count: isize::from(count), pressure: 1.0 })?;
-                        send_mouse(ns_event_cls, hit, MouseEventSpec { kind: up_kind, location, modifiers: opts.modifiers, window_number: number, click_count: isize::from(count), pressure: 0.0 })?;
+                        let hit_win: *mut AnyObject = msg_send![&*hit, window];
+                        if hit_win.is_null() {
+                            break;
+                        }
+                        send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: down_kind, location, modifiers: opts.modifiers, window_number: number, click_count: isize::from(count), pressure: 1.0 })?;
+                        let hit_win: *mut AnyObject = msg_send![&*hit, window];
+                        if hit_win.is_null() {
+                            break;
+                        }
+                        send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: up_kind, location, modifiers: opts.modifiers, window_number: number, click_count: isize::from(count), pressure: 0.0 })?;
                     }
                     Ok(match (opts.button, clicks) {
                         (MouseButton::Right, _) => "Right-clicked the canvas.",
@@ -888,26 +934,31 @@ fn dispatch_drag_phase<R: Runtime>(
             let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
                 return Err("AppKit NSEvent class unavailable.".into());
             };
-            let wk = target_wk(held.label(), &platform);
-            if phase == 0 && (!ready(&held) || !at_url(wk, &expected)) {
+            let Some(wk) = target_wk(held.label(), &platform) else {
+                return Err("The canvas is closed.".into());
+            };
+            if phase == 0 && (!ready(&held) || !at_url(&wk, &expected)) {
                 return Err("The canvas page changed.".into());
             }
-            let win: *mut AnyObject = msg_send![wk, window];
-            if win.is_null() {
+            let win_ptr: *mut AnyObject = msg_send![&*wk, window];
+            let Some(win) = Retained::retain(win_ptr) else {
                 return Err("The canvas is closed.".into());
-            }
-            let number: isize = msg_send![win, windowNumber];
-            let (loc, hit) = normalized_to_window_and_hit(wk, nx, ny)?;
+            };
+            let number: isize = msg_send![&*win, windowNumber];
+            let (loc, hit) = normalized_to_window_and_hit(&wk, nx, ny)?;
             match phase {
                 0 => {
-                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 5, location: loc, modifiers: 0, window_number: number, click_count: 0, pressure: 0.0 })?;
-                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 1, location: loc, modifiers: 0, window_number: number, click_count: 1, pressure: 1.0 })?;
+                    send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: 5, location: loc, modifiers: 0, window_number: number, click_count: 0, pressure: 0.0 })?;
+                    let hit_win: *mut AnyObject = msg_send![&*hit, window];
+                    if !hit_win.is_null() {
+                        send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: 1, location: loc, modifiers: 0, window_number: number, click_count: 1, pressure: 1.0 })?;
+                    }
                 }
                 1 => {
-                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 6, location: loc, modifiers: 0, window_number: number, click_count: 0, pressure: 1.0 })?;
+                    send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: 6, location: loc, modifiers: 0, window_number: number, click_count: 0, pressure: 1.0 })?;
                 }
                 _ => {
-                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 2, location: loc, modifiers: 0, window_number: number, click_count: 1, pressure: 0.0 })?;
+                    send_mouse(ns_event_cls, &hit, MouseEventSpec { kind: 2, location: loc, modifiers: 0, window_number: number, click_count: 1, pressure: 0.0 })?;
                 }
             }
             Ok(())
@@ -1115,28 +1166,36 @@ fn dispatch_keys_phase<R: Runtime>(
             let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
                 return Err("AppKit NSEvent class unavailable.".into());
             };
-            let wk = target_wk(held.label(), &platform);
-            if let Some(early) = key_phase_transition(down, ready(&held), at_url(wk, &expected))? {
+            let Some(wk) = target_wk(held.label(), &platform) else {
+                return Err("The canvas is closed.".into());
+            };
+            if let Some(early) = key_phase_transition(down, ready(&held), at_url(&wk, &expected))? {
                 return Ok(early);
             }
-            let win: *mut AnyObject = msg_send![wk, window];
-            if win.is_null() {
+            let win_ptr: *mut AnyObject = msg_send![&*wk, window];
+            let Some(win) = Retained::retain(win_ptr) else {
                 return Err("The canvas is closed.".into());
-            }
-            let mut target: *const AnyObject = wk;
-            let responder: *mut AnyObject = msg_send![win, firstResponder];
+            };
+            let mut target: Retained<AnyObject> = wk.clone();
+            let responder: *mut AnyObject = msg_send![&*win, firstResponder];
             if let (Some(resp), Some(view_cls)) = (responder.as_ref(), AnyClass::get(c"NSView")) {
                 let is_view: bool = msg_send![resp, isKindOfClass: view_cls];
                 if is_view {
-                    let inside: bool = msg_send![resp, isDescendantOf: wk];
+                    let inside: bool = msg_send![resp, isDescendantOf: &*wk];
                     if inside {
-                        target = responder;
+                        if let Some(retained_resp) = Retained::retain(responder) {
+                            target = retained_resp;
+                        }
                     }
                 }
             }
-            let number: isize = msg_send![win, windowNumber];
+            let number: isize = msg_send![&*win, windowNumber];
             let timestamp = system_uptime();
             for key in &batch {
+                let target_win: *mut AnyObject = msg_send![&*target, window];
+                if target_win.is_null() {
+                    break;
+                }
                 let event: *mut AnyObject = msg_send![
                     ns_event_cls,
                     keyEventWithType: kind,
@@ -1155,9 +1214,9 @@ fn dispatch_keys_phase<R: Runtime>(
                 }
                 if down {
                     super::focus_guard::mark_canvas_key(&*event);
-                    let _: () = msg_send![target, keyDown: event];
+                    let _: () = msg_send![&*target, keyDown: event];
                 } else {
-                    let _: () = msg_send![target, keyUp: event];
+                    let _: () = msg_send![&*target, keyUp: event];
                 }
             }
             Ok(KeyPhaseOutcome::Dispatched)

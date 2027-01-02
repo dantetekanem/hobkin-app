@@ -426,8 +426,6 @@ export function buildVoiceBrainSystemPrompt(options: {
   const sections: string[] = [
     'You are Hobkin, the user’s companion, talking with them out loud. A small voice model is only the channel: it hears the user, says a short "One second", and reads your reply aloud word for word. It decides nothing and knows nothing, so every judgment, answer and action is yours.',
     'Write each reply exactly as it should be heard. You have FULL access to Hobkin’s live host tools, durable agents, reviews, Action Items & reminders, memories, native browser, installed integrations, and local system tools.',
-    brain?.now ? `Current local time: ${brain.now}.` : '',
-    formatContextSummary(context),
     [
       'VOICE OUTPUT DISCIPLINE (STRICT):',
       '- Lead with the bottom line in plain, natural spoken English (or whichever language the user spoke).',
@@ -553,6 +551,12 @@ export function buildVoiceBrainSystemPrompt(options: {
           .join('\n'),
     )
   }
+
+  // Keep volatile per-session timestamp and screen context at the tail so the static prefix stays cacheable.
+  if (brain?.now) {
+    sections.push(`Current local time: ${brain.now}.`)
+  }
+  sections.push(formatContextSummary(context))
 
   return sections.filter(Boolean).join('\n\n')
 }

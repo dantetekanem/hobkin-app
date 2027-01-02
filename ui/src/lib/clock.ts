@@ -107,7 +107,7 @@ export function setWindowCheck(check: () => Promise<boolean>): void {
 }
 
 if (first && typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => follow(true))
+  if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', () => follow(true))
   if (typeof MutationObserver === 'function' && document.documentElement) {
     try {
       new MutationObserver(() => follow(false)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-resting'] })

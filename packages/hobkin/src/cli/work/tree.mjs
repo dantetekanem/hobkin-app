@@ -11,8 +11,44 @@ const GIT_TIMEOUT_MS = 300000;
 const NEVER_KEPT = ['node_modules', '.env*'].flatMap(name => [`:(exclude,glob)**/${name}`, `:(exclude,glob)**/${name}/**`]);
 
 const run = promisify(execFile);
+// Disable repository-controlled hooks, fsmonitor, external diff helpers, and ext protocol handlers on all git calls.
+const SAFE_GIT_CONFIG = [
+  '-c', 'core.hooksPath=/dev/null',
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.untrackedCache=false',
+  '-c', 'diff.external=',
+  '-c', 'protocol.ext.allow=never',
+];
+
+function safeGitArgs(args) {
+  let index = 0;
+  while (index < args.length) {
+    const arg = args[index];
+    if (arg === '-c' || arg === '-C' || arg === '--git-dir' || arg === '--work-tree') {
+      index += 2;
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  if (args[index] === 'diff' && !args.includes('--no-ext-diff')) {
+    return [...args.slice(0, index + 1), '--no-ext-diff', ...args.slice(index + 1)];
+  }
+  return args;
+}
+
+const isSafeBranch = branch => typeof branch === 'string' && branch.length > 0 && !branch.startsWith('-') && !/[\0\r\n]/.test(branch);
+
+function assertSafeBranch(branch, label = 'Branch name') {
+  if (!isSafeBranch(branch)) throw Error(`${label} is invalid: ${String(branch)}`);
+  return branch;
+}
+
 // A remote that wants a password, or never answers, must not hold a run. Nobody is here to type one, so git fails instead of asking.
-const runGit = async (timeout, cwd, args) => (await run('git', ['-C', cwd, ...args], {
+const runGit = async (timeout, cwd, args) => (await run('git', ['-C', cwd, ...SAFE_GIT_CONFIG, ...safeGitArgs(args)], {
   maxBuffer: 16 * 1024 * 1024,
   timeout,
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
@@ -47,15 +83,15 @@ async function baseRef(repo) {
   const hasOrigin = (await git(repo, 'remote')).split('\n').includes('origin');
   if (hasOrigin) {
     // Losing the network is no reason to stop a run: what was last fetched is already here.
-    await gitOrNothing(repo, '-c', 'gc.auto=0', 'fetch', '--quiet', 'origin');
+    await gitOrNothing(repo, '-c', 'gc.auto=0', 'fetch', '--quiet', '--', 'origin');
     const head = await gitOrNothing(repo, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD');
-    if (head) return head;
+    if (isSafeBranch(head)) return head;
   }
   const candidates = hasOrigin ? ['origin/main', 'origin/master'] : ['main', 'master'];
   for (const candidate of candidates) {
     if (await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', candidate)) return candidate;
   }
-  return git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
+  return assertSafeBranch(await git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'Default branch');
 }
 
 const HOBKIN_IDENTITY = ['-c', 'user.name=Hobkin', '-c', 'user.email=hobkin@localhost'];
@@ -152,11 +188,13 @@ async function keepWork(tree) {
 }
 
 async function readyTree({ repo, tree, branch, resume, base }) {
+  if (branch !== undefined && branch !== null) assertSafeBranch(branch);
+  assertSafeBranch(base, 'Base branch');
   // A worktree deleted by hand holds its branch until git is told, and nothing else here would tell it now that a healthy tree stays where it is.
   await gitOrNothing(repo, 'worktree', 'prune');
   if (!existsSync(join(tree, '.git'))) {
     mkdirSync(dirname(tree), { recursive: true, mode: 0o700 });
-    await git(repo, 'worktree', 'add', '--quiet', '--detach', tree, base);
+    await git(repo, 'worktree', 'add', '--quiet', '--detach', '--', tree, base);
   }
   if (resume && branch && await currentBranch(tree) === branch) return;
 
@@ -164,9 +202,9 @@ async function readyTree({ repo, tree, branch, resume, base }) {
   await git(tree, 'reset', '--quiet', '--hard');
   await git(tree, 'clean', '-fdq');
   const kept = resume && branch && await gitOrNothing(tree, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
-  if (kept) await git(tree, 'switch', '--quiet', branch);
-  else if (branch) await git(tree, 'switch', '--quiet', '-C', branch, base);
-  else await git(tree, 'switch', '--quiet', '--detach', base);
+  if (kept) await git(tree, 'switch', '--quiet', '--', branch);
+  else if (branch) await git(tree, 'switch', '--quiet', '-C', branch, '--', base);
+  else await git(tree, 'switch', '--quiet', '--detach', '--', base);
 }
 
 /**
@@ -178,6 +216,7 @@ async function readyTree({ repo, tree, branch, resume, base }) {
  * not caught: the run fails and its item goes back in the queue. So does a branch checked out somewhere else, because no new tree could take it either.
  */
 export async function prepareTree(request) {
+  if (request.branch !== undefined && request.branch !== null) assertSafeBranch(request.branch);
   if (resolve(request.tree) === resolve(request.repo)) throw Error('A tree is never the project\'s own folder.');
   return withRepository(request.repo, () => readiedTree(request));
 }
@@ -205,7 +244,7 @@ async function readiedTree({ repo, tree, branch, resume = false }) {
 
 /** Takes a tree back out of the user's repository, so it keeps no entry for a folder that is gone. */
 async function removeTree({ repo, tree }) {
-  await gitOrNothing(repo, 'worktree', 'remove', '--force', tree);
+  await gitOrNothing(repo, 'worktree', 'remove', '--force', '--', tree);
   await gitOrNothing(repo, 'worktree', 'prune');
 }
 
@@ -244,7 +283,7 @@ export async function retireTree({ repo, tree }) {
 async function retiredTree({ repo, tree }) {
   try {
     if (!await nothingToLose(tree)) return false;
-    await git(repo, 'worktree', 'remove', tree);
+    await git(repo, 'worktree', 'remove', '--', tree);
     return true;
   } catch {
     return false;
@@ -318,6 +357,7 @@ export async function knownDefaultBranch(repo) {
 
 /** Compare one observed branch head to both known copies of the default. Missing history is not evidence of pending work or a landing. */
 export async function branchComparison(repo, branch) {
+  if (!isSafeBranch(branch)) return { head: null, base: null, status: 'unknown' };
   const into = await knownDefaultBranch(repo);
   const resolveRef = ref => gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
   const head = branch && await resolveRef(`refs/heads/${branch}`) || null;
@@ -330,20 +370,20 @@ export async function branchComparison(repo, branch) {
   const headTree = await gitOrNothing(repo, 'rev-parse', `${head}^{tree}`);
   let base = null;
   for (const tip of tips) {
-    const fork = await gitOrNothing(repo, 'merge-base', head, tip);
+    const fork = await gitOrNothing(repo, 'merge-base', '--', head, tip);
     if (!fork) continue;
     if (tip === tips[0]) base = fork;
     if (fork === head || (headTree && headTree === await gitOrNothing(repo, 'rev-parse', `${tip}^{tree}`))) {
       return { head, base: fork, status: 'integrated' };
     }
-    const own = await gitOrNothing(repo, 'rev-list', '--right-only', '--cherry-mark', `${tip}...${head}`);
+    const own = await gitOrNothing(repo, 'rev-list', '--right-only', '--cherry-mark', `${tip}...${head}`, '--');
     if (!own) continue;
     const commits = own.split('\n').filter(Boolean);
     if (commits.length && commits.every(commit => commit.startsWith('='))) return { head, base: fork, status: 'integrated' };
   }
 
   if (!base) return { head, base, status: 'unknown' };
-  const status = await git(repo, 'diff', '--quiet', '--no-ext-diff', base, head).then(() => 'empty', error => error.code === 1 ? 'pending' : 'unknown');
+  const status = await git(repo, 'diff', '--quiet', '--no-ext-diff', base, head, '--').then(() => 'empty', error => error.code === 1 ? 'pending' : 'unknown');
   return { head, base, status };
 }
 
@@ -361,7 +401,7 @@ async function inProgress(repo) {
  * a different agent or the user can be editing the destination. No checkout means only the commit can be offered.
  */
 export async function reviewBranchGap(repo, branch, head) {
-  if (!head) return 'The review needs a local branch with a committed change. Check the branch and finish the commit first.';
+  if (!head || !isSafeBranch(branch)) return 'The review needs a local branch with a committed change. Check the branch and finish the commit first.';
   const ref = `refs/heads/${branch}`;
   try {
     const record = await git(repo, 'for-each-ref', '--format=%(objectname)%00%(worktreepath)%00%(refname)', '--', ref);
@@ -406,17 +446,18 @@ export async function folderRefusal(repo, { branch } = {}) {
 
 /** Fast-forward only, so the default branch stays the source of truth. Returns why the folder cannot be used, or nothing. */
 async function fastForward(repo, base) {
+  assertSafeBranch(base, 'Base branch');
   if (!(await git(repo, 'remote')).split('\n').includes('origin')) return null;
-  const fetched = await git(repo, '-c', 'gc.auto=0', 'fetch', '--quiet', 'origin').then(() => true, () => false);
+  const fetched = await git(repo, '-c', 'gc.auto=0', 'fetch', '--quiet', '--', 'origin').then(() => true, () => false);
   if (!fetched) return `could not fetch ${base}`;
   const upstream = `origin/${base}`;
   if (!await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', upstream)) return null;
 
-  const [ahead, behind] = (await git(repo, 'rev-list', '--left-right', '--count', `${base}...${upstream}`)).split(/\s+/).map(Number);
+  const [ahead, behind] = (await git(repo, 'rev-list', '--left-right', '--count', `${base}...${upstream}`, '--')).split(/\s+/).map(Number);
   if (ahead && behind) return `${base} has diverged from origin`;
   if (ahead) return `${base} has commits not pushed`;
   if (!behind) return null;
-  const moved = await git(repo, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', upstream).then(() => true, () => false);
+  const moved = await git(repo, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', '--', upstream).then(() => true, () => false);
   return moved ? null : `could not fast-forward ${base}`;
 }
 
@@ -426,6 +467,7 @@ async function fastForward(repo, base) {
  * and anything git cannot do here is such a reason: a folder that cannot be used never stops a run.
  */
 export async function enterFolder({ repo, branch }) {
+  if (branch !== undefined && branch !== null) assertSafeBranch(branch);
   try {
     const { refused, current, base: checkedBase } = await checkFolder(repo, { branch });
     if (refused) return { refused };
@@ -436,7 +478,7 @@ export async function enterFolder({ repo, branch }) {
     if (outOfStep) return { refused: outOfStep };
     if (!branch) return { base };
     const exists = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
-    await git(repo, 'switch', '--quiet', '--no-overwrite-ignore', ...(exists ? [branch] : ['-c', branch]));
+    await git(repo, 'switch', '--quiet', '--no-overwrite-ignore', ...(exists ? ['--', branch] : ['-c', branch]));
     return { base };
   } catch (error) {
     return { refused: firstLine(error) };
@@ -445,12 +487,13 @@ export async function enterFolder({ repo, branch }) {
 
 /** A branch of markdown alone changes no behaviour, so no review could grade it. */
 export async function changesOnlyDocs(repo, base, branch) {
-  const files = (await gitOrNothing(repo, 'diff', '--name-only', `${base}...${branch}`)).split('\n').filter(Boolean);
+  if (!isSafeBranch(base) || !isSafeBranch(branch)) return false;
+  const files = (await gitOrNothing(repo, 'diff', '--name-only', `${base}...${branch}`, '--')).split('\n').filter(Boolean);
   return files.length > 0 && files.every(file => /\.md$/i.test(file));
 }
 
 /** Whether the default branch already holds `sha`, for a branch that is gone. */
-export const isMerged = (repo, sha, base) => git(repo, 'merge-base', '--is-ancestor', sha, base).then(() => true, () => false);
+export const isMerged = (repo, sha, base) => git(repo, 'merge-base', '--is-ancestor', '--', sha, base).then(() => true, () => false);
 
 /** Each checkout of a repository, the project's own and its linked worktrees, as git names its folder, with what git says of it, line by line. */
 async function checkoutsOf(repo) {
@@ -482,7 +525,7 @@ function isRebasing(folder, branch) {
 
 /** One commit that merges `head` into `tip`, on no branch yet and in no folder, even where `head` already holds the tip. A conflict throws. */
 export async function mergeCommit({ repo, tip, head, message }) {
-  const tree = await git(repo, 'merge-tree', '--write-tree', tip, head).catch(error => {
+  const tree = await git(repo, 'merge-tree', '--write-tree', '--', tip, head).catch(error => {
     if (error.code === 1) throw Error('conflict');
     throw error;
   });
@@ -552,6 +595,8 @@ const movedRef = error => /cannot lock ref|but expected|not possible to fast-for
  * `mayStart` is asked last, once every read is done and right before the branch moves: when it says no, nothing moves and the answer is null.
  */
 export async function landBranch({ repo, base, branch, tip, message, expectedHead = null, expectedBase = null, checked = null, keepEdits = null, mayStart = null }) {
+  assertSafeBranch(base, 'Base branch');
+  assertSafeBranch(branch);
   const head = await git(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);
   if (expectedHead && head !== expectedHead) throw Error('The branch moved since it was offered, so nothing merged.');
   const localBase = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${base}`);
@@ -570,7 +615,7 @@ export async function landBranch({ repo, base, branch, tip, message, expectedHea
     await keepLocalEdits({ repo, holder, base, head, tip, target, keepEdits });
   }
   try {
-    if (holder && !keepEdits) await git(holder, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', target);
+    if (holder && !keepEdits) await git(holder, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', '--', target);
     else await git(repo, 'update-ref', `refs/heads/${base}`, target, localBase || '0'.repeat(target.length));
   } catch (error) {
     if (keepEdits) throw Error(`Your edits are still in the checkout on ${keepEdits.branch}, but ${base} did not advance. Check the merge again.`);
@@ -582,7 +627,8 @@ export async function landBranch({ repo, base, branch, tip, message, expectedHea
 
 /** Files the default branch tracks and this branch does not, sitting in the folder. Only ignored ones get past a clean status. */
 async function inTheWayOf(repo, base) {
-  const added = await git(repo, 'diff', '--name-only', '-z', '--diff-filter=A', 'HEAD', base);
+  assertSafeBranch(base, 'Base branch');
+  const added = await git(repo, 'diff', '--name-only', '-z', '--diff-filter=A', 'HEAD', base, '--');
   return added.split('\0').filter(path => path && existsSync(join(repo, path)));
 }
 
@@ -594,6 +640,8 @@ const sameAs = async (repo, base, path) => await git(repo, 'hash-object', '--', 
  * nothing, so it does not hold the folder back. Returns where the user `moved` it, why it `stays` on the run's branch, or nothing.
  */
 export async function leaveFolder({ repo, branch, base }) {
+  assertSafeBranch(branch);
+  assertSafeBranch(base, 'Base branch');
   const current = await currentBranch(repo);
   if (current !== branch) return { moved: current || 'no branch' };
   if (await git(repo, 'status', '--porcelain', '--untracked-files=all')) return { stays: 'it has uncommitted changes' };
@@ -608,7 +656,7 @@ export async function leaveFolder({ repo, branch, base }) {
     return { stays: `going back to ${base} would replace ${which}` };
   }
   try {
-    await git(repo, 'switch', '--quiet', ...(inTheWay.length ? ['--overwrite-ignore'] : ['--no-overwrite-ignore']), base);
+    await git(repo, 'switch', '--quiet', ...(inTheWay.length ? ['--overwrite-ignore'] : ['--no-overwrite-ignore']), '--', base);
     return null;
   } catch (error) {
     // Git checks a branch out in one place at a time, so another copy holding the default branch keeps this folder where it is.

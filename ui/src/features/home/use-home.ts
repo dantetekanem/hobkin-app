@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { shallow } from 'zustand/vanilla/shallow'
 import type { WorkState } from '#shared/protocol/work.ts'
 import { useActionItems } from '@/features/actions/store.ts'
@@ -65,6 +66,21 @@ function keepHomeFields(held: HomeFields, next: HomeFields): HomeFields {
 }
 
 const NO_AGENTS: HomeInput['agents'] = []
+const EMPTY_ROUTINE_FACTS: ReturnType<typeof useRoutines.getState>['prepared']['facts'] = []
+
+/**
+ * Narrow selection over `useRoutines` for Home: only `sample` and live `prepared.facts`, stabilized via `keepSame`
+ * so routine minute ticks, sky resizes, and Routines UI state do not re-render Home when nothing Home uses changed.
+ */
+function useHomeRoutines() {
+  const held = useRef<{ sample: ReturnType<typeof useRoutines.getState>['sample']; facts: typeof EMPTY_ROUTINE_FACTS } | null>(null)
+  return useRoutines((state) => {
+    const next = { sample: state.sample, facts: state.sample === null ? state.prepared.facts : EMPTY_ROUTINE_FACTS }
+    const value = held.current ? keepSame(held.current, next) : next
+    held.current = value
+    return value
+  })
+}
 
 /**
  * Everything Home draws, from what the app already holds. A change of the agents at work makes only their parts again,
@@ -76,15 +92,20 @@ export function useHomeModel(): HomeModel {
   const now = useNow(true, MINUTE_MS)
   const fields = useHostKept(homeHostFields, keepHomeFields)
   const agents = useAgents()
-  const reports = useReports()
-  const actions = useActionItems()
-  const routines = useRoutines()
+  const reports = useReports(useShallow((state) => ({ ready: state.ready, sample: state.sample, inbox: state.inbox })))
+  const actions = useActionItems(useShallow((state) => ({ sample: state.sample, rows: state.rows, answering: state.answering })))
+  const routines = useHomeRoutines()
   const dismissed = useDismissals((state) => state.ids)
   // What an integration's part keeps of its own, such as a pull request the user ignored, read again as it changes.
   const partsChanged = usePartChanges()
   const epoch = useHost(state => state.epoch)
   const input = useMemo(
-    () => gatherHomeInput(now, homeHost(fields), reports, actions, routines, dismissed, NO_AGENTS),
+    () => {
+      const fullReports = { ...useReports.getState(), ...reports }
+      const fullActions = { ...useActionItems.getState(), ...actions }
+      const fullRoutines = { ...useRoutines.getState(), sample: routines.sample, prepared: { ...useRoutines.getState().prepared, facts: routines.facts } }
+      return gatherHomeInput(now, homeHost(fields), fullReports, fullActions, fullRoutines, dismissed, NO_AGENTS)
+    },
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the parts read their own state; the count says it changed.
     [now, fields, reports, actions, routines, dismissed, partsChanged, epoch],
   )

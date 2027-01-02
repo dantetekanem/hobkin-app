@@ -179,6 +179,19 @@ function macDevice(folder: string): string {
   check(machine)
   return machine
 }
+function vaultFilePath({ home, headless = false }: { home: string; headless?: boolean }): string | null {
+  try {
+    if (process.platform === 'darwin' && !headless) {
+      const support = join(realpathSync(homedir()), 'Library', 'Application Support')
+      return join(support, 'dev.hobkin.remote-voice.noindex', 'remote-auth.sqlite')
+    }
+    const parent = realpathSync(home)
+    return join(parent, 'remote-auth.v1', 'remote-auth.sqlite')
+  } catch {
+    return null
+  }
+}
+
 function macStore(): RemoteProtectedStore {
   const support = join(realpathSync(homedir()), 'Library', 'Application Support'),
     folder = join(support, 'dev.hobkin.remote-voice.noindex')
@@ -265,6 +278,26 @@ export class RemoteIdentity {
     this.#store = store; this.#key = key; this.#bytes = bytes; this.#v = readVault(bytes)
     this.fileSecret = Buffer.from(hkdfSync('sha256', Buffer.from(this.#v.ed, 'hex'), '', 'hobkin-remote-file-ids-v1', 32))
     this.publicKeys = Object.freeze({ ed25519: rawPublicKey(ed25519PrivateKey(Buffer.from(this.#v.ed,'hex'))).toString('hex'), x25519: rawPublicKey(x25519PrivateKey(Buffer.from(this.#v.x,'hex'))).toString('hex') })
+  }
+  /** Pure read-only check for an existing local Remote Voice vault; never creates directories or touches Keychain. */
+  static hasVault({ home, headless = false }: { home: string; headless?: boolean }): boolean {
+    const file = vaultFilePath({ home, headless })
+    return file !== null && lstatSync(file, { throwIfNoEntry: false })?.isFile() === true
+  }
+  /**
+   * Opens an existing Remote Voice identity for `home`, or returns `null` when no vault/entry exists yet.
+   * Avoids creating `dev.hobkin.remote-voice.noindex` or a macOS Login Keychain entry on a fresh boot.
+   */
+  static async openIfPresent({ home, protectedStore, headless = false }: { home: string; protectedStore?: RemoteProtectedStore; headless?: boolean }): Promise<RemoteIdentity | null> {
+    const key = 'remote-voice-v1:' + createHash('sha256').update(resolve(home)).digest('hex')
+    if (protectedStore) {
+      const bytes = await protectedStore.read(key)
+      return bytes ? new RemoteIdentity(protectedStore, key, bytes) : null
+    }
+    if (!RemoteIdentity.hasVault({ home, headless })) return null
+    const store = process.platform === 'darwin' && !headless ? macStore() : headlessStore(home)
+    const bytes = await store.read(key)
+    return bytes ? new RemoteIdentity(store, key, bytes) : null
   }
   static async open({ home, protectedStore, headless = false }: { home: string; protectedStore?: RemoteProtectedStore; headless?: boolean }) {
     const store=protectedStore ?? (process.platform === 'darwin' && !headless ? macStore() : headlessStore(home))

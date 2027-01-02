@@ -40,19 +40,40 @@ function changesNoFact(draft, edited) {
     && cardsKept(draft, edited);
 }
 
+/** True for internal Work mode runs whose structured reports should skip prose rewriting. */
+export function isInternalWorkRun(request) {
+  if (!request || typeof request !== 'object') return false;
+  if (request.work) return true;
+  const id = String(request.id ?? '');
+  const scheduleId = String(request.scheduleId ?? '');
+  return id.startsWith('work:') || scheduleId.startsWith('work.') || scheduleId.startsWith('work:');
+}
+
+/** Routes report editing to the `fast` tier at `low` effort, falling back to `config.background` at `low` effort. */
+export function reportEditorBinding(config) {
+  const fast = config?.tiers?.fast;
+  if (fast?.model) {
+    return { harness: 'pi', model: fast.model, effort: 'low' };
+  }
+  const background = config?.background ?? {};
+  return { harness: 'pi', model: background.model ?? null, effort: 'low' };
+}
+
 function isReportToEdit(result) {
   if (result.status !== 'completed') return false;
+  if (result.workCheckpoint) return false;
 
   const level = triageLevel(result.text);
   return Boolean(level) && level !== 'nothing';
 }
 
 /**
- * Hobkin's own last pass over a report, whoever wrote it, using the guide in `prompts/humanizer.md`. It can only ever improve the
- * words: anything that goes wrong leaves the report as it was written. The draft stays in the session of the job named by `editedBy`.
+ * Hobkin's own last pass over a report, whoever wrote it, using the concise report guide in `prompts/humanizer-report.md`.
+ * It can only ever improve the words: anything that goes wrong leaves the report as it was written.
+ * The draft stays in the session of the job named by `editedBy`.
  */
-export async function editReport(result, { root, binding, runHarness, signal, timeLimitMs = TIME_LIMIT_MS }) {
-  if (!isReportToEdit(result) || signal?.aborted) return result;
+export async function editReport(result, { root, binding, runHarness, signal, request = null, timeLimitMs = TIME_LIMIT_MS }) {
+  if (isInternalWorkRun(request) || !isReportToEdit(result) || signal?.aborted) return result;
   if (Buffer.byteLength(result.text) > MOST_PROMPT_BYTES) return result;
 
   try {

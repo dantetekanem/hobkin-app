@@ -9,6 +9,7 @@ import { assessmentFolder, Assessments } from '../src/review/assessment.ts'
 import { checksPending, ciPassedAtHead, pullChecks, readCiStatus } from '../src/review/pull-checks.ts'
 import type { ApiCall, HostApi } from '../src/review/code-hosts.ts'
 import type { GhCall } from '../src/review/gh.ts'
+import { createGitHubRestClient } from '../src/review/github-client.ts'
 import { Reviews } from '../src/review/reviews.ts'
 import { reviewStore } from '../src/review/store.ts'
 import { temporaryDirectory } from './support.ts'
@@ -336,9 +337,92 @@ test("reads which test files each completed GitHub Actions job ran from its log,
   const evidence = await pullChecks({ target: actionsTarget, head, gh })
   assert.deepEqual(evidence.ci, [{ name: 'javascript-tests', url: 'https://github.com/owner/repo/actions/runs/1/job/101', conclusion: 'success', files: [{ path: 'test/javascript/dialog.test.js', outcome: 'passed' }], wholeSuites: [], merge: false }])
   assert.deepEqual(calls, [`repos/owner/ci-logs/commits/${head}/check-runs?per_page=100`, 'repos/owner/ci-logs/actions/jobs/101/logs', 'repos/owner/ci-logs/actions/jobs/104/logs'])
-  // A finished job's log does not change: read again, it is not fetched again.
+  // A finished job's log does not change, and a failed/missing log is cached for a short TTL so neither is fetched again.
   await pullChecks({ target: actionsTarget, head, gh })
   assert.equal(calls.filter((call) => call.endsWith('/101/logs')).length, 1)
+  assert.equal(calls.filter((call) => call.endsWith('/104/logs')).length, 1)
+})
+
+test('pullChecks skips uncached job logs in background when githubClient budget is exhausted, stops on 403/429, and bounds jobsRead LRU to 500 entries', async () => {
+  let now = 1_700_000_000_000
+  const resetSec = Math.floor((now + 300_000) / 1000)
+
+  // 1) Background poll with !canRunBackground() skips uncached job log fetches.
+  const lowClient = createGitHubRestClient(
+    async () => ({
+      kind: 'done',
+      stdout: `HTTP/2.0 200 OK\r\nx-ratelimit-remaining: 200\r\nx-ratelimit-reset: ${resetSec}\r\n\r\n${JSON.stringify({ total_count: 1, check_runs: [job(8001, 'unit')] })}`,
+    }),
+    { now: () => now, reserveQuota: 500 },
+  )
+  await lowClient.api({ path: 'user', priority: 'interactive' })
+  assert.equal(lowClient.canRunBackground(), false)
+
+  const bgLogCalls: string[] = []
+  const bgGh: GhCall = async (args) => {
+    bgLogCalls.push(args.at(-1) ?? '')
+    return { kind: 'done', stdout: 'test/bg.test.js:\n(pass) ok' }
+  }
+  const bgEvidence = await pullChecks({
+    target: { kind: 'pull', owner: 'owner', repo: 'bg-shed', number: 1 },
+    head,
+    gh: bgGh,
+    github: async () => JSON.stringify({ total_count: 1, check_runs: [job(8001, 'unit')] }),
+    githubClient: lowClient,
+    priority: 'background',
+    now: () => now,
+  })
+  assert.equal(bgEvidence.status, 'available')
+  assert.equal(bgLogCalls.length, 0, 'background pullChecks sheds uncached job log fetches when !canRunBackground()')
+
+  // 2) A 429 rate-limit response on the first job log stops the loop immediately and trips githubClient breaker.
+  const rlCalls: string[] = []
+  const rlClient = createGitHubRestClient(async () => ({ kind: 'done', stdout: '{}' }), { now: () => now })
+  const rlGh: GhCall = async (args) => {
+    const p = args.at(-1) ?? ''
+    rlCalls.push(p)
+    if (p.includes('/check-runs')) {
+      return { kind: 'done', stdout: JSON.stringify({ total_count: 3, check_runs: [job(8101, 'j1'), job(8102, 'j2'), job(8103, 'j3')] }) }
+    }
+    return { kind: 'failed', code: 1, stdout: 'HTTP/2.0 429 Too Many Requests\r\nretry-after: 30\r\n\r\n', stderr: 'gh: HTTP 429 Too Many Requests' }
+  }
+  await pullChecks({
+    target: { kind: 'pull', owner: 'owner', repo: 'rl-stop', number: 2 },
+    head,
+    gh: rlGh,
+    githubClient: rlClient,
+    github: async () => JSON.stringify({ total_count: 3, check_runs: [job(8101, 'j1'), job(8102, 'j2'), job(8103, 'j3')] }),
+    now: () => now,
+  })
+  assert.deepEqual(rlCalls, ['repos/owner/rl-stop/actions/jobs/8101/logs'], 'stops immediately after 429 instead of firing remaining jobs')
+  assert.equal(rlClient.isRateLimited(), true, 'trips shared githubClient breaker on job log 429')
+
+  // 3) jobsRead is bounded to 500 entries (LRU eviction drops the oldest job once >500 unique jobs are cached).
+  const lruFetched = new Map<number, number>()
+  const lruTarget = { kind: 'pull' as const, owner: 'owner', repo: 'lru-bound', number: 3 }
+  const runBatch = async (ids: number[]) => {
+    const gh: GhCall = async (args) => {
+      const p = args[3]!
+      if (p.includes('/check-runs')) {
+        return { kind: 'done', stdout: JSON.stringify({ total_count: ids.length, check_runs: ids.map((id) => job(id, `j-${id}`)) }) }
+      }
+      const id = Number(/jobs\/(\d+)\/logs$/.exec(p)![1])
+      lruFetched.set(id, (lruFetched.get(id) ?? 0) + 1)
+      return { kind: 'done', stdout: `test/f${id}.test.js:\n(pass) case` }
+    }
+    await pullChecks({ target: lruTarget, head, gh, now: () => now })
+  }
+  // Insert 520 unique jobs (26 batches of 20) -> job 90001 must be evicted while job 90520 remains cached.
+  for (let batch = 0; batch < 26; batch += 1) {
+    const ids = Array.from({ length: 20 }, (_, i) => 90_001 + batch * 20 + i)
+    await runBatch(ids)
+  }
+  assert.equal(lruFetched.get(90_001), 1)
+  assert.equal(lruFetched.get(90_520), 1)
+  await runBatch([90_520])
+  assert.equal(lruFetched.get(90_520), 1, 'newest job stays cached')
+  await runBatch([90_001])
+  assert.equal(lruFetched.get(90_001), 2, 'oldest job was evicted once cache exceeded 500 entries')
 })
 
 test('a log longer than five megabytes is read from its end', async () => {

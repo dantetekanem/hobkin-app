@@ -1,7 +1,7 @@
 //! Bounded interactions in the same native page the user sees. Only the main webview may call these commands.
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -222,9 +222,7 @@ pub struct BatchStepResult {
 
 pub(crate) fn destination(address: &str, own: Option<&Url>) -> Result<Url, String> {
     let url = page(address)?;
-    if matches!(url.port(), Some(5187 | 4848))
-        || own.is_some_and(|own| own.origin() == url.origin())
-    {
+    if matches!(url.port(), Some(5187 | 4848)) || !super::may_visit(&url, own) {
         return Err("Canvas interaction cannot access the app or browser control service.".into());
     }
     Ok(url)
@@ -241,6 +239,36 @@ pub(crate) fn raw_script(payload: serde_json::Value, url: &str) -> Result<String
         args,
         serde_json::to_string(url).map_err(text)?
     ))
+}
+
+#[cfg(target_os = "macos")]
+fn raw_secret_script(
+    mut payload: serde_json::Value,
+    url: &str,
+) -> Result<onepassword::ZeroizingString, String> {
+    let mut args = serde_json::to_string(&payload).map_err(text)?;
+    // Wipe credential string fields inside the JSON value before dropping it.
+    if let Some(obj) = payload.as_object_mut() {
+        for value in obj.values_mut() {
+            if let serde_json::Value::String(s) = value {
+                onepassword::zeroize_string(s);
+            }
+        }
+    }
+    if args.len() > 128 * 1024 {
+        onepassword::zeroize_string(&mut args);
+        return Err("Canvas input is too long.".into());
+    }
+    let url_json = match serde_json::to_string(url).map_err(text) {
+        Ok(u) => u,
+        Err(err) => {
+            onepassword::zeroize_string(&mut args);
+            return Err(err);
+        }
+    };
+    let script = format!("({})({}, {})", include_str!("interact.js"), args, url_json);
+    onepassword::zeroize_string(&mut args);
+    Ok(onepassword::ZeroizingString::new(script))
 }
 
 pub(crate) fn page_transfer_script(payload: serde_json::Value, url: &str) -> Result<String, String> {
@@ -302,32 +330,96 @@ pub(crate) fn save_screenshot_png(bytes: &[u8]) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub(crate) fn save_pdf_bytes(bytes: &[u8], requested_path: Option<&str>) -> Result<PathBuf, String> {
-    let path = match requested_path {
-        Some(raw) if !raw.trim().is_empty() => {
-            let mut p = files::expand_user_path(raw)?;
-            if p.extension().is_none() {
-                p.set_extension("pdf");
+fn save_pdf_bytes_in_dir(
+    dir: &Path,
+    bytes: &[u8],
+    requested_path: Option<&str>,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Could not create PDFs folder: {e}"))?;
+    let dir_meta = fs::symlink_metadata(dir)
+        .map_err(|e| format!("Could not inspect PDFs folder: {e}"))?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return Err("PDFs folder cannot be a symlink.".into());
+    }
+    let canonical_dir =
+        fs::canonicalize(dir).map_err(|e| format!("Could not resolve PDFs folder: {e}"))?;
+
+    let path = match requested_path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            if raw.contains('\0') || raw.contains('\\') {
+                return Err("Invalid PDF file path.".into());
             }
-            if let Some(parent) = p.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Could not create output folder: {e}"))?;
+            let file_name = if raw.contains('/') || raw.starts_with('~') {
+                let expanded = files::expand_user_path(raw)?;
+                if expanded
+                    .components()
+                    .any(|c| matches!(c, Component::ParentDir))
+                {
+                    return Err("PDF path cannot traverse directories.".into());
+                }
+                let parent = expanded
+                    .parent()
+                    .ok_or_else(|| "PDF path must include a file name.".to_string())?;
+                let parent_meta = fs::symlink_metadata(parent).map_err(|_| {
+                    "PDFs can only be saved inside Hobkin's browser/pdfs folder.".to_string()
+                })?;
+                if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {
+                    return Err(
+                        "PDFs can only be saved inside Hobkin's browser/pdfs folder.".into(),
+                    );
+                }
+                let canonical_parent = fs::canonicalize(parent).map_err(|_| {
+                    "PDFs can only be saved inside Hobkin's browser/pdfs folder.".to_string()
+                })?;
+                if canonical_parent != canonical_dir {
+                    return Err(
+                        "PDFs can only be saved inside Hobkin's browser/pdfs folder.".into(),
+                    );
+                }
+                expanded
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| "Invalid PDF file name.".to_string())?
+                    .to_owned()
+            } else {
+                raw.to_owned()
+            };
+            if file_name.is_empty()
+                || file_name.starts_with('.')
+                || file_name.contains("..")
+                || file_name.contains('/')
+            {
+                return Err("Invalid PDF file name.".into());
             }
-            p
+            let candidate = Path::new(&file_name);
+            let final_name = match candidate.extension().and_then(|e| e.to_str()) {
+                None => format!("{file_name}.pdf"),
+                Some(ext) if ext.eq_ignore_ascii_case("pdf") => file_name,
+                Some(_) => {
+                    return Err("PDF output must use a .pdf extension.".into());
+                }
+            };
+            canonical_dir.join(final_name)
         }
-        _ => {
-            let dir = hobkin_browser_dir("pdfs")?;
-            fs::create_dir_all(&dir).map_err(|e| format!("Could not create PDFs folder: {e}"))?;
+        None => {
             let epoch_ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_millis())
                 .unwrap_or(0);
             let seq = SHOT_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
-            dir.join(format!("canvas-{epoch_ms}-{seq}.pdf"))
+            canonical_dir.join(format!("canvas-{epoch_ms}-{seq}.pdf"))
         }
     };
+
+    if fs::symlink_metadata(&path).is_ok() {
+        return Err(format!(
+            "Refusing to overwrite existing file or symlink: {}",
+            path.display()
+        ));
+    }
+
     let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -339,6 +431,11 @@ pub(crate) fn save_pdf_bytes(bytes: &[u8], requested_path: Option<&str>) -> Resu
     file.write_all(bytes)
         .map_err(|e| format!("Could not write PDF file {}: {e}", path.display()))?;
     Ok(path)
+}
+
+pub(crate) fn save_pdf_bytes(bytes: &[u8], requested_path: Option<&str>) -> Result<PathBuf, String> {
+    let dir = hobkin_browser_dir("pdfs")?;
+    save_pdf_bytes_in_dir(&dir, bytes, requested_path)
 }
 
 #[derive(Deserialize)]
@@ -599,8 +696,9 @@ async fn run_onepassword_signin<R: Runtime>(
         .await
         .map_err(text)??;
 
-    // Credentials are serialized directly into the private WKContentWorld script and dropped right after.
-    let script = raw_script(
+    // Credentials are serialized directly into a zeroizing script buffer, evaluated in WebKit's
+    // private WKContentWorld, and volatile-zeroed immediately on drop.
+    let script = raw_secret_script(
         serde_json::json!({
             "do": "__fill_credentials",
             "username": creds.username,
@@ -612,7 +710,7 @@ async fn run_onepassword_signin<R: Runtime>(
     )?;
     drop(creds);
 
-    let answer = super::native_input::interact(&view, script)?;
+    let answer = super::native_input::interact_zeroized(&view, script)?;
     let report: FillReport =
         serde_json::from_str(&answer).map_err(|e| format!("Unexpected sign-in response: {e}"))?;
     if report.filled.is_empty() {
@@ -2227,5 +2325,61 @@ mod tests {
         assert!(is_navigation_key("Command+Enter"));
         assert!(!is_navigation_key("Space"));
         assert!(!is_navigation_key("ArrowDown"));
+    }
+
+    #[test]
+    fn save_pdf_stays_inside_pdfs_dir_refuses_non_pdf_overwrite_and_symlinks() {
+        let dir = std::env::temp_dir().join(format!("hobkin-pdf-sec-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+
+        // Default None generates a fresh .pdf inside `dir`.
+        let generated = save_pdf_bytes_in_dir(&dir, b"%PDF-1.4", None).unwrap();
+        assert!(generated.starts_with(fs::canonicalize(&dir).unwrap()));
+        assert_eq!(generated.extension().and_then(|e| e.to_str()), Some("pdf"));
+
+        // Safe bare filename gets `.pdf` appended and never overwrites an existing file.
+        let named = save_pdf_bytes_in_dir(&dir, b"%PDF-1.4", Some("invoice")).unwrap();
+        assert_eq!(named.file_name().and_then(|n| n.to_str()), Some("invoice.pdf"));
+        assert!(
+            save_pdf_bytes_in_dir(&dir, b"%PDF-1.4-2", Some("invoice.pdf")).is_err(),
+            "must not overwrite existing PDF"
+        );
+        assert_eq!(fs::read(&named).unwrap(), b"%PDF-1.4");
+
+        // External paths, traversal, dotfiles, and non-PDF extensions must all be rejected.
+        for bad in [
+            "/tmp/escape.pdf",
+            "~/escape.pdf",
+            "../escape.pdf",
+            ".hidden.pdf",
+            "launch.plist",
+            "evil.sh",
+            "host.json",
+        ] {
+            assert!(
+                save_pdf_bytes_in_dir(&dir, b"%PDF-1.4", Some(bad)).is_err(),
+                "expected PDF refusal for {bad}"
+            );
+        }
+
+        // Symlink inside `dir` must never be followed or overwritten.
+        #[cfg(unix)]
+        {
+            let outside = dir.with_extension("outside.pdf");
+            let _ = fs::remove_file(&outside);
+            let link = dir.join("symlink.pdf");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(save_pdf_bytes_in_dir(&dir, b"%PDF-1.4", Some("symlink.pdf")).is_err());
+            assert!(!outside.exists());
+
+            // Symlinked `pdfs` directory itself must be rejected.
+            let link_dir = dir.with_extension("linkdir");
+            let _ = fs::remove_file(&link_dir);
+            std::os::unix::fs::symlink(&dir, &link_dir).unwrap();
+            assert!(save_pdf_bytes_in_dir(&link_dir, b"%PDF-1.4", None).is_err());
+            let _ = fs::remove_file(&link_dir);
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

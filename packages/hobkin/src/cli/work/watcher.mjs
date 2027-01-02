@@ -16,9 +16,18 @@ const LEFT_ALONE = new Set(['node_modules', 'vendor', 'dist', 'build', 'target']
 const READMES = ['README.md', 'readme.md', 'Readme.md', 'README', 'README.txt'];
 
 const run = promisify(execFile);
+// Disable repository-controlled hooks, fsmonitor, external diff helpers, and ext protocol handlers on all discovered repos.
+const SAFE_GIT_CONFIG = [
+  '-c', 'core.hooksPath=/dev/null',
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.untrackedCache=false',
+  '-c', 'diff.external=',
+  '-c', 'protocol.ext.allow=never',
+];
 // GIT_OPTIONAL_LOCKS keeps even these reads from refreshing the index. The watcher never writes to a repository, not even a fetch.
-const askGit = (cwd, ...args) => run('git', ['-C', cwd, ...args], { env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } })
-  .then(({ stdout }) => stdout.trim(), () => '');
+const askGit = (cwd, ...args) => run('git', ['-C', cwd, ...SAFE_GIT_CONFIG, ...args], {
+  env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+}).then(({ stdout }) => stdout.trim(), () => '');
 const watchPath = root => join(root, 'work', 'watch.json');
 const typeOf = path => lstatSync(path, { throwIfNoEntry: false });
 
@@ -70,7 +79,7 @@ async function factsOf(path, now) {
   const since = new Date(now - RECENT_DAYS * DAY_MS).toISOString();
   const [headInfo, recent, remote, branch] = await Promise.all([
     askGit(path, 'log', '-1', '--format=%H%x00%cI'),
-    askGit(path, 'rev-list', '--count', `--since=${since}`, 'HEAD'),
+    askGit(path, 'rev-list', '--count', `--since=${since}`, 'HEAD', '--'),
     askGit(path, 'remote', 'get-url', 'origin'),
     askGit(path, 'branch', '--show-current'),
   ]);
@@ -108,7 +117,7 @@ function proposalFrom(path, facts, because) {
   };
 }
 
-const newerThan = (path, sha, at) => askGit(path, 'rev-list', '--count', ...(sha ? [`${sha}..HEAD`] : [`--since=${at}`, 'HEAD'])).then(Number);
+const newerThan = (path, sha, at) => askGit(path, 'rev-list', '--count', ...(sha && !sha.startsWith('-') ? [`${sha}..HEAD`] : [`--since=${at}`, 'HEAD']), '--').then(Number);
 
 /** A skipped project comes back once, and only for clear new activity since the user said no. */
 async function offerAgain(root, project, path, facts, now, watch) {

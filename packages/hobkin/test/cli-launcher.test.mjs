@@ -74,7 +74,12 @@ test('a launcher is optional and validated strictly', () => {
     { command: ['my-pi-launcher'], env: { lower: '1' } }, { command: ['my-pi-launcher'], env: { '1A': '1' } },
     { command: ['my-pi-launcher'], env: { A: 1 } }, { command: ['my-pi-launcher'], env: { A: 'x\ny' } },
     { command: ['my-pi-launcher'], env: names(21) },
-    ...['EXAMPLE_API_KEY', 'EXAMPLE_ACCESS_TOKEN', 'EXAMPLE_AUTH_HEADER', 'EXAMPLE_PASSWORD', 'EXAMPLE_CLIENT_SECRET', 'KEY', 'EXAMPLE_APIKEY']
+    ...['EXAMPLE_API_KEY', 'EXAMPLE_ACCESS_TOKEN', 'EXAMPLE_AUTH_HEADER', 'EXAMPLE_PASSWORD', 'EXAMPLE_CLIENT_SECRET', 'KEY', 'EXAMPLE_APIKEY',
+      'GITHUB_PAT', 'JWT', 'SESSION_COOKIE', 'PRIVATE_PEM', 'CLIENT_CERT', 'OAUTH', 'APIKEY1', 'KEY1', 'TOKEN2', 'MY_CRED', 'PASS1', 'AUTH2']
+      .map(name => ({ command: ['my-pi-launcher'], env: { [name]: 'x' } })),
+    ...['DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'NODE_OPTIONS', 'NODE_TLS_REJECT_UNAUTHORIZED',
+      'BASH_ENV', 'ENV', 'SHELLOPTS', 'PS4', 'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'GIT_EXEC_PATH', 'PATH', 'HOME',
+      'HOBKIN_HOME', 'HOBKIN_TURN', 'HOBKIN_RUN', 'PYTHONPATH', 'SSL_CERT_FILE', 'PI_CODING_AGENT_DIR']
       .map(name => ({ command: ['my-pi-launcher'], env: { [name]: 'x' } })),
     { command: ['my-pi-launcher'], managedExtensions: 'yes' }, { command: ['my-pi-launcher'], managedExtensions: 1 },
     { command: ['my-pi-launcher'], shell: true },

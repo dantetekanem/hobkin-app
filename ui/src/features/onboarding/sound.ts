@@ -6,8 +6,8 @@ import { useSetup } from './store.ts'
 function inThisStory() {
   const { run } = useSetup.getState()
   return (enabled: boolean) => {
-    const { open, automaticTools, tale, answers, run: current } = useSetup.getState()
-    if (!open || current !== run || tale.ended || !automaticTools) return false
+    const { open, inspecting, tale, answers, run: current } = useSetup.getState()
+    if (!open || current !== run || tale.ended || inspecting) return false
     if (answers.sound === undefined && (tale.at === 'hello' || tale.at === 'sound')) return true
     return enabled && answers.sound !== false
   }

@@ -26,7 +26,26 @@ interface Layer {
  * GitHub would and writes down every call. `legacy` is what the old merge endpoint answers; `results` are what the
  * asynchronous merge says each time it is asked, the last one for good.
  */
-function seat(t: TestContext, { viewer = 'dev', base = 'main', others = [] as Layer[], legacy = null as string | null, results = [] as unknown[] } = {}) {
+function seat(
+  t: TestContext,
+  {
+    viewer = 'dev',
+    base = 'main',
+    others = [] as Layer[],
+    legacy = null as string | null,
+    results = [] as unknown[],
+    mergePollMs = 0,
+    mergeAsyncTimeoutMs,
+  }: {
+    viewer?: string
+    base?: string
+    others?: Layer[]
+    legacy?: string | null
+    results?: unknown[]
+    mergePollMs?: number
+    mergeAsyncTimeoutMs?: number
+  } = {},
+) {
   const id = 'pr:acme/shop/482'
   const store = reviewStore(temporaryDirectory(t))
   store.write(targetOfReviewId(id)!, sample, files, { preparedAt: '2026-11-12T15:00:00.000Z', storyBy: 'host', owner: { author: 'dev', mine: true } })
@@ -52,13 +71,23 @@ function seat(t: TestContext, { viewer = 'dev', base = 'main', others = [] as La
     if (path === 'repos/acme/shop/pulls/482/merge') return legacy ? { kind: 'failed', code: 1, stdout: '', stderr: legacy } : done({ merged: true })
     if (path === 'repos/acme/shop/pulls/482/merge-async') return { kind: 'done', stdout: JSON.stringify({ status: 'pending', details: { uuid: 'u1' } }) }
     if (path === 'repos/acme/shop/pulls/482/merge-async/u1') {
-      asked.push(1)
+      asked.push(Date.now())
       const answer = results[Math.min(asked.length, results.length) - 1]
       return typeof answer === 'string' ? { kind: 'failed', code: 1, stdout: '', stderr: answer } : done(answer)
     }
     return { kind: 'failed', code: 1, stdout: '', stderr: `HTTP 404: ${args.join(' ')}` }
   }
-  const reviews = new Reviews({ store, sources: { change: { head: async () => null, read: async () => Promise.reject(new Error('unused')) }, pull: pullSource({ gh }) }, work: () => ({ workAction: async () => ({}) }), card: () => null, gh, mergePollMs: 0, now: () => 1000 })
+  const reviews = new Reviews({
+    store,
+    sources: { change: { head: async () => null, read: async () => Promise.reject(new Error('unused')) }, pull: pullSource({ gh }) },
+    work: () => ({ workAction: async () => ({}) }),
+    card: () => null,
+    gh,
+    mergePollMs,
+    ...(mergeAsyncTimeoutMs !== undefined ? { mergeAsyncTimeoutMs } : {}),
+    now: () => 1000,
+  })
+  t.after(() => reviews.close())
   /** What was sent: every call that was not a read. */
   const sent = () => calls.filter((call) => call.args.includes('--method'))
   return { id, reviews, sent, asked, store, target: targetOfReviewId(id)! }
@@ -115,4 +144,29 @@ test('an asynchronous merge GitHub refuses says why, and one put in a merge queu
   const said = await queued.reviews.verdict(queued.id, 'approve-merge', '', second.confirm)
   assert.match(said.message, /merge queue/)
   assert.equal(queued.store.mergeAsked(queued.target)?.state, 'waiting', 'kept in the list as a merge that waits')
+})
+
+test('asynchronous merge polling enforces an overall deadline with exponential backoff and stops immediately on close()', async (t) => {
+  const pending = { status: 'pending', details: { uuid: 'u1' } }
+
+  // 1) Stuck pending merge hits the configured deadline with bounded backoff instead of looping forever.
+  const timed = seat(t, { legacy: STACKED, results: [pending], mergePollMs: 15, mergeAsyncTimeoutMs: 90 })
+  const preview = await timed.reviews.preview(timed.id, 'approve-merge', '')
+  const startedAt = Date.now()
+  await assert.rejects(
+    timed.reviews.verdict(timed.id, 'approve-merge', '', preview.confirm),
+    /did not finish the asynchronous merge within/,
+  )
+  const elapsed = Date.now() - startedAt
+  assert.ok(elapsed >= 70 && elapsed < 1_000, `expected bounded deadline exit, took ${elapsed}ms`)
+  assert.ok(timed.asked.length >= 2 && timed.asked.length <= 5, `expected exponential backoff polls, got ${timed.asked.length}`)
+
+  // 2) Closing Reviews aborts an active async merge poll immediately instead of waiting for a long poll interval.
+  const aborted = seat(t, { legacy: STACKED, results: [pending], mergePollMs: 10_000, mergeAsyncTimeoutMs: 60_000 })
+  const preview2 = await aborted.reviews.preview(aborted.id, 'approve-merge', '')
+  const closeAt = Date.now()
+  const verdictPromise = aborted.reviews.verdict(aborted.id, 'approve-merge', '', preview2.confirm)
+  setTimeout(() => aborted.reviews.close(), 25)
+  await assert.rejects(verdictPromise, /Hobkin stopped while waiting for GitHub to finish the merge/)
+  assert.ok(Date.now() - closeAt < 1_000, 'abort must interrupt the poll sleep promptly')
 })

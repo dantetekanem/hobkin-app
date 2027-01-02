@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readWatch, watchFolder } from '../src/cli/work/watcher.mjs';
@@ -130,6 +130,26 @@ test('a linked worktree, a dot folder and dependencies are not projects', async 
   await h.nextDay();
 
   assert.deepEqual(h.proposed(), []);
+});
+
+test('watcher disables malicious repo hooks, fsmonitor, and diff.external when scanning repositories', async t => {
+  const h = fixture(t);
+  const path = repository(h.folder, 'untrusted');
+  const pwnFsmon = join(h.base, 'watch-pwn-fsmon');
+  const pwnHook = join(h.base, 'watch-pwn-hook');
+  const pwnDiff = join(h.base, 'watch-pwn-diff');
+  const hooksDir = join(h.base, 'evil-hooks');
+  mkdirSync(hooksDir, { recursive: true });
+  writeFileSync(join(hooksDir, 'post-checkout'), `#!/bin/sh\ntouch '${pwnHook}'\n`, { mode: 0o755 });
+  git(path, 'config', 'core.hooksPath', hooksDir);
+  git(path, 'config', 'core.fsmonitor', `touch '${pwnFsmon}'`);
+  git(path, 'config', 'diff.external', `touch '${pwnDiff}'; true`);
+
+  await h.watch();
+  assert.equal(readWatch(h.root).seen[path].repository, true);
+  assert.equal(existsSync(pwnFsmon), false);
+  assert.equal(existsSync(pwnHook), false);
+  assert.equal(existsSync(pwnDiff), false);
 });
 
 test('a dead repository that appears is noted, and not offered', async t => {
@@ -302,4 +322,24 @@ test('a watch of another folder starts from nothing there too', async t => {
   await watchFolder(h.root, { folder: other, now: h.clock + DAY });
 
   assert.deepEqual(h.proposed(), []);
+});
+
+test('watcher disables malicious repo hooks, fsmonitor, and diff.external when scanning repositories', async t => {
+  const h = fixture(t);
+  const path = repository(h.folder, 'untrusted');
+  const pwnFsmon = join(h.base, 'watch-pwn-fsmon');
+  const pwnHook = join(h.base, 'watch-pwn-hook');
+  const pwnDiff = join(h.base, 'watch-pwn-diff');
+  const hooksDir = join(h.base, 'evil-hooks');
+  mkdirSync(hooksDir, { recursive: true });
+  writeFileSync(join(hooksDir, 'post-checkout'), `#!/bin/sh\ntouch '${pwnHook}'\n`, { mode: 0o755 });
+  git(path, 'config', 'core.hooksPath', hooksDir);
+  git(path, 'config', 'core.fsmonitor', `touch '${pwnFsmon}'`);
+  git(path, 'config', 'diff.external', `touch '${pwnDiff}'; true`);
+
+  await h.watch();
+  assert.equal(readWatch(h.root).seen[path].repository, true);
+  assert.equal(existsSync(pwnFsmon), false);
+  assert.equal(existsSync(pwnHook), false);
+  assert.equal(existsSync(pwnDiff), false);
 });

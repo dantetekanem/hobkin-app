@@ -32,12 +32,11 @@ import { copyJson, readVersioned } from './file-version.mjs';
 import { efforts, validateBinding } from './schedules.mjs';
 import { tierBinding, tierNames } from './tiers.mjs';
 import { turnFrom } from './turn-metrics.mjs';
-import { keptPrompt } from './prompt-parts.mjs';
 import { directionsSection, readDirections } from './directions.mjs';
 import { MAIN_INDEX_BYTES, memorySnapshot } from './memories.mjs';
 import { formatMemoryTreeSummary } from './memory-tree.mjs';
 import { memoryHandler } from './memory-tools.mjs';
-import { answerMemoryRequest, MEMORY_REQUESTS } from './memory-command.mjs';
+import { answerMemoryRequest, MEMORY_REQUESTS, TURN_MEMORY_SCOPE } from './memory-command.mjs';
 import { answerRequest, takeRequests } from './hobkin-tell.mjs';
 import { reviewActionGuidance } from './review-command.mjs';
 import { contextField, lastContext, savedContext, sessionFileBytes } from './context-meter.mjs';
@@ -223,6 +222,47 @@ function usersDirections(root) {
   } catch {
     return '';
   }
+}
+
+const MOST_NOTED_MEMORIES = 20;
+const escapedSince = text => String(text).replaceAll('</', '<\\/');
+const notedSince = lines => [
+  ...lines.slice(0, MOST_NOTED_MEMORIES).map(item => `- ${escapedSince(item)}`),
+  ...(lines.length > MOST_NOTED_MEMORIES ? [`- and ${lines.length - MOST_NOTED_MEMORIES} more`] : []),
+];
+
+function durableSinceNote({ remembered = [], forgotten = [], directions = null, phone = null, nativeBrowser = null }) {
+  const parts = [
+    ...(remembered.length ? ['Memories added or changed since:', ...notedSince(remembered)] : []),
+    ...(forgotten.length ? ['Memories gone from your index:', ...notedSince(forgotten)] : []),
+    ...(directions === null ? [] : directions.trim()
+      ? ["The user's standing directions changed since your instructions were written. Follow them as they now read:", escapedSince(directions.trim())]
+      : ["The user's standing directions changed since your instructions were written, and they are now empty."]),
+    ...(phone === null ? [] : phone
+      ? ["The user's iPhone can now receive notifications from this Mac:", escapedSince(prompt('phone').trim())]
+      : ["The user's iPhone is no longer reachable for notifications from this Mac. Put anything urgent in your answer instead."]),
+    ...(nativeBrowser === null ? [] : nativeBrowser
+      ? ["Hobkin's native Canvas browser is now turned on (`browser_run` / `hobkin browser`)."]
+      : ["Hobkin's native Canvas browser is now turned off; do not use `browser_run` or `hobkin browser`."]),
+  ];
+  return parts.length ? `<hobkin-since>\n${parts.join('\n')}\n</hobkin-since>\n\n` : null;
+}
+
+function normalizePromptFrozen(saved) {
+  if (!saved || typeof saved !== 'object') return null;
+  if (typeof saved.directions !== 'string' || typeof saved.nativeBrowser !== 'boolean' || typeof saved.phone !== 'boolean') return null;
+  const index = typeof saved.memories?.index === 'string' ? saved.memories.index : '';
+  const entries = Array.isArray(saved.memories?.entries)
+    ? saved.memories.entries
+      .filter(entry => entry && typeof entry.name === 'string' && typeof entry.version === 'string')
+      .map(({ name, version }) => ({ name, version }))
+    : [];
+  return {
+    directions: saved.directions,
+    memories: { index, entries },
+    nativeBrowser: saved.nativeBrowser,
+    phone: saved.phone,
+  };
 }
 
 // What a durable Hobkin's memory tools say when no turn of it runs.
@@ -559,24 +599,135 @@ export class Hobkins {
     this.memoryPrompts = new Map();
   }
 
+  /** Reads this Hobkin's live memory snapshot and tree, respecting its `privateMemories` boundary. */
+  #readMemoriesSnapshot(record, { countUse = true } = {}) {
+    const allowPrivate = record?.privateMemories !== false;
+    const recall = !allowPrivate || record?.engine?.kind === 'claude' || record?.engine?.kind === 'antigravity'
+      ? 'hobkin memory'
+      : 'hobkin_recall';
+    try {
+      const snap = memorySnapshot(this.root, {
+        private: allowPrivate,
+        maxBytes: MAIN_INDEX_BYTES,
+        recall,
+        by: countUse ? (allowPrivate ? 'hobkin' : 'run') : null,
+      });
+      const tree = formatMemoryTreeSummary(this.root, { private: allowPrivate, maxBytes: 1500, recall });
+      return tree ? { ...snap, index: snap.index ? `${snap.index}\n\n${tree}` : tree } : snap;
+    } catch {
+      return { index: '', entries: [] };
+    }
+  }
+
+  /** Captures the system-prompt inputs frozen for a durable Hobkin session so restarts and live flips never bust prompt caching. */
+  #capturePromptFreeze(record, { countUse = true } = {}) {
+    const memories = this.#readMemoriesSnapshot(record, { countUse });
+    return {
+      directions: usersDirections(this.root),
+      memories: {
+        index: memories.index,
+        entries: memories.entries.map(({ name, version }) => ({ name, version })),
+      },
+      nativeBrowser: nativeBrowserEnabled(this.root),
+      phone: this.phone?.ready() === true,
+    };
+  }
+
   /**
-   * A Hobkin's index of memories, private ones too, kept as first written while Hobkin runs: its process's start stays
-   * the same turn after turn, so a kept process is kept, and what changed since reaches it as a note with its next turn.
+   * A Hobkin's frozen system-prompt inputs (`directions`, `memories` snapshot, `nativeBrowser`, `phone` flag), seeded
+   * from `record.promptFrozen` so host restarts and live toggles never mutate `--append-system-prompt`, never replace
+   * kept processes, and never bust provider prompt caching. Live changes since the freeze reach the next turn as a
+   * compact `<hobkin-since>` note.
    */
   keptMemories(record) {
     let kept = this.memoryPrompts.get(record.id);
     if (!kept) {
-      const recall = record.engine?.kind === 'claude' || record.engine?.kind === 'antigravity' ? 'hobkin memory' : 'hobkin_recall';
-      kept = keptPrompt({
-        memories: () => {
-          const snap = memorySnapshot(this.root, { private: true, maxBytes: MAIN_INDEX_BYTES, recall, by: 'hobkin' });
-          const tree = formatMemoryTreeSummary(this.root, { private: true, maxBytes: 1500, recall });
-          return tree ? { ...snap, index: snap.index ? `${snap.index}\n\n${tree}` : tree } : snap;
+      let written = normalizePromptFrozen(record.promptFrozen);
+      let told = written ? {
+        directions: written.directions,
+        memories: { index: written.memories.index, entries: [...written.memories.entries] },
+        nativeBrowser: written.nativeBrowser,
+        phone: written.phone,
+      } : null;
+      const write = () => {
+        if (!written) {
+          written = this.#capturePromptFreeze(record, { countUse: true });
+          told = {
+            directions: written.directions,
+            memories: { index: written.memories.index, entries: [...written.memories.entries] },
+            nativeBrowser: written.nativeBrowser,
+            phone: written.phone,
+          };
+        }
+        return written;
+      };
+      kept = {
+        peekFrozen: () => written,
+        frozen: () => write(),
+        memories: () => write().memories.index,
+        news: () => {
+          if (!told) return null;
+          let nowMemories;
+          let nowDirections;
+          let nowNativeBrowser;
+          let nowPhone;
+          try {
+            nowMemories = this.#readMemoriesSnapshot(record, { countUse: false });
+            nowDirections = usersDirections(this.root);
+            nowNativeBrowser = nativeBrowserEnabled(this.root);
+            nowPhone = this.phone?.ready() === true;
+          } catch {
+            return null;
+          }
+          const was = new Map(told.memories.entries.map(entry => [entry.name, entry.version]));
+          const is = new Set(nowMemories.entries.map(entry => entry.name));
+          const remembered = nowMemories.entries
+            .filter(entry => was.get(entry.name) !== entry.version)
+            .map(entry => `${entry.name}: ${entry.description}`);
+          const forgotten = told.memories.entries
+            .filter(entry => !is.has(entry.name))
+            .map(entry => entry.name);
+          const directionsDiff = nowDirections === told.directions ? null : nowDirections;
+          const phoneDiff = nowPhone === told.phone ? null : nowPhone;
+          const browserDiff = nowNativeBrowser === told.nativeBrowser ? null : nowNativeBrowser;
+          const text = durableSinceNote({
+            remembered,
+            forgotten,
+            directions: directionsDiff,
+            phone: phoneDiff,
+            nativeBrowser: browserDiff,
+          });
+          if (!text) return null;
+          const nextTold = {
+            directions: nowDirections,
+            memories: {
+              index: nowMemories.index,
+              entries: nowMemories.entries.map(({ name, version }) => ({ name, version })),
+            },
+            nativeBrowser: nowNativeBrowser,
+            phone: nowPhone,
+          };
+          return {
+            text,
+            told: () => {
+              told = nextTold;
+            },
+          };
         },
-      });
+      };
       this.memoryPrompts.set(record.id, kept);
     }
     return kept;
+  }
+
+  /** Explicitly refreshes the frozen system-prompt snapshot (for session reset, compaction, or handoff). */
+  async refreshPrompt(id) {
+    await this.change(hobkins => {
+      const record = hobkins[id];
+      if (!record || record.state === 'ended') return;
+      delete record.promptFrozen;
+    });
+    this.memoryPrompts.delete(id);
   }
 
   at() { return new Date(this.now()).toISOString(); }
@@ -676,7 +827,10 @@ export class Hobkins {
   }
 
   async #launch(args = {}, compute, guard, onCreated) {
-    const { text, cwd, engine, title, mode, origin } = args;
+    const { text, cwd, engine, title, mode, origin, privateMemories } = args;
+    if (privateMemories !== undefined && typeof privateMemories !== 'boolean') {
+      throw Error('privateMemories must be a boolean.');
+    }
     const asked = text == null ? null : message(text);
     const given = title == null ? '' : named(title);
     const runsOn = engineOf(engine, args);
@@ -690,10 +844,13 @@ export class Hobkins {
       ...(compute ? { compute } : {}),
       ...(checkedMode ? { mode: checkedMode } : {}),
       ...(origin ? { origin } : {}),
+      ...(privateMemories === false ? { privateMemories: false } : {}),
       title: given || (naming ? madeTitle(naming) : UNNAMED),
       titleBy: given ? 'user' : asked ? 'message' : 'none',
     };
     this.starting();
+    const shouldFreezeNow = Boolean(asked || (!guard && this.warms && !compute));
+    const initialFreeze = shouldFreezeNow ? this.#capturePromptFreeze({ engine: runsOn, ...(privateMemories === false ? { privateMemories: false } : {}) }) : undefined;
     const createdAt = this.at();
     const record = await this.change((hobkins, state) => {
       requireRoom(hobkins);
@@ -706,6 +863,7 @@ export class Hobkins {
       }
       hobkins[id] = {
         id, ...fields,
+        ...(initialFreeze ? { promptFrozen: initialFreeze } : {}),
         sessionFile: join(this.root, 'hobkins', `${id}.jsonl`),
         engineSession: null,
         createdAt,
@@ -719,6 +877,7 @@ export class Hobkins {
       if (asked && compute?.machine) admitChatTurn(state, hobkins[id], asked, createdAt);
       return hobkins[id];
     });
+    if (record.promptFrozen) this.keptMemories(record);
     // A native caller can attest this exact creation, not a later lookup by its reusable ID.
     onCreated?.({ id: record.id, run: record.run, createdAt: record.createdAt });
     if (asked && !compute?.machine) {
@@ -861,7 +1020,7 @@ export class Hobkins {
       if (compute) record.compute = compute;
       record.handoff = { intent, run, revision, binding, ...(experiment ? { experiment } : {}), ...(subagentMachine ? { childGrant: fingerprint(compute) } : {}) };
       Object.assign(record, { cwd, turns, run, state: 'working', waiting: null, count: randomUUID(), engineSession: null,
-        ...(!machine ? { projectSessionTurn: turns, sessionFile: join(this.root, 'hobkins', `${id}-${turns}.jsonl`) } : {}) });
+        ...(!machine ? { projectSessionTurn: turns, sessionFile: join(this.root, 'hobkins', `${id}-${turns}.jsonl`), promptFrozen: this.#capturePromptFreeze(record) } : {}) });
       delete record.context;
       if (machine) admitChatTurn(state, record, task, this.at());
       return { run, ...(!machine ? { record, oldSession } : {}) };
@@ -915,6 +1074,7 @@ export class Hobkins {
         waiting: null,
         count: randomUUID(),
         lifecycleRevision: randomUUID(),
+        promptFrozen: this.#capturePromptFreeze({ ...record, engine }),
       });
       delete record.context;
       return { record, run, engine, oldSession, source, promptText };
@@ -950,6 +1110,16 @@ export class Hobkins {
    * this, so the turn finds that process started as its own would be.
    */
   processStart(record, { harness, model, effort, tier, effortOverride }) {
+    const kept = this.keptMemories(record);
+    const frozen = typeof kept?.frozen === 'function'
+      ? kept.frozen()
+      : {
+          directions: usersDirections(this.root),
+          memories: { index: kept?.memories?.() ?? '', entries: [] },
+          nativeBrowser: nativeBrowserEnabled(this.root),
+          phone: this.phone?.ready() === true,
+        };
+    const allowPrivate = record.privateMemories !== false;
     return {
       harness,
       model,
@@ -960,18 +1130,22 @@ export class Hobkins {
       sessionFile: record.sessionFile,
       purpose: 'durable',
       directions: durableDirections(record.id, {
-        directions: usersDirections(this.root),
-        memories: this.keptMemories(record).memories(),
-        nativeBrowser: nativeBrowserEnabled(this.root),
-        phone: this.phone?.ready() === true,
+        directions: frozen.directions,
+        memories: frozen.memories.index,
+        nativeBrowser: frozen.nativeBrowser,
+        phone: frozen.phone,
       }),
       // The token says who the process is, and the home is where `hobkin tell` reaches Hobkin.
-      env: { [TURN_TOKEN]: this.tokenOf(record.sessionFile), [TURN_HOME]: this.root },
+      env: {
+        [TURN_TOKEN]: this.tokenOf(record.sessionFile),
+        [TURN_HOME]: this.root,
+        ...(allowPrivate ? {} : { [TURN_MEMORY_SCOPE]: 'shared' }),
+      },
       // It keeps schedules for itself, which wake it with a turn or a message (056-agent-schedules).
       schedules: true,
-      // On Pi it reads and saves Hobkin's memories with their tools, the first one too, since the user talks to it
-      // (057-shared-memory).
-      ...(harness === 'pi' ? { memories: 'keeper' } : {}),
+      // On Pi a user-trusted durable Hobkin reads and saves Hobkin's memories with their tools (057-shared-memory).
+      // A `privateMemories: false` durable Hobkin (e.g. third-party PR review) omits keeper memory tools entirely.
+      ...(harness === 'pi' && allowPrivate ? { memories: 'keeper' } : {}),
     };
   }
 
@@ -1127,6 +1301,9 @@ export class Hobkins {
           checkApproved(current, state);
           if (current.state !== 'waiting') throw staleChat();
           checkDisplayedWorker(current.compute, expectedWorker);
+          if (!current.promptFrozen && !current.compute?.machine) {
+            current.promptFrozen = this.memoryPrompts.get(id)?.peekFrozen() ?? this.#capturePromptFreeze(current);
+          }
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(id, current.turns + 1), waiting: null, count: randomUUID() });
           // One that nothing has named yet takes its name from the first thing it is asked.
           if (current.titleBy === 'none') Object.assign(current, { title: madeTitle(asked) || current.title, titleBy: 'message' });
@@ -1205,6 +1382,9 @@ export class Hobkins {
       const next = await this.change(hobkins => {
         const current = hobkins[id];
         if (current?.state !== 'waiting' || current.readOnlyHold || this.sending.has(id)) return null;
+        if (!current.promptFrozen) {
+          current.promptFrozen = this.memoryPrompts.get(id)?.peekFrozen() ?? this.#capturePromptFreeze(current);
+        }
         Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(id, current.turns + 1), waiting: null, count: randomUUID() });
         return current;
       });
@@ -1228,6 +1408,9 @@ export class Hobkins {
       if (this.sending.has(id) || this.closing.has(id) || this.ending.has(id) || hobkins[id]?.readOnlyHold || this.#heldTurns(id).length
         || !claimQuota(state, ticket, this.now(), available)) return null;
       const record = hobkins[id];
+      if (!record.promptFrozen && !record.compute?.machine) {
+        record.promptFrozen = this.memoryPrompts.get(id)?.peekFrozen() ?? this.#capturePromptFreeze(record);
+      }
       record.state = 'working';
       record.run = turnRunId(id, ++record.turns);
       record.waiting = null;
@@ -1277,7 +1460,7 @@ export class Hobkins {
     const { harness, model, effort, tier, effortOverride } = binding;
     const inHome = !record.compute && isHome(record.cwd, this.home);
     const token = this.tokenOf(record.sessionFile);
-    this.tokens.set(token, { id: record.id, run: runId });
+    this.tokens.set(token, { id: record.id, run: runId, privateMemories: record.privateMemories !== false });
     const resume = (record.engine.kind === 'claude' || record.engine.kind === 'antigravity') && record.engineSession ? record.engineSession : undefined;
     // What the user chose for Claude Code or Antigravity CLI, for the host that runs it. None when they chose nothing.
     const { model: claudeModel, effort: claudeEffort } = record.engine.kind === 'claude' ? record.engine : {};
@@ -1530,6 +1713,15 @@ export class Hobkins {
       const record = hobkins[id];
       if (record?.state !== 'working' || record.run !== runId) return;
       if (includedReturn && run?.status === 'completed') delete record.integrationReturn;
+      const explicitResetOrCompaction = Boolean(
+        run?.result?.compacted === true
+        || run?.compacted === true
+        || (run?.status === 'completed' && /^\/(?:reset|new)(?:\s|$)/.test(String(run?.hobkin?.asked ?? '').trim())),
+      );
+      if (explicitResetOrCompaction) {
+        delete record.promptFrozen;
+        this.memoryPrompts.delete(id);
+      }
       expireChildGrant(record);
       Object.assign(record, {
         state: 'waiting', run: null,
@@ -2114,6 +2306,9 @@ export class Hobkins {
           const [mail] = Object.values(state.hobkinMail ?? {}).filter(item => item.to === to).sort((a, b) => a.n - b.n);
           if (current?.state !== 'waiting' || current.readOnlyHold || current.compute || !mail || this.runner?.stopped || this.sending.has(to)) return null;
           delete state.hobkinMail[mail.id];
+          if (!current.promptFrozen) {
+            current.promptFrozen = this.memoryPrompts.get(to)?.peekFrozen() ?? this.#capturePromptFreeze(current);
+          }
           // Replies and handoffs follow this message's origin, including mail queued before an upgrade.
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(to, current.turns + 1), waiting: null, count: mail.count });
           if (current.titleBy === 'none') Object.assign(current, { title: madeTitle(mail.text) || current.title, titleBy: 'message' });
@@ -2276,8 +2471,12 @@ export class Hobkins {
         const turn = typeof request?.token === 'string' ? this.tokens.get(request.token) : undefined;
         const record = turn && this.records[turn.id];
         if (!record || record.state === 'ended') throw Error(NOT_A_MEMORY_TURN);
-        const handler = this.memoryKeeper({ kind: 'hobkin', id: record.id, ...(record.title ? { title: record.title } : {}) });
-        answer = { ok: true, value: answerMemoryRequest(this.root, handler, request, { now: new Date(this.now()).getTime(), private: true }) };
+        const allowPrivate = record.privateMemories !== false && turn.privateMemories !== false && request?.private !== false;
+        const nowMs = new Date(this.now()).getTime();
+        const handler = allowPrivate
+          ? this.memoryKeeper({ kind: 'hobkin', id: record.id, ...(record.title ? { title: record.title } : {}) })
+          : memoryHandler(this.root, { kind: 'run', id: record.id, ...(record.title ? { title: record.title } : {}) }, { now: () => nowMs });
+        answer = { ok: true, value: answerMemoryRequest(this.root, handler, request, { now: nowMs, private: allowPrivate }) };
       } catch (error) {
         answer = { ok: false, error: String(error?.message ?? error) };
       }

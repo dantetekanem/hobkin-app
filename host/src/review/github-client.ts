@@ -23,6 +23,7 @@ export const DEFAULT_MAX_CACHE_ENTRIES = 500
 const DEFAULT_BREAKER_FALLBACK_MS = 60_000
 
 const RATE_LIMIT_RE = /rate limit exceeded|secondary rate limit|HTTP 429|\b429 Too Many Requests\b/i
+const SECONDARY_RATE_LIMIT_RE = /secondary rate limit|HTTP 429|\b429 Too Many Requests\b/i
 const AUTH_ERROR_RE = /\bHTTP 401\b|\bBad credentials\b/i
 const TOKEN_RE = /gh[opsu]_[A-Za-z0-9]{20,}/g
 
@@ -50,6 +51,7 @@ export interface GitHubRestStats {
   readonly limit: number | null
   readonly resetAt: number | null
   readonly blockedUntil: number | null
+  readonly secondaryBlockedUntil: number | null
   readonly inFlight: number
   readonly cacheSize: number
 }
@@ -71,6 +73,12 @@ export interface GitHubRestClient {
   get(path: string, options?: { priority?: 'interactive' | 'background'; fresh?: boolean; timeoutMs?: number }): Promise<string>
   /** Read current circuit-breaker / budget state without spawning `gh`. */
   canRunBackground(): boolean
+  /** True while either the core quota breaker or a secondary `Retry-After` window is active. */
+  isRateLimited(): boolean
+  /** Records rate-limit headers or errors observed by non-REST `gh` commands into the shared breaker. */
+  recordRateLimit(details: { stderr?: string; stdout?: string; headers?: Map<string, string>; retryAfterMs?: number }): boolean
+  /** Runs a non-REST `gh` call under the shared concurrency cap and rate-limit breaker. */
+  runGuarded<T>(priority: 'interactive' | 'background', task: () => Promise<T>): Promise<T>
   /** Current diagnostics and counters. */
   stats(): GitHubRestStats
   /** Clear cached entries (e.g., for a repo/PR prefix or all). */
@@ -141,10 +149,23 @@ export function parseIncludedHttp(stdout: string): ParsedHttp {
 }
 
 const parseIntegerHeader = (headers: Map<string, string>, name: string): number | null => {
-  const raw = headers.get(name)
-  if (!raw) return null
-  const parsed = Number.parseInt(raw, 10)
+  const raw = headers.get(name)?.trim()
+  if (!raw || !/^\d+$/.test(raw)) return null
+  const parsed = Number(raw)
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null
+}
+
+/** Parses RFC 9110 `Retry-After` (delta seconds or HTTP-date) into an epoch timestamp in ms, or null if absent/invalid. */
+export function parseRetryAfter(headers: Map<string, string>, at: number): number | null {
+  const raw = headers.get('retry-after')?.trim()
+  if (!raw) return null
+  if (/^\d+$/.test(raw)) {
+    const seconds = Number(raw)
+    if (!Number.isSafeInteger(seconds) || seconds < 0) return null
+    return at + seconds * 1000
+  }
+  const parsedDate = Date.parse(raw)
+  return Number.isFinite(parsedDate) ? parsedDate : null
 }
 
 /** Prefix to invalidate on mutating writes: e.g., `repos/o/r/pulls/7/reviews` -> `repos/o/r/pulls/7`. */
@@ -178,7 +199,8 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
   let limit: number | null = null
   let remaining: number | null = null
   let resetAt: number | null = null
-  let blockedUntil: number | null = null
+  let coreBlockedUntil: number | null = null
+  let secondaryBlockedUntil: number | null = null
 
   let networkCalls = 0
   let coalesced = 0
@@ -186,14 +208,23 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
   let etag304Hits = 0
   let backgroundShed = 0
 
+  const activeBlockedUntil = (): number | null => {
+    if (coreBlockedUntil === null) return secondaryBlockedUntil
+    if (secondaryBlockedUntil === null) return coreBlockedUntil
+    return Math.max(coreBlockedUntil, secondaryBlockedUntil)
+  }
+
   const refreshWindow = (at: number) => {
     if (resetAt !== null && at >= resetAt) {
       remaining = null
       resetAt = null
-      if (blockedUntil !== null && at >= blockedUntil) blockedUntil = null
+      if (coreBlockedUntil !== null && at >= coreBlockedUntil) coreBlockedUntil = null
     }
-    if (blockedUntil !== null && at >= blockedUntil) {
-      blockedUntil = null
+    if (coreBlockedUntil !== null && at >= coreBlockedUntil) {
+      coreBlockedUntil = null
+    }
+    if (secondaryBlockedUntil !== null && at >= secondaryBlockedUntil) {
+      secondaryBlockedUntil = null
     }
   }
 
@@ -201,23 +232,42 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
     const hdrLimit = parseIntegerHeader(headers, 'x-ratelimit-limit')
     const hdrRemaining = parseIntegerHeader(headers, 'x-ratelimit-remaining')
     const hdrReset = parseIntegerHeader(headers, 'x-ratelimit-reset')
-    const retryAfter = parseIntegerHeader(headers, 'retry-after')
+    const retryAfterAt = parseRetryAfter(headers, at)
     if (hdrLimit !== null) limit = hdrLimit
     if (hdrRemaining !== null) remaining = hdrRemaining
     if (hdrReset !== null) resetAt = hdrReset * 1000
     if (hdrRemaining === 0) {
-      blockedUntil = Math.max(blockedUntil ?? 0, resetAt ?? at + DEFAULT_BREAKER_FALLBACK_MS)
-    } else if (retryAfter !== null && (hdrRemaining === null || hdrRemaining === 0)) {
-      blockedUntil = Math.max(blockedUntil ?? 0, at + retryAfter * 1000)
+      coreBlockedUntil = Math.max(coreBlockedUntil ?? 0, resetAt ?? at + DEFAULT_BREAKER_FALLBACK_MS)
+    }
+    // Always honor Retry-After regardless of X-RateLimit-Remaining (GitHub secondary rate limits keep remaining > 0).
+    if (retryAfterAt !== null && retryAfterAt > at) {
+      secondaryBlockedUntil = Math.max(secondaryBlockedUntil ?? 0, retryAfterAt)
     }
   }
 
-  const tripBreaker = (at: number, headers?: Map<string, string>) => {
-    if (headers) recordHeaders(headers, at)
+  const tripBreaker = (
+    at: number,
+    details: { headers?: Map<string, string>; status?: number | null; text?: string; retryAfterMs?: number } = {},
+  ) => {
+    if (details.headers) recordHeaders(details.headers, at)
+    const retryAfterAt = details.headers ? parseRetryAfter(details.headers, at) : null
+    if (details.retryAfterMs !== undefined && Number.isFinite(details.retryAfterMs) && details.retryAfterMs > 0) {
+      secondaryBlockedUntil = Math.max(secondaryBlockedUntil ?? 0, at + details.retryAfterMs)
+    }
+    const isSecondary =
+      details.status === 429
+      || (retryAfterAt !== null && remaining !== 0)
+      || (details.retryAfterMs !== undefined && details.retryAfterMs > 0 && remaining !== 0)
+      || (details.text !== undefined && SECONDARY_RATE_LIMIT_RE.test(details.text) && remaining !== 0)
+    if (isSecondary) {
+      const until = retryAfterAt !== null && retryAfterAt > at ? retryAfterAt : at + DEFAULT_BREAKER_FALLBACK_MS
+      secondaryBlockedUntil = Math.max(secondaryBlockedUntil ?? 0, until)
+      return
+    }
     remaining = 0
     const until = resetAt ?? at + DEFAULT_BREAKER_FALLBACK_MS
-    blockedUntil = Math.max(blockedUntil ?? 0, until)
-    resetAt = Math.max(resetAt ?? 0, blockedUntil)
+    coreBlockedUntil = Math.max(coreBlockedUntil ?? 0, until)
+    resetAt = Math.max(resetAt ?? 0, coreBlockedUntil)
   }
 
   const cachePut = (key: string, entry: CacheEntry) => {
@@ -259,19 +309,92 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
     if (next) next()
   }
 
+  const isRateLimited = (): boolean => {
+    const at = now()
+    refreshWindow(at)
+    const blocked = activeBlockedUntil()
+    return blocked !== null && at < blocked
+  }
+
   const canRunBackground = (): boolean => {
     const at = now()
     refreshWindow(at)
-    if (blockedUntil !== null && at < blockedUntil) return false
+    const blocked = activeBlockedUntil()
+    if (blocked !== null && at < blocked) return false
     if (remaining !== null && remaining <= reserveQuota) return false
     return true
   }
 
   const resetLabel = (at: number): string => {
-    const target = blockedUntil ?? resetAt
+    const target = activeBlockedUntil() ?? resetAt
     if (!target || target <= at) return 'shortly'
     const seconds = Math.max(1, Math.ceil((target - at) / 1000))
     return seconds >= 60 ? `in ~${Math.ceil(seconds / 60)}m` : `in ${seconds}s`
+  }
+
+  const recordRateLimit = (details: { stderr?: string; stdout?: string; headers?: Map<string, string>; retryAfterMs?: number }): boolean => {
+    const at = now()
+    refreshWindow(at)
+    const parsed = details.stdout ? parseIncludedHttp(details.stdout) : null
+    const merged = new Map<string, string>()
+    if (parsed?.hasHeaders) {
+      for (const [k, v] of parsed.headers) merged.set(k.toLowerCase(), v)
+    }
+    if (details.headers) {
+      for (const [k, v] of details.headers) merged.set(k.toLowerCase(), v)
+    }
+    if (merged.size > 0) recordHeaders(merged, at)
+    const combined = `${details.stderr ?? ''}\n${details.stdout ?? ''}`
+    const retryAfterAt = merged.size > 0 ? parseRetryAfter(merged, at) : null
+    const isLimited =
+      (retryAfterAt !== null && retryAfterAt > at)
+      || (details.retryAfterMs !== undefined && Number.isFinite(details.retryAfterMs) && details.retryAfterMs > 0)
+      || parsed?.status === 429
+      || (parsed?.status === 403 && (remaining === 0 || merged.has('retry-after') || RATE_LIMIT_RE.test(combined)))
+      || RATE_LIMIT_RE.test(combined)
+    if (!isLimited) return false
+    tripBreaker(at, {
+      ...(merged.size > 0 ? { headers: merged } : {}),
+      status: parsed?.status ?? null,
+      text: combined,
+      ...(details.retryAfterMs !== undefined ? { retryAfterMs: details.retryAfterMs } : {}),
+    })
+    const blocked = activeBlockedUntil()
+    if (blocked !== null) {
+      options.log?.(`GitHub rate limit recorded; pausing until ${new Date(blocked).toISOString()}.`)
+    }
+    return true
+  }
+
+  const checkGuard = (priority: 'interactive' | 'background', at: number) => {
+    refreshWindow(at)
+    const blocked = activeBlockedUntil()
+    if (blocked !== null && at < blocked) {
+      if (priority === 'background') backgroundShed += 1
+      throw new GitHubRateLimitError(`GitHub REST API rate limit reached; resets ${resetLabel(at)}.`, {
+        resetAt: blocked,
+        remaining: remaining ?? 0,
+        backgroundShed: priority === 'background',
+      })
+    }
+    if (priority === 'background' && remaining !== null && remaining <= reserveQuota) {
+      backgroundShed += 1
+      throw new GitHubRateLimitError(
+        `GitHub REST quota reserve active (${remaining} remaining <= ${reserveQuota} reserve); background poll deferred until reset ${resetLabel(at)}.`,
+        { resetAt, remaining, backgroundShed: true },
+      )
+    }
+  }
+
+  const runGuarded = async <T>(priority: 'interactive' | 'background', task: () => Promise<T>): Promise<T> => {
+    checkGuard(priority, now())
+    await acquire(priority)
+    try {
+      checkGuard(priority, now())
+      return await task()
+    } finally {
+      release()
+    }
   }
 
   const toGhError = (outcome: Exclude<GhOutcome, { kind: 'done' }>): Error => {
@@ -302,14 +425,15 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
     }
 
     // Hard circuit breaker: never spawn gh while known rate-limited.
-    if (blockedUntil !== null && at < blockedUntil) {
+    const blockedNow = activeBlockedUntil()
+    if (blockedNow !== null && at < blockedNow) {
       if (priority === 'background') {
         backgroundShed += 1
         if (cached) return cached.body
       }
       throw new GitHubRateLimitError(`GitHub REST API rate limit reached; resets ${resetLabel(at)}.`, {
-        resetAt: blockedUntil,
-        remaining: 0,
+        resetAt: blockedNow,
+        remaining: remaining ?? 0,
         backgroundShed: priority === 'background',
       })
     }
@@ -337,14 +461,15 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
         // Re-check circuit breaker after waiting in concurrency queue.
         const runAt = now()
         refreshWindow(runAt)
-        if (blockedUntil !== null && runAt < blockedUntil) {
+        const blockedAtRun = activeBlockedUntil()
+        if (blockedAtRun !== null && runAt < blockedAtRun) {
           if (priority === 'background') {
             backgroundShed += 1
             if (cached) return cached.body
           }
           throw new GitHubRateLimitError(`GitHub REST API rate limit reached; resets ${resetLabel(runAt)}.`, {
-            resetAt: blockedUntil,
-            remaining: 0,
+            resetAt: blockedAtRun,
+            remaining: remaining ?? 0,
             backgroundShed: priority === 'background',
           })
         }
@@ -368,14 +493,20 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
         if (outcome.kind !== 'done') {
           const parsedFail = outcome.kind === 'failed' ? parseIncludedHttp(outcome.stdout) : null
           if (parsedFail?.hasHeaders) recordHeaders(parsedFail.headers, doneAt)
+          const failedText = outcome.kind === 'failed' ? `${outcome.stderr}\n${outcome.stdout}` : ''
           if (
             outcome.kind === 'failed'
-            && (RATE_LIMIT_RE.test(outcome.stderr) || RATE_LIMIT_RE.test(outcome.stdout) || parsedFail?.status === 429 || (parsedFail?.status === 403 && remaining === 0))
+            && (RATE_LIMIT_RE.test(failedText) || parsedFail?.status === 429 || (parsedFail?.status === 403 && (remaining === 0 || parsedFail.headers.has('retry-after'))))
           ) {
-            tripBreaker(doneAt, parsedFail?.hasHeaders ? parsedFail.headers : undefined)
-            options.log?.(`GitHub REST rate limit hit on GET ${path}; pausing until ${new Date(blockedUntil!).toISOString()}.`)
+            tripBreaker(doneAt, {
+              ...(parsedFail?.hasHeaders ? { headers: parsedFail.headers } : {}),
+              status: parsedFail?.status ?? null,
+              text: failedText,
+            })
+            const blocked = activeBlockedUntil()!
+            options.log?.(`GitHub REST rate limit hit on GET ${path}; pausing until ${new Date(blocked).toISOString()}.`)
             if (priority === 'background' && cached) return cached.body
-            throw new GitHubRateLimitError(toGhError(outcome).message, { resetAt: blockedUntil, remaining: 0, backgroundShed: priority === 'background' })
+            throw new GitHubRateLimitError(toGhError(outcome).message, { resetAt: blocked, remaining: remaining ?? 0, backgroundShed: priority === 'background' })
           }
           throw toGhError(outcome)
         }
@@ -389,12 +520,16 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
           return cached.body
         }
 
-        if (parsed.status !== null && (parsed.status === 429 || (parsed.status === 403 && (remaining === 0 || RATE_LIMIT_RE.test(parsed.body))))) {
-          tripBreaker(doneAt, parsed.headers)
+        if (
+          parsed.status !== null
+          && (parsed.status === 429 || (parsed.status === 403 && (remaining === 0 || RATE_LIMIT_RE.test(parsed.body) || parsed.headers.has('retry-after'))))
+        ) {
+          tripBreaker(doneAt, { headers: parsed.headers, status: parsed.status, text: parsed.body })
+          const blocked = activeBlockedUntil()!
           if (priority === 'background' && cached) return cached.body
           throw new GitHubRateLimitError(`GitHub REST API rate limit reached; resets ${resetLabel(doneAt)}.`, {
-            resetAt: blockedUntil,
-            remaining: 0,
+            resetAt: blocked,
+            remaining: remaining ?? 0,
             backgroundShed: priority === 'background',
           })
         }
@@ -431,8 +566,9 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
     // Mutating requests are always interactive and invalidate cached reads for the affected resource.
     const at = now()
     refreshWindow(at)
-    if (blockedUntil !== null && at < blockedUntil) {
-      throw new GitHubRateLimitError(`GitHub REST API rate limit reached; resets ${resetLabel(at)}.`, { resetAt: blockedUntil, remaining: 0 })
+    const blockedNow = activeBlockedUntil()
+    if (blockedNow !== null && at < blockedNow) {
+      throw new GitHubRateLimitError(`GitHub REST API rate limit reached; resets ${resetLabel(at)}.`, { resetAt: blockedNow, remaining: remaining ?? 0 })
     }
     await acquire('interactive')
     try {
@@ -444,14 +580,32 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
       if (outcome.kind !== 'done') {
         const parsedFail = outcome.kind === 'failed' ? parseIncludedHttp(outcome.stdout) : null
         if (parsedFail?.hasHeaders) recordHeaders(parsedFail.headers, doneAt)
-        if (outcome.kind === 'failed' && (RATE_LIMIT_RE.test(outcome.stderr) || RATE_LIMIT_RE.test(outcome.stdout) || parsedFail?.status === 429)) {
-          tripBreaker(doneAt, parsedFail?.hasHeaders ? parsedFail.headers : undefined)
-          throw new GitHubRateLimitError(toGhError(outcome).message, { resetAt: blockedUntil, remaining: 0 })
+        const failedText = outcome.kind === 'failed' ? `${outcome.stderr}\n${outcome.stdout}` : ''
+        if (
+          outcome.kind === 'failed'
+          && (RATE_LIMIT_RE.test(failedText) || parsedFail?.status === 429 || (parsedFail?.status === 403 && (remaining === 0 || parsedFail.headers.has('retry-after'))))
+        ) {
+          tripBreaker(doneAt, {
+            ...(parsedFail?.hasHeaders ? { headers: parsedFail.headers } : {}),
+            status: parsedFail?.status ?? null,
+            text: failedText,
+          })
+          throw new GitHubRateLimitError(toGhError(outcome).message, { resetAt: activeBlockedUntil(), remaining: remaining ?? 0 })
         }
         throw toGhError(outcome)
       }
       const parsed = parseIncludedHttp(outcome.stdout)
       if (parsed.hasHeaders) recordHeaders(parsed.headers, doneAt)
+      if (
+        parsed.status !== null
+        && (parsed.status === 429 || (parsed.status === 403 && (remaining === 0 || RATE_LIMIT_RE.test(parsed.body) || parsed.headers.has('retry-after'))))
+      ) {
+        tripBreaker(doneAt, { headers: parsed.headers, status: parsed.status, text: parsed.body })
+        throw new GitHubRateLimitError(`GitHub REST API rate limit reached; resets ${resetLabel(doneAt)}.`, {
+          resetAt: activeBlockedUntil(),
+          remaining: remaining ?? 0,
+        })
+      }
       invalidate(invalidationPrefix(call.path))
       return parsed.body
     } finally {
@@ -463,6 +617,9 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
     api,
     get: (path, opts) => executeGet(path, opts?.priority ?? 'interactive', opts?.fresh === true, opts?.timeoutMs),
     canRunBackground,
+    isRateLimited,
+    recordRateLimit,
+    runGuarded,
     invalidate,
     stats: () => {
       refreshWindow(now())
@@ -475,7 +632,8 @@ export function createGitHubRestClient(gh: GhCall, options: GitHubRestClientOpti
         remaining,
         limit,
         resetAt,
-        blockedUntil,
+        blockedUntil: activeBlockedUntil(),
+        secondaryBlockedUntil,
         inFlight: inFlightGets.size,
         cacheSize: cache.size,
       }

@@ -197,7 +197,7 @@ test('a run is steered while it runs, started again while it waits, and told onc
   await until(() => calls.length === 1);
   const [first] = calls;
   assert.equal(first.request.schedules, true, 'a session run is given the schedule tools');
-  const made = await first.options.schedules.make({ name: 'Watch CI', every: '2m', note: 'Read the checks.' });
+  const made = await first.options.schedules.make({ name: 'Watch CI', every: '5m', note: 'Read the checks.' });
   assert.match(made.text, /You may end your turn: Hobkin starts a turn for you when it wakes you\./, 'a job that lives on hears it there');
   assert.match((await first.options.schedules.manage({ action: 'list' })).text, /Watch CI/);
 
@@ -211,7 +211,7 @@ test('a run is steered while it runs, started again while it waits, and told onc
   const id = `session:${started.name}`;
   assert.equal((await app.runtime.state()).runs[id].status, 'waiting');
 
-  h.clock.now += 2 * MINUTE;
+  h.clock.now += 5 * MINUTE;
   await app.tickAgentSchedules();
   // A tick's sessions resolve once their runs end, so nothing waits for them here.
   void app.tickSessions();

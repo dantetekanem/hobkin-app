@@ -34,7 +34,7 @@ import { callName, readProfile } from './profile.mjs';
 import { MemoryIndex } from './memory-index.mjs';
 import { CHROME_NOTE } from './chrome.mjs';
 import { compactionDue, nextRunIn } from './compaction.mjs';
-import { editReport } from './report-editor.mjs';
+import { editReport, isInternalWorkRun, reportEditorBinding } from './report-editor.mjs';
 import { currentRoutineAlerts } from './routine-alerts.mjs';
 import { ShortReports } from './short-reports.mjs';
 import { tickCatchUp } from './catch-up.mjs';
@@ -548,7 +548,17 @@ export class HobkinApplication {
       // The memories it reads and saves as the main chat (057-shared-memory).
       memoryKeeper: app.memoryKeeper({ kind: 'main' }, root),
       ...(integrations ? { integrations } : {}),
-      editReport: (result, job) => editReport(result, { ...job, binding: app.config.background, runHarness }),
+      editReport: (result, job) => {
+        const activeRequest = job?.request
+          ?? (job?.signal ? [...(app.runtime?.active?.values() ?? [])].find(entry => entry?.controller?.signal === job.signal)?.request : null);
+        if (isInternalWorkRun(activeRequest)) return result;
+        return editReport(result, {
+          ...job,
+          ...(activeRequest ? { request: activeRequest } : {}),
+          binding: reportEditorBinding(app.config),
+          runHarness,
+        });
+      },
       pulses: app.pulses,
       onChange: activityOnly => app.requestRefresh(activityOnly),
     });

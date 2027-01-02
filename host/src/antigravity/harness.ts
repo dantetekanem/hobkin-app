@@ -46,6 +46,8 @@ export interface AntigravityHarnessRequest {
   sessionFile: string
   /** Session ID returned by an earlier turn of a durable Hobkin. */
   resume?: string
+  /** Tool-free Conference Room turn. Antigravity ACP lacks a no-tools mode, so conference turns fail closed. */
+  conferenceTurn?: boolean
   quotaSession?: string
   quotaModel?: string
   effort?: string
@@ -168,11 +170,11 @@ const textOf = (value: unknown): string => (typeof value === 'string' ? value : 
 const levelOf = (effort: AntigravitySettings['effort'], request: AntigravityHarnessRequest): string | undefined =>
   effort === 'tier' ? EFFORTS.get(request.effort ?? '') : effort
 
-function acpArguments(settings: AntigravitySettings): string[] {
+function acpArguments(settings: AntigravitySettings, conference = false): string[] {
   return [
     'acp',
-    ...(settings.permissions === 'all' ? ['--dangerously-skip-permissions'] : []),
-    ...(settings.sandbox ? ['--sandbox'] : []),
+    ...(!conference && settings.permissions === 'all' ? ['--dangerously-skip-permissions'] : []),
+    ...(conference || settings.sandbox ? ['--sandbox'] : []),
   ]
 }
 
@@ -481,6 +483,15 @@ async function runTurn(
 
   if (request.signal?.aborted) {
     return { ...result, status: 'interrupted', error: 'Cancelled before dispatch.' }
+  }
+
+  // Antigravity ACP (`agy acp`) has no `--no-tools` mode; fail closed before touching warm sessions, MCP, or spawning.
+  if (request.conferenceTurn === true) {
+    return {
+      ...result,
+      status: 'failed',
+      error: 'Antigravity CLI cannot run tool-free Conference Room turns because agy acp lacks a no-tools mode.',
+    }
   }
 
   if (request.quotaSession !== undefined && (!request.resume || request.resume !== request.quotaSession || RECOVER_MEDIA.test(request.prompt.trimStart()))) {

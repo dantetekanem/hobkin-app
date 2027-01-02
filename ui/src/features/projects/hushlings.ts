@@ -24,8 +24,8 @@ const sources = [
   ['script', 'Screenplay', 'Story/screenplay.json', 'The source beats behind the opening.', 2, 2],
 ] as const
 
-export const hushlings: Project = {
-  ...blankProject('hushlings', 'Hushlings', '~/Documents/Unreal Projects/Hushlings', ''),
+export const exampleStudio: Project = {
+  ...blankProject('example-studio', 'Example Studio', '~/Projects/Example', ''),
   items: [...study, ...sources.map(([id, title, path, body, column, row]) => ({
     ...makeItem(id, path ? 'File' : 'Note', { title, path, body }, 0), position: { x: column * 300, y: row * 250 },
   }))],
@@ -42,3 +42,6 @@ export const hushlings: Project = {
     })),
   }],
 }
+
+/** @deprecated Use `exampleStudio`. Kept as an alias so existing imports stay compatible. */
+export const hushlings: Project = exampleStudio

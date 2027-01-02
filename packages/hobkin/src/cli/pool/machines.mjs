@@ -157,7 +157,7 @@ export async function pairByAddress(root, { destination, name, slots }, { link =
 }
 
 export async function pairMachine(root, { name, link: spec, code, slots }, { link = createLink(), now = Date.now() } = {}) {
-  if (!MACHINE_NAME.test(name ?? '')) throw Error('A machine name is lowercase letters, digits and dashes, at most 32, such as proxmox-1.');
+  if (!MACHINE_NAME.test(name ?? '')) throw Error('A machine name is lowercase letters, digits and dashes, at most 32, such as worker-1.');
   if (!PAIRING_CODE.test(code ?? '')) throw Error('--code takes the pairing code hobkin worker init printed on that machine, such as ABCD-EFGH.');
   if (slots !== undefined && (!Number.isSafeInteger(slots) || slots < 1 || slots > MOST_SLOTS)) throw Error(`--slots takes a whole number from 1 to ${MOST_SLOTS}.`);
   const probe = { name, link: checkLinkSpec(spec) };

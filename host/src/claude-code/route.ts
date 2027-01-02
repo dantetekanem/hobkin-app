@@ -417,6 +417,22 @@ export function routeHarness(route: HarnessRoute): Harness {
       }
       const commands = durable.permissions === 'all'
       const scheduling = await schedulingFor(route, String(request.id), commands)
+      const reuseSessionPrompt = typeof request.resume === 'string' && request.resume.length > 0 && request.resumePromptUnchanged !== false
+      const runEnv = runEnvironment(request, true)
+      const promptAndEnv = reuseSessionPrompt
+        ? {
+            directions: '',
+            ...(scheduling ? { env: { ...(runEnv.env ?? hostEnvironment()), ...scheduling } } : runEnv),
+          }
+        : withScheduling(
+            {
+              directions: withSharedPi(typeof request.directions === 'string' ? request.directions : '', route.sharedPi?.() ?? ''),
+              // The turn's token and home, so `hobkin tell` from Claude's shell is sent as this Hobkin, as on Pi.
+              ...runEnv,
+            },
+            scheduling,
+            { durable: true, commands },
+          )
       return route.claude(chosen.ownLevel ? { ...request, effort: undefined } : request, options, {
         ...(run?.id ? { runId: run.id } : {}),
         durable: true,
@@ -424,27 +440,36 @@ export function routeHarness(route: HarnessRoute): Harness {
         settings: durable,
         title: run?.title?.trim() || 'A Hobkin',
         chrome: true,
-        ...withScheduling(
-          {
-            directions: withSharedPi(typeof request.directions === 'string' ? request.directions : '', route.sharedPi?.() ?? ''),
-            // The turn's token and home, so `hobkin tell` from Claude's shell is sent as this Hobkin, as on Pi.
-            ...runEnvironment(request, true),
-          },
-          scheduling,
-          { durable: true, commands },
-        ),
+        ...promptAndEnv,
       })
     }
 
     // A durable Hobkin on Antigravity CLI (092-antigravity-cli) runs bypassed (`--dangerously-skip-permissions`)
-    // with warm session continuity and its own directions.
+    // with warm session continuity and its own directions. Conference Room turns are strictly isolated.
     if (request.harness === 'antigravity' && request.purpose === 'durable' && route.antigravity) {
       const agy = route.antigravity.findAgy()
       const chosen = durableAntigravityChoice(request.antigravity)
-      const durable = { ...route.antigravity.settings(), ...chosen.settings, permissions: 'all' as const }
+      const conference = request.conferenceTurn === true
+      const durable = {
+        ...route.antigravity.settings(),
+        ...chosen.settings,
+        permissions: conference ? ('ask' as const) : ('all' as const),
+        ...(conference ? { sandbox: true } : {}),
+      }
       if (!agy) return antigravityNotInstalled(request, durable)
       const run = await route.runFor(String(request.id), request.signal instanceof AbortSignal ? request.signal : undefined)
-      const commands = durable.permissions === 'all' && !durable.sandbox && request.conferenceTurn !== true
+      if (conference) {
+        return route.antigravity.run(chosen.ownLevel ? { ...request, effort: undefined } : request, options, {
+          ...(run?.id ? { runId: run.id } : {}),
+          agy,
+          settings: durable,
+          title: run?.title?.trim() || 'A Hobkin',
+          durable: true,
+          directions: typeof request.directions === 'string' ? request.directions : '',
+          env: hostEnvironment(),
+        })
+      }
+      const commands = durable.permissions === 'all' && !durable.sandbox
       const scheduling = await schedulingFor(route, String(request.id), commands)
       return route.antigravity.run(chosen.ownLevel ? { ...request, effort: undefined } : request, options, {
         ...(run?.id ? { runId: run.id } : {}),

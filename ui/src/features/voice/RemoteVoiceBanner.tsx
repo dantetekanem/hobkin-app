@@ -40,18 +40,40 @@ export async function remoteOwner(action: Record<string,unknown>): Promise<Recor
   return result
 }
 
-let snapshot: State | null = null, refreshId = 0, timer: ReturnType<typeof setTimeout> | undefined, unsubscribeHost: (()=>void) | undefined, unavailableStreak = 0
+const TERMINAL_STATUSES = new Set([401, 403, 404, 409])
+const MAX_BACKOFF_MS = 60_000
+
+function isPagePaused(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.visibilityState === 'hidden' || document.documentElement?.hasAttribute?.('data-away') === true
+}
+
+let snapshot: State | null = null, snapshotJson = 'null', refreshId = 0, timer: ReturnType<typeof setTimeout> | undefined
+let unsubscribeHost: (()=>void) | undefined, unsubscribeVisibility: (()=>void) | undefined
+let unavailableStreak = 0, errorStreak = 0, terminalError = false, wasPaused = false
 const listeners = new Set<()=>void>()
-function publish(value: State | null) { snapshot = value; for (const fn of listeners) fn() }
+function publish(value: State | null) {
+  const nextJson = value === null ? 'null' : JSON.stringify(value)
+  if (nextJson === snapshotJson) return
+  snapshot = value
+  snapshotJson = nextJson
+  for (const fn of listeners) fn()
+}
 export async function refreshRemoteState(options?: { force?: boolean }) {
-  clearTimeout(timer); const id = ++refreshId
-  if (options?.force) unavailableStreak = 0
-  if (!getLiveHostAddress() || hostStore.getState().remoteVoice !== true) { unavailableStreak = 0; publish(null); return }
+  clearTimeout(timer); timer = undefined; const id = ++refreshId
+  if (options?.force) { unavailableStreak = 0; errorStreak = 0; terminalError = false }
+  if (!getLiveHostAddress() || hostStore.getState().remoteVoice !== true) {
+    unavailableStreak = 0; errorStreak = 0; terminalError = false; wasPaused = false; publish(null); return
+  }
+  if (!options?.force && isPagePaused()) {
+    wasPaused = true
+    return
+  }
   let stopPolling = false
   try {
     const value = await remoteOwner({action:'state'})
     if (!state(value)) throw new RemoteOwnerError('Invalid state')
-    if (refreshId === id) { unavailableStreak = 0; publish(value) }
+    if (refreshId === id) { unavailableStreak = 0; errorStreak = 0; terminalError = false; wasPaused = false; publish(value) }
   } catch (error) {
     if (refreshId === id) {
       publish(null)
@@ -59,22 +81,80 @@ export async function refreshRemoteState(options?: { force?: boolean }) {
         unavailableStreak += 1
         // Allow one short retry for async Keychain/identity startup; stop polling if storage stays unavailable.
         if (unavailableStreak >= 2) stopPolling = true
+      } else if (error instanceof RemoteOwnerError && error.status !== undefined && TERMINAL_STATUSES.has(error.status)) {
+        terminalError = true
+        stopPolling = true
+      } else {
+        errorStreak += 1
       }
     }
   } finally {
     if (refreshId === id && listeners.size && !stopPolling) {
-      const delay = unavailableStreak === 1 ? 1500 : snapshot?.registration ? 1500 : 10_000
-      timer = setTimeout(() => void refreshRemoteState(), delay)
+      if (isPagePaused()) {
+        wasPaused = true
+      } else {
+        const delay = unavailableStreak === 1
+          ? 1500
+          : errorStreak > 0
+            ? Math.min(MAX_BACKOFF_MS, 10_000 * 2 ** (errorStreak - 1))
+            : snapshot?.registration ? 1500 : 10_000
+        timer = setTimeout(() => void refreshRemoteState(), delay)
+      }
     }
+  }
+}
+function watchPageVisibility(): () => void {
+  if (typeof document === 'undefined') return () => {}
+  const sync = () => {
+    if (isPagePaused()) {
+      wasPaused = true
+      clearTimeout(timer)
+      timer = undefined
+      return
+    }
+    if (!wasPaused) return
+    wasPaused = false
+    if (listeners.size && !terminalError && unavailableStreak < 2) void refreshRemoteState()
+  }
+  document.addEventListener?.('visibilitychange', sync)
+  let observer: MutationObserver | undefined
+  if (typeof MutationObserver === 'function' && document.documentElement) {
+    try {
+      observer = new MutationObserver(sync)
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-away'] })
+    } catch {
+      observer = undefined
+    }
+  }
+  return () => {
+    document.removeEventListener?.('visibilitychange', sync)
+    observer?.disconnect()
   }
 }
 function subscribe(fn: ()=>void) {
   listeners.add(fn)
   if (listeners.size === 1) {
-    unsubscribeHost = hostStore.subscribe((s,p) => { if (s.home !== p.home || s.epoch !== p.epoch || s.link !== p.link || s.remoteVoice !== p.remoteVoice) { unavailableStreak = 0; publish(null); void refreshRemoteState() } })
+    wasPaused = isPagePaused()
+    unsubscribeVisibility = watchPageVisibility()
+    unsubscribeHost = hostStore.subscribe((s,p) => {
+      if (s.home !== p.home || s.epoch !== p.epoch || s.link !== p.link || s.remoteVoice !== p.remoteVoice) {
+        unavailableStreak = 0; errorStreak = 0; terminalError = false; wasPaused = false
+        publish(null)
+        void refreshRemoteState()
+      }
+    })
     void refreshRemoteState()
   }
-  return () => { listeners.delete(fn); if (!listeners.size) { ++refreshId; clearTimeout(timer); unsubscribeHost?.(); unavailableStreak = 0; snapshot = null } }
+  return () => {
+    listeners.delete(fn)
+    if (!listeners.size) {
+      ++refreshId; clearTimeout(timer); timer = undefined
+      unsubscribeHost?.(); unsubscribeHost = undefined
+      unsubscribeVisibility?.(); unsubscribeVisibility = undefined
+      unavailableStreak = 0; errorStreak = 0; terminalError = false; wasPaused = false
+      snapshot = null; snapshotJson = 'null'
+    }
+  }
 }
 export const useRemoteState = () => useSyncExternalStore(subscribe, () => snapshot, () => null)
 

@@ -97,11 +97,12 @@ test('inspection reopen uses the actual setup store without resetting a mounted 
   try {
     const {useSetup}=await import('../src/features/onboarding/store.ts')
     const state=useSetup.getState()
-    useSetup.setState({open:false,run:40,automaticTools:true})
+    useSetup.setState({open:false,run:40,automaticTools:true,inspecting:false})
     state.openForInspection()
     assert.equal(useSetup.getState().open,true)
     assert.equal(useSetup.getState().run,41)
     assert.equal(useSetup.getState().automaticTools,false)
+    assert.equal(useSetup.getState().inspecting,true)
     assert.deepEqual(useSetup.getState().tale,startTale())
     useSetup.getState().tell('on',{pi:null,connected:[],claude:false,smart:false,asked:null})
     state.openForInspection()
@@ -110,7 +111,8 @@ test('inspection reopen uses the actual setup store without resetting a mounted 
     assert.equal(useSetup.getState().run,41)
     state.openSetup()
     assert.deepEqual(useSetup.getState().tale,startTale())
-    assert.equal(useSetup.getState().automaticTools,true)
+    assert.equal(useSetup.getState().automaticTools,false)
+    assert.equal(useSetup.getState().inspecting,false)
     assert.equal(useSetup.getState().run,42)
     useSetup.setState(state)
   } finally { if(previous)Object.defineProperty(globalThis,'location',previous);else Reflect.deleteProperty(globalThis,'location') }

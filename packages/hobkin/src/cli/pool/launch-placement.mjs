@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs';
+import { macWorkspaceLabel } from '../native-mac/agent.mjs';
 import { macAt } from '../native-mac/registry.mjs';
 import { macBinding } from '../native-mac/grant.mjs';
 import { isAbsolute, relative } from 'node:path';
@@ -66,7 +67,7 @@ export function checkLaunchPlacement(root, home, args, compute, binding, guard) 
       || !sameTarget(plan.machine, compute.machine) || !same(macBinding(effective), compute.binding)) refuse();
     if (compute.macHome) {
       if (args.cwd !== home || plan.grant !== 'none' || plan.project !== undefined || plan.revision !== undefined
-        || compute.project !== '~/Poetry' || compute.revision !== null || compute.relativeCwd !== '.' || compute.checkout !== null) refuse();
+        || compute.project !== macWorkspaceLabel(process.env, mac.workspace) || compute.revision !== null || compute.relativeCwd !== '.' || compute.checkout !== null) refuse();
     } else {
       const source = launchProjectSource(root, home, args.cwd);
       if (plan.grant !== 'project' || plan.project !== source.project || plan.revision !== source.revision

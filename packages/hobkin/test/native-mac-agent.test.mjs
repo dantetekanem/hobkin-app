@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { runMacAgent } from '../src/cli/native-mac/agent.mjs';
+import { macWorkspaceDir, macWorkspaceLabel, runMacAgent } from '../src/cli/native-mac/agent.mjs';
 
 const MODULE = fileURLToPath(new URL('../src/cli/native-mac/agent.mjs', import.meta.url));
 const SESSION = '0f6d7c1e-3b52-4a8e-9d10-5c2f7a9b1e44';
@@ -46,7 +46,7 @@ const plan = value => writeFileSync(join(home, 'plan.json'), JSON.stringify(valu
 const replies = (changes = {}, rest = {}) => plan({ stdout: JSON.stringify({ ...answer, ...changes }), ...rest });
 const run = (request = {}, options = {}) => runMacAgent(
   { directory, relativeCwd: '.', revision: REVISION, model: 'gemini-4-neon-high', effort: 'default', text: 'Fix the button.', ...request },
-  { user: { username: 'casey', homedir: home, shell: '/bin/zsh' }, killGraceMs: 250, drainMs: 250, ...options });
+  { user: { username: 'casey', homedir: home, shell: '/bin/zsh' }, env: {}, killGraceMs: 250, drainMs: 250, ...options });
 const failsWith = (code, extra = () => true) => error => {
   assert.equal(error.name, 'MacAgentError');
   assert.equal(error.code, code, error.message);
@@ -123,7 +123,12 @@ test('the goal ends with the task as written and says where work, evidence and s
   assert.ok(goal.endsWith(text));
   assert.ok(!goal.startsWith('-') && !goal.startsWith('/'));
   for (const part of [REVISION, 'app/web', join(directory, '.hobkin-evidence'), join(directory, '.hobkin-scratch'),
-    join(home, 'lab/browser/node_modules/playwright'), 'chromiumSandbox: true', '127.0.0.1']) assert.ok(goal.includes(part), part);
+    'chromiumSandbox: true', '127.0.0.1']) assert.ok(goal.includes(part), part);
+  assert.doesNotMatch(goal, /lab\/browser\/node_modules\/playwright|Poetry/);
+
+  const customPlaywright = join(home, 'tools/playwright');
+  await run({ text }, { env: { HOBKIN_MAC_PLAYWRIGHT_PATH: customPlaywright } });
+  assert.ok(seen().argv.at(-1).includes(customPlaywright));
 });
 
 test('agy gets a clean environment and nothing of the caller\'s', async () => {
@@ -137,10 +142,25 @@ test('agy gets a clean environment and nothing of the caller\'s', async () => {
   }
   // macOS adds __CF_USER_TEXT_ENCODING to every process by itself.
   const env = Object.fromEntries(Object.entries(seen().env).filter(([key]) => !key.startsWith('__CF')));
-  assert.deepEqual(Object.keys(env).sort(), ['HOME', 'LOGNAME', 'PATH', 'PLAYWRIGHT_BROWSERS_PATH', 'SHELL', 'TMPDIR', 'USER']);
+  assert.deepEqual(Object.keys(env).sort(), ['HOME', 'LOGNAME', 'PATH', 'SHELL', 'TMPDIR', 'USER']);
   assert.deepEqual([env.HOME, env.USER, env.LOGNAME, env.SHELL], [home, 'casey', 'casey', '/bin/zsh']);
-  assert.equal(env.PLAYWRIGHT_BROWSERS_PATH, join(home, 'lab/qa/tools'));
+  assert.equal(env.PLAYWRIGHT_BROWSERS_PATH, undefined);
   assert.equal(env.PATH.split(':')[0], join(home, '.local/bin'));
+
+  const browsers = join(home, 'browsers');
+  await run({}, { env: { PLAYWRIGHT_BROWSERS_PATH: browsers } });
+  assert.equal(seen().env.PLAYWRIGHT_BROWSERS_PATH, browsers);
+});
+
+test('workspace folder defaults to ~/Projects, honors HOBKIN_MAC_WORKSPACE and refuses traversal', () => {
+  assert.equal(macWorkspaceDir({}), 'Projects');
+  assert.equal(macWorkspaceLabel({}), '~/Projects');
+  assert.equal(macWorkspaceDir({ HOBKIN_MAC_WORKSPACE: '~/Code' }), 'Code');
+  assert.equal(macWorkspaceLabel({ HOBKIN_MAC_WORKSPACE: 'Work_2' }), '~/Work_2');
+  assert.equal(macWorkspaceLabel({ HOBKIN_MAC_WORKSPACE: 'Code' }, '~/Custom'), '~/Custom');
+  for (const bad of ['../etc', '/etc', '.hidden', 'a/b', 'has space']) {
+    assert.throws(() => macWorkspaceDir({ HOBKIN_MAC_WORKSPACE: bad }), failsWith('invalid-request'));
+  }
 });
 
 test('an invalid request never starts agy', async () => {

@@ -18,18 +18,21 @@ const DAY = 24 * HOUR;
 export const MOST_NAME = 80;
 export const MOST_COMMAND = 4000;
 export const MOST_NOTE = 1000;
-// A schedule repeats at most once a minute, and as seldom as its agent says.
+// A schedule repeats at most once a minute for bounded shell watches, and at most every 5 minutes for plain timed wakes or wakeOn always.
 export const SHORTEST_EVERY_MS = MINUTE;
-// A schedule an agent gave no lifetime ends after this. One may live as long as its agent says, or have no end at all.
+export const SHORTEST_WAKE_EVERY_MS = 5 * MINUTE;
+// A schedule an agent gave no lifetime ends after this, and no agent-created schedule may outlive MAX_LIFETIME_MS.
 export const LIFETIME_MS = 2 * HOUR;
-/** The lifetime an agent gives for a schedule with no end. */
+export const MAX_LIFETIME_MS = 7 * DAY;
+/** Legacy sentinel formerly accepted for no end; now refused for agent-created schedules. */
 export const NO_END = 'none';
 export const TIMEOUT_MS = 2 * MINUTE;
 export const SHORTEST_TIMEOUT_MS = 5000;
 export const LONGEST_TIMEOUT_MS = 10 * MINUTE;
-// How many times a schedule wakes its agent when the agent says nothing. It may say any number, or none for no cap.
+// How many times a schedule wakes its agent when the agent says nothing, and the hard ceiling on agent-created wakes.
 export const DEFAULT_WAKES = 12;
-/** A schedule's cap on wakes: its own, null for none, or the default for one stored before schedules had their own. */
+export const MAX_WAKES = 50;
+/** A schedule's cap on wakes: its own, null for legacy persisted schedules with none, or the default. */
 export const wakeCap = schedule => (schedule.maxWakes === undefined ? DEFAULT_WAKES : schedule.maxWakes);
 export const MOST_PER_OWNER = 5;
 export const MOST_IN_HOME = 20;
@@ -127,16 +130,18 @@ function wordsRefusal({ name, command, note, wakeOn, stopOn, pendingExit, timeou
  * How often, how long and how it wakes and stops, in milliseconds where it is a span: `{ every, lifetime, timeout }`
  * with `every` null for a schedule that fires once, or `{ refused }`.
  */
-function timing({ every: everyAsked, expiresIn, timeoutMs, maxRuns, maxWakes, pendingExit, wakeOn, stopOn }) {
+function timing({ command, every: everyAsked, expiresIn, timeoutMs, maxRuns, maxWakes, pendingExit, wakeOn, stopOn }) {
   const every = everyAsked === undefined ? null : parseDuration(everyAsked);
   const everyFits = every !== null && every >= SHORTEST_EVERY_MS && every % 1000 === 0;
   if (everyAsked !== undefined && !everyFits) return refuse('every is a duration from 1m, such as 2m, 6h or 1d.');
+  if (every !== null && (command === undefined || wakeOn === 'always') && every < SHORTEST_WAKE_EVERY_MS) {
+    return refuse('Plain timed wakes and wakeOn always repeat at most every 5m. Use a shell command with wakeOn change, failure or success for 1m checks.');
+  }
 
-  // How long it lives is the agent's to say, with no most, and `none` gives it no end. Null is no end.
-  const endless = typeof expiresIn === 'string' && expiresIn.trim().toLowerCase() === NO_END;
-  const lifetime = expiresIn === undefined ? LIFETIME_MS : endless ? null : parseDuration(expiresIn);
-  if (!endless && (lifetime === null || lifetime < MINUTE)) {
-    return refuse(`expiresIn is a duration from 1m, such as 2h or 3d, or ${NO_END} for no end. Without it, it ends after 2h.`);
+  // Every agent-created schedule has a bounded lifetime of 1m to 7d.
+  const lifetime = expiresIn === undefined ? LIFETIME_MS : parseDuration(expiresIn);
+  if (lifetime === null || lifetime < MINUTE || lifetime > MAX_LIFETIME_MS) {
+    return refuse('expiresIn is a duration from 1m to 7d, such as 2h or 3d. Without it, it ends after 2h.');
   }
 
   const timeout = timeoutMs === undefined ? TIMEOUT_MS : timeoutMs;
@@ -145,9 +150,9 @@ function timing({ every: everyAsked, expiresIn, timeoutMs, maxRuns, maxWakes, pe
   }
   // As many runs as its agent caps it at, with no most, and no cap unless it says one.
   if (maxRuns !== undefined && (!Number.isInteger(maxRuns) || maxRuns < 1)) return refuse('maxRuns is a number of runs from 1. Without it, there is no cap on runs.');
-  const capped = Number.isInteger(maxWakes) && maxWakes >= 1;
-  if (maxWakes !== undefined && maxWakes !== NO_END && !capped) {
-    return refuse(`maxWakes is a number of wakes from 1, or ${NO_END} for no cap. Without it, ${DEFAULT_WAKES}.`);
+  const capped = Number.isInteger(maxWakes) && maxWakes >= 1 && maxWakes <= MAX_WAKES;
+  if (maxWakes !== undefined && !capped) {
+    return refuse(`maxWakes is a number of wakes from 1 to ${MAX_WAKES}. Without it, ${DEFAULT_WAKES}.`);
   }
 
   // As many codes as its agent names, each kept once, 0 too for a command that exits 0 while it waits.
@@ -242,11 +247,10 @@ export function askedSchedule(request, { now, owner, cwd, live = [], id = random
         timeoutMs: timeout,
       } : {}),
       ...(maxRuns === undefined ? {} : { maxRuns }),
-      // Null is no cap on wakes.
-      maxWakes: maxWakes === undefined ? DEFAULT_WAKES : maxWakes === NO_END ? null : maxWakes,
+      maxWakes: maxWakes === undefined ? DEFAULT_WAKES : maxWakes,
       lifetimeMs: lifetime,
       createdAt: iso(now),
-      until: until === null ? null : iso(until),
+      until: iso(until),
       nextAt: iso(first),
       state: 'waiting',
       runs: 0,

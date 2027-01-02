@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { refreshRemoteState, remoteOwner, useRemoteState } from '@/features/voice/RemoteVoiceBanner.tsx'
+import { subscribeClock } from '@/lib/clock.ts'
+import { hostStore, useHost } from '@/lib/host/index.ts'
 
 type Attempt = { id: string; image: string; expiresAt: number; claim?: {deviceId:string; deviceName:string; sasCode:string; grants:string[]} }
 export function RemoteVoiceSection() {
+  const connected = useHost((state) => state.link === 'open')
   const current = useRemoteState(), [busy,setBusy] = useState(false), [note,setNote] = useState('')
   const [approvals,setApprovals] = useState(false), [attempt,setAttempt] = useState<Attempt | null>(null)
   const [origin,setOrigin] = useState('https://api.hobkin.dev'), [name,setName] = useState('My Mac'), [credentialType,setCredentialType] = useState('challengeToken')
@@ -26,26 +29,30 @@ export function RemoteVoiceSection() {
     return { deviceId: claim.deviceId, deviceName: claim.deviceName, sasCode: claim.sasCode, grants: claim.grants }
   }
   useEffect(() => {
-    if (!attempt || attempt.claim) return
+    if (!attempt || attempt.claim || !connected) return
     let cancelled = false
+    let pending = false
     const attemptId = attempt.id, expiresAt = attempt.expiresAt, generation = version.current
-    const poll = async () => {
-      if (cancelled || working.current || Date.now() >= expiresAt) return
-      try {
-        const result = await remoteOwner({ action: 'inspect', id: attemptId })
-        if (cancelled || generation !== version.current) return
-        const parsed = parseClaim(attemptId, expiresAt, result)
-        if (parsed) {
-          setNote('')
-          setAttempt(prev => (prev && prev.id === attemptId && !prev.claim ? { ...prev, claim: parsed } : prev))
-        }
-      } catch {
-        // Not claimed yet; keep waiting until scanned or expired.
-      }
+    const poll = () => {
+      if (cancelled || pending || working.current || Date.now() >= expiresAt || hostStore.getState().link !== 'open') return
+      pending = true
+      void remoteOwner({ action: 'inspect', id: attemptId })
+        .then((result) => {
+          if (cancelled || generation !== version.current) return
+          const parsed = parseClaim(attemptId, expiresAt, result)
+          if (parsed) {
+            setNote('')
+            setAttempt(prev => (prev && prev.id === attemptId && !prev.claim ? { ...prev, claim: parsed } : prev))
+          }
+        })
+        .catch(() => {
+          // Not claimed yet; keep waiting until scanned or expired.
+        })
+        .finally(() => { pending = false })
     }
-    const interval = setInterval(() => { void poll() }, 2000)
-    return () => { cancelled = true; clearInterval(interval) }
-  }, [attempt?.id, attempt?.claim, attempt?.expiresAt])
+    const stop = subscribeClock(2000, poll)
+    return () => { cancelled = true; stop() }
+  }, [attempt?.id, attempt?.claim, attempt?.expiresAt, connected])
   async function act(body: Record<string, unknown>, done?: (result: Record<string,unknown>)=>void) {
     if (working.current) return
     const generation = version.current; working.current = true; setBusy(true); setNote('')

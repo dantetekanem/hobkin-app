@@ -13,10 +13,13 @@ export { RUN_MARKER };
  */
 
 export const MEMORY_REQUESTS = 'memory-requests';
+/** Set on durable Hobkins spawned with `privateMemories: false` so CLI requests stay restricted to shared memories. */
+export const TURN_MEMORY_SCOPE = 'HOBKIN_TURN_MEMORY_SCOPE';
 export const MEMORY_USAGE = 'Usage: hobkin memory [list [kind] | tree [branch] | hot | routine <id> | get <name> | search <words> [--kind kind] [--limit n] | add | change | forget <name> | restore <name> | suggest]. add, change and suggest read the memory as JSON on standard input, with the fields hobkin_remember takes.';
 const LIST_BYTES = 65536;
 const MOST_INPUT = 16384;
 const TOKEN = /^[0-9a-f]{32}$/;
+const SHARED_TOKEN = /^shared:([0-9a-f]{32})$/;
 const SAVES_IN_A_TURN = "Nothing was saved: hobkin memory saves only inside a durable Hobkin's turn. From your own session, use hobkin remember <text>, which saves it at once; from a run Hobkin started, use hobkin memory suggest only if asked to pass on a lasting fact about the user.";
 const SAVE_IT = 'Inside your turn you save a memory yourself: use hobkin memory add.';
 
@@ -73,24 +76,29 @@ async function requestOf(args, input) {
  * What one request answers with `handler` (`memoryHandler`), `{ text, ... }`: in the running Hobkin for a durable turn,
  * and in the command itself anywhere else. `list` with no kind is the whole index the handler's reader may have.
  */
-export function answerMemoryRequest(root, handler, { action, params = {} } = {}, { now = Date.now(), private: includePrivate = true } = {}) {
+export function answerMemoryRequest(root, handler, { action, params = {}, private: requestedPrivate } = {}, { now = Date.now(), private: includePrivate = true } = {}) {
+  const allowPrivate = includePrivate !== false && requestedPrivate !== false;
+  // Never let a private-capable keeper handler answer a shared-only request.
+  const effectiveHandler = !allowPrivate && handler?.remember
+    ? memoryHandler(root, { kind: 'run', title: 'restricted' }, { now: () => now })
+    : handler;
   if (action === 'list' && !params.kind) {
-    const text = memoryIndex(root, { private: includePrivate, maxBytes: LIST_BYTES, now, recall: 'hobkin memory', by: includePrivate ? 'hobkin' : 'run' });
+    const text = memoryIndex(root, { private: allowPrivate, maxBytes: LIST_BYTES, now, recall: 'hobkin memory', by: allowPrivate ? 'hobkin' : 'run' });
     return { text: text || 'Hobkin remembers nothing yet.' };
   }
-  if (action === 'list') return handler.recall({ kind: params.kind, limit: 20 });
-  if (action === 'tree') return handler.recall({ branch: params.branch ?? '' });
-  if (action === 'hot') return handler.recall({ hot: true });
-  if (action === 'routine') return handler.recall({ routine: params.routine });
-  if (action === 'get') return handler.recall({ name: params.name });
-  if (action === 'search') return handler.recall(params);
+  if (action === 'list') return effectiveHandler.recall({ kind: params.kind, limit: 20 });
+  if (action === 'tree') return effectiveHandler.recall({ branch: params.branch ?? '' });
+  if (action === 'hot') return effectiveHandler.recall({ hot: true });
+  if (action === 'routine') return effectiveHandler.recall({ routine: params.routine });
+  if (action === 'get') return effectiveHandler.recall({ name: params.name });
+  if (action === 'search') return effectiveHandler.recall(params);
   if (action === 'suggest') {
-    if (!handler.suggest) throw Error(SAVE_IT);
-    return handler.suggest(params);
+    if (!effectiveHandler.suggest) throw Error(SAVE_IT);
+    return effectiveHandler.suggest(params);
   }
   if (['add', 'change', 'forget', 'restore'].includes(action)) {
-    if (!handler.remember) throw Error(SAVES_IN_A_TURN);
-    return handler.remember({ ...params, action });
+    if (!effectiveHandler.remember) throw Error(SAVES_IN_A_TURN);
+    return effectiveHandler.remember({ ...params, action });
   }
   throw Error(MEMORY_USAGE);
 }
@@ -104,9 +112,12 @@ const titleOf = value => (typeof value === 'string' ? value.replace(/[\x00-\x1f\
 export async function runMemoryCommand(root, args, { env = process.env, input = process.stdin, waitMs, now = Date.now(), from } = {}) {
   const request = await requestOf(args, input);
   const token = env[TURN_TOKEN];
-  if (typeof token === 'string' && TOKEN.test(token)) {
-    if (request.action === 'suggest') throw Error(SAVE_IT);
-    return askRunning(root, MEMORY_REQUESTS, { token, ...request }, { waitMs });
+  const sharedMatch = typeof token === 'string' ? SHARED_TOKEN.exec(token) : null;
+  const sharedOnly = env[TURN_MEMORY_SCOPE] === 'shared' || Boolean(sharedMatch);
+  if (sharedMatch || (typeof token === 'string' && TOKEN.test(token))) {
+    if (!sharedOnly && request.action === 'suggest') throw Error(SAVE_IT);
+    const rawToken = sharedMatch ? sharedMatch[1] : token;
+    return askRunning(root, MEMORY_REQUESTS, { token: rawToken, ...request, ...(sharedOnly ? { private: false } : {}) }, { waitMs });
   }
   const run = titleOf(env[RUN_MARKER]);
   // Not a turn: the shared memories only, and a suggestion from the run that typed it, or from the session it names.

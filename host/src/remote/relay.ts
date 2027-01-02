@@ -1,6 +1,8 @@
 import { isRemoteEngine } from '#shared/remote/messaging.ts'
 import { phoneSession, type PhoneSession } from './phone.ts'
 import { randomBytes } from 'node:crypto'
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { WebSocket } from 'ws'
 import { canonicalDeviceRequest, isObject, parseWireObject } from '#shared/remote/canonical.ts'
 
@@ -21,11 +23,30 @@ interface DeviceApiOptions {
   now?: () => number
   nonce?: () => string
 }
+const MAX_RETRY_AFTER_MS = 86_400_000
+
+/** Parses an HTTP `Retry-After` header (delta seconds or HTTP-date) into milliseconds, or 0 if absent/invalid. */
+export function parseRetryAfterMs(header: string | null, nowMs = Date.now()): number {
+  if (!header) return 0
+  const trimmed = header.trim()
+  if (!trimmed) return 0
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed)
+    return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1_000, MAX_RETRY_AFTER_MS) : 0
+  }
+  const when = Date.parse(trimmed)
+  if (!Number.isFinite(when)) return 0
+  const delta = when - nowMs
+  return delta > 0 ? Math.min(Math.ceil(delta), MAX_RETRY_AFTER_MS) : 0
+}
+
 export class DeviceRequestError extends Error {
   readonly status: number | null
-  constructor(status: number | null) {
+  readonly retryAfterMs: number
+  constructor(status: number | null, retryAfterMs = 0) {
     super('Device request unavailable')
     this.status = status // null when the network request failed without an HTTP response
+    this.retryAfterMs = Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? Math.ceil(retryAfterMs) : 0
   }
 }
 export async function signedDeviceRequest(
@@ -68,7 +89,9 @@ export async function signedDeviceRequest(
       },
     }),
   ).catch(() => { throw new DeviceRequestError(null) })
-  if (!response.ok) throw new DeviceRequestError(response.status)
+  if (!response.ok) {
+    throw new DeviceRequestError(response.status, parseRetryAfterMs(response.headers.get('retry-after'), (o.now ?? Date.now)()))
+  }
   return response
 }
 
@@ -92,9 +115,84 @@ const CHECK = { every: 30, dead: 30 }
 /** In a call. */
 const CALL_CHECK = { every: 1, dead: 3 }
 
+const RELAY_CALL_RETRY_CAP_MS = 10_000
+const RELAY_IDLE_RETRY_CAP_MS = 120_000
+
 /** How long this Mac waits before it dials the relay again. It never gives up: a phone can reach it in no other way. */
-export function relayRetryMs(attempt: number, isCalling: boolean): number {
-  return Math.min(isCalling ? 2_000 : 30_000, 500 * 2 ** attempt) + Math.floor(Math.random() * 500)
+export function relayRetryMs(attempt: number, isCalling: boolean, retryAfterMs = 0): number {
+  const safeAttempt = Math.max(0, Math.min(30, Math.floor(attempt)))
+  const cap = isCalling ? RELAY_CALL_RETRY_CAP_MS : RELAY_IDLE_RETRY_CAP_MS
+  const base = Math.min(cap, 500 * 2 ** safeAttempt)
+  const jittered = Math.round(base * (0.5 + Math.random() * 0.5))
+  const floor = Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? Math.ceil(retryAfterMs) : 0
+  return Math.max(jittered, floor)
+}
+
+export interface SeenSessionsStore {
+  has(sessionId: string): boolean
+  add(sessionId: string): void
+}
+
+const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Bounded, owner-only file-backed replay cache for `e2ee_hello_init` session IDs so previously
+ * accepted handshakes cannot be replayed after a host restart.
+ */
+export class PersistentSessionReplayStore implements SeenSessionsStore {
+  readonly #file: string
+  readonly #maxEntries: number
+  readonly #seen = new Set<string>()
+
+  constructor(file: string, maxEntries = 4096) {
+    this.#file = file
+    this.#maxEntries = Math.max(1, Math.floor(maxEntries))
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed.slice(-this.#maxEntries)) {
+          if (typeof entry === 'string' && SESSION_ID_RE.test(entry)) {
+            this.#seen.add(entry.toLowerCase())
+          }
+        }
+      }
+    } catch {
+      // Fresh or unreadable cache starts empty; future writes recreate it cleanly.
+    }
+  }
+
+  get size(): number {
+    return this.#seen.size
+  }
+
+  has(sessionId: string): boolean {
+    return this.#seen.has(sessionId.toLowerCase())
+  }
+
+  add(sessionId: string): void {
+    const normalized = sessionId.toLowerCase()
+    if (!SESSION_ID_RE.test(normalized)) return
+    this.#seen.delete(normalized)
+    this.#seen.add(normalized)
+    while (this.#seen.size > this.#maxEntries) {
+      const oldest = this.#seen.values().next().value
+      if (!oldest) break
+      this.#seen.delete(oldest)
+    }
+    this.#persist()
+  }
+
+  #persist(): void {
+    try {
+      mkdirSync(dirname(this.#file), { recursive: true, mode: 0o700 })
+      const temp = `${this.#file}.${randomBytes(4).toString('hex')}.tmp`
+      writeFileSync(temp, JSON.stringify([...this.#seen]), { mode: 0o600 })
+      chmodSync(temp, 0o600)
+      renameSync(temp, this.#file)
+    } catch {
+      // Keep the in-memory replay fence active even if disk persistence fails transiently.
+    }
+  }
 }
 
 /** Exclusively outbound. This socket has no server, loopback command or broadcast interface. */
@@ -286,7 +384,7 @@ export function bindRemoteVoice(
   homeEpoch: () => string | null,
   restricted?: RestrictedActionSeat,
   audit?: (line: string) => void,
-  sessions = new Set<string>(),
+  sessions: Set<string> | SeenSessionsStore = new Set<string>(),
   hasRestrictedExecutor = false,
 ) {
   type Media = Awaited<ReturnType<VoiceBridge['openRemote']>>
@@ -348,7 +446,7 @@ export function bindRemoteVoice(
       lose()
       // Used up from here on, also if it never gets to be live.
       sessions.add(info.sessionId)
-      if (sessions.size > 4096) sessions.delete(sessions.values().next().value!)
+      if (sessions instanceof Set && sessions.size > 4096) sessions.delete(sessions.values().next().value!)
     }
     if (!pulse) {
       lastWall = Date.now()
@@ -768,7 +866,8 @@ export function bindRemoteVoice(
                   !messageId ||
                   (!text && !files && (!images || images.length === 0)) ||
                   !lease.principal.grants.includes('chat') ||
-                  !lease.principal.grants.includes('agents_read')
+                  !lease.principal.grants.includes('agents_read') ||
+                  !lease.principal.grants.includes('approvals')
                 ) {
                   guard()
                   send(
@@ -778,7 +877,7 @@ export function bindRemoteVoice(
                       agent_id: agentId || 'unknown',
                       message_id: messageId,
                       status: 'denied',
-                      error_code: 'agents_scope_required',
+                      error_code: !lease.principal.grants.includes('approvals') ? 'approvals_scope_required' : 'agents_scope_required',
                     }),
                   )
                   return
@@ -851,7 +950,8 @@ export function bindRemoteVoice(
                   !requestId ||
                   (!text && !msg.engine && !files && (!images || images.length === 0)) ||
                   !lease.principal.grants.includes('chat') ||
-                  !lease.principal.grants.includes('agents_read')
+                  !lease.principal.grants.includes('agents_read') ||
+                  !lease.principal.grants.includes('approvals')
                 ) {
                   guard()
                   send(
@@ -860,7 +960,7 @@ export function bindRemoteVoice(
                       lease_id: lease.id,
                       request_id: requestId,
                       status: 'denied',
-                      error_code: 'agents_scope_required',
+                      error_code: !lease.principal.grants.includes('approvals') ? 'approvals_scope_required' : 'agents_scope_required',
                     }),
                   )
                   return

@@ -6,7 +6,7 @@ import type { ReviewCi } from '#shared/review/ci.ts'
 import { reviewIdOf, targetOfReviewId, type ReviewTarget } from '#shared/review/ids.ts'
 import type { Review, ReviewFileContents } from '#shared/review/types.ts'
 import type { GhCall } from '../src/review/gh.ts'
-import { createGitHubRestClient, GitHubRateLimitError, parseIncludedHttp } from '../src/review/github-client.ts'
+import { createGitHubRestClient, GitHubRateLimitError, parseIncludedHttp, parseRetryAfter } from '../src/review/github-client.ts'
 import { GRAPH_RULES, Reviews } from '../src/review/reviews.ts'
 import { reviewStore } from '../src/review/store.ts'
 import { temporaryDirectory } from './support.ts'
@@ -390,4 +390,136 @@ test('opening a review interactively checks staleness and CI immediately even ri
   assert.equal(reviews.status(id).head, movedHead)
   assert.equal(reviews.status(id).stale, true)
   assert.equal(reviews.status(id).ci?.state, 'passed')
+})
+
+test('GitHubRestClient honors Retry-After (delta seconds and HTTP-date) on secondary rate limits even when X-RateLimit-Remaining is non-zero', async () => {
+  let now = 1_700_000_000_000
+  const coreResetSec = Math.floor((now + 3_600_000) / 1000)
+  let calls = 0
+
+  assert.equal(parseRetryAfter(new Map([['retry-after', '45']]), now), now + 45_000)
+  const httpDate = new Date(now + 90_000).toUTCString()
+  assert.equal(parseRetryAfter(new Map([['retry-after', httpDate]]), now), Date.parse(httpDate))
+  assert.equal(parseRetryAfter(new Map([['retry-after', 'not-a-date']]), now), null)
+
+  let mode: 'secondary-delta' | 'secondary-date' | 'ok' = 'secondary-delta'
+  const gh: GhCall = async (args) => {
+    calls += 1
+    if (mode === 'secondary-delta') {
+      return {
+        kind: 'failed',
+        code: 1,
+        stdout: `HTTP/2.0 403 Forbidden\r\nx-ratelimit-limit: 5000\r\nx-ratelimit-remaining: 4800\r\nx-ratelimit-reset: ${coreResetSec}\r\nretry-after: 45\r\n\r\n{"message":"You have exceeded a secondary rate limit"}`,
+        stderr: 'gh: You have exceeded a secondary rate limit (HTTP 403)',
+      }
+    }
+    if (mode === 'secondary-date') {
+      const targetDate = new Date(now + 90_000).toUTCString()
+      return {
+        kind: 'failed',
+        code: 1,
+        stdout: `HTTP/2.0 429 Too Many Requests\r\nx-ratelimit-limit: 5000\r\nx-ratelimit-remaining: 4799\r\nx-ratelimit-reset: ${coreResetSec}\r\nretry-after: ${targetDate}\r\n\r\n{"message":"Too Many Requests"}`,
+        stderr: 'gh: HTTP 429 Too Many Requests',
+      }
+    }
+    return {
+      kind: 'done',
+      stdout: http200({ ok: args.at(-1) }, { 'x-ratelimit-remaining': '4798', 'x-ratelimit-reset': String(coreResetSec) }),
+    }
+  }
+
+  const client = createGitHubRestClient(gh, { now: () => now })
+
+  // Secondary 403 with Retry-After=45s and remaining=4800 blocks for 45s without clobbering remaining to 0.
+  await assert.rejects(() => client.api({ path: 'repos/acme/shop/pulls/10' }), GitHubRateLimitError)
+  assert.equal(calls, 1)
+  assert.equal(client.isRateLimited(), true)
+  assert.equal(client.canRunBackground(), false)
+  assert.equal(client.stats().remaining, 4800)
+  assert.equal(client.stats().secondaryBlockedUntil, now + 45_000)
+  assert.equal(client.stats().blockedUntil, now + 45_000)
+
+  // While within the 45s secondary window, subsequent requests fail fast with 0 gh calls.
+  await assert.rejects(() => client.api({ path: 'repos/acme/shop/pulls/11' }), GitHubRateLimitError)
+  assert.equal(calls, 1)
+
+  // Advancing past 45s clears secondary limit immediately (does NOT stay stuck for the 1h core reset!).
+  now += 46_000
+  assert.equal(client.isRateLimited(), false)
+  assert.equal(client.canRunBackground(), true)
+
+  // HTTP-date Retry-After on 429 with non-zero remaining is also parsed and enforced.
+  mode = 'secondary-date'
+  const expectedUntil = Date.parse(new Date(now + 90_000).toUTCString())
+  await assert.rejects(() => client.api({ path: 'repos/acme/shop/pulls/12' }), GitHubRateLimitError)
+  assert.equal(calls, 2)
+  assert.equal(client.stats().secondaryBlockedUntil, expectedUntil)
+  assert.equal(client.canRunBackground(), false)
+
+  now = expectedUntil + 1_000
+  mode = 'ok'
+  assert.equal(client.canRunBackground(), true)
+  await client.api({ path: 'repos/acme/shop/pulls/12' })
+  assert.equal(calls, 3)
+})
+
+test('readMerge respects githubClient background budget and propagates gh pr view rate-limit errors into the shared breaker', async (t) => {
+  const root = temporaryDirectory(t)
+  const store = reviewStore(root)
+  let now = 1_700_000_000_000
+  const coreResetSec = Math.floor((now + 300_000) / 1000)
+  const head = SAMPLE.change.head
+  const prViewCalls: string[] = []
+  let prViewMode: 'rate-limit' | 'ok' = 'rate-limit'
+
+  const gh: GhCall = async (args) => {
+    if (args[0] === 'pr' && args[1] === 'view') {
+      prViewCalls.push(args[2] ?? '')
+      if (prViewMode === 'rate-limit') {
+        return { kind: 'failed', code: 1, stdout: '', stderr: 'gh: API rate limit exceeded (HTTP 403)' }
+      }
+      return {
+        kind: 'done',
+        stdout: JSON.stringify({ headRefOid: head, headRefName: 'feat', baseRefName: 'main', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', statusCheckRollup: [] }),
+      }
+    }
+    return {
+      kind: 'done',
+      stdout: http200({ login: 'dev' }, { 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': '400', 'x-ratelimit-reset': String(coreResetSec) }),
+    }
+  }
+
+  const githubClient = createGitHubRestClient(gh, { now: () => now, reserveQuota: 500 })
+  // Prime client with remaining=400 (<= 500 reserve): background budget is exhausted, interactive still open.
+  await githubClient.api({ path: 'user', priority: 'interactive' })
+  assert.equal(githubClient.canRunBackground(), false)
+
+  const reviews = new Reviews({
+    store,
+    now: () => now,
+    gh,
+    githubClient,
+    sources: {
+      change: { head: async () => null, read: async () => Promise.reject(new Error('no')) },
+      pull: { head: async () => head, read: async () => Promise.reject(new Error('no')) },
+    },
+    work: () => ({ workAction: async () => ({}) }),
+    card: () => null,
+  })
+  t.after(() => reviews.close())
+
+  // Background look skips gh pr view entirely while !canRunBackground().
+  await reviews.lookAgain('pr:acme/shop/50', () => now, 'background')
+  assert.equal(prViewCalls.length, 0, 'background readMerge must not bypass githubClient budget')
+
+  // Interactive look runs gh pr view; its 403 rate-limit error trips the shared githubClient breaker!
+  await reviews.lookAgain('pr:acme/shop/50', () => now, 'interactive')
+  assert.equal(prViewCalls.length, 1)
+  assert.equal(githubClient.isRateLimited(), true, 'gh pr view rate-limit failure propagates to githubClient breaker')
+
+  // Subsequent interactive readMerge sees the tripped breaker and avoids spawning gh again.
+  now += 65_000
+  prViewMode = 'ok'
+  await reviews.lookAgain('pr:acme/shop/51', () => now, 'interactive')
+  assert.equal(prViewCalls.length, 1, 'tripped breaker prevents further gh pr view calls until reset')
 })

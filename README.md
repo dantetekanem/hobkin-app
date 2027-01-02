@@ -71,7 +71,7 @@ Or do it yourself:
 
    The first start builds the Mac shell, which takes a few minutes.
 
-4. Follow the setup. The development checkout includes Pi and runs it with Bun; you don't need Node or a global Pi installation. The setup screen lists any additional tools and Pi packages you can install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. Hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
+4. Follow the setup. The development checkout includes Pi and runs it with Bun; you don't need Node or a global Pi installation. The setup screen lists any additional tools and Pi packages you can install. The TLA+ tools can be installed on demand in setup or later in Settings › Check this Mac. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. Hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
 
 ### Rehearse installation on a test Mac
 

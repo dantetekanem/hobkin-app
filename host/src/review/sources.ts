@@ -14,7 +14,7 @@ import type { Vicinity } from '#shared/review/vicinity.ts'
 import { gitIn } from './assessment.ts'
 import { githubApi, type HostApi } from './code-hosts.ts'
 import type { GhCall } from './gh.ts'
-import { gitReader, type GitReader } from './git.ts'
+import { gitReader, isSafeBranchName, type GitReader } from './git.ts'
 import { whosePull, type WhoIsMe } from './owner.ts'
 import { pullRefs, type PullCheckout, type PullTarget, type Say } from './pull-checkout.ts'
 import { pullCode } from './refresh-code.ts'
@@ -109,7 +109,7 @@ export function changeSource({
     const { facts, repo } = where(target)
     const reader = git(repo)
     const into = await baseOf(repo)
-    if (!into) throw new Error('The intended default branch is unknown.')
+    if (!into || !isSafeBranchName(into)) throw new Error('The intended default branch is unknown.')
     const tip = (await reader.resolve(`refs/remotes/origin/${into}`)) ?? `refs/heads/${into}`
     const fork = await reader.mergeBase(head, tip)
     if (fork === head) return head
@@ -129,7 +129,7 @@ export function changeSource({
       const { facts, repo } = where(target)
       // Where its branch is now is asked of git. The card can be a commit behind, as right after an agent reworked the
       // change, and a review built from the card would be of the older code.
-      const tip = facts.branch ? await git(repo).resolve(`refs/heads/${facts.branch}`) : null
+      const tip = facts.branch && isSafeBranchName(facts.branch) ? await git(repo).resolve(`refs/heads/${facts.branch}`) : null
       return tip ?? facts.head
     },
     async read(target, head, watch) {
@@ -169,7 +169,7 @@ interface PullRange {
 /** A pull request's range, or null when its host does not say enough of it: GitHub its base's tip, a named host its base branch. */
 function rangeOf(pull: PullTarget, head: string | null | undefined, base?: { sha?: string; ref?: string }): PullRange | null {
   const tip = base?.sha && SHA.test(base.sha) ? base.sha : undefined
-  const ref = base?.ref || undefined
+  const ref = base?.ref && isSafeBranchName(base.ref) ? base.ref : undefined
   if (!head || !SHA.test(head) || (pull.host ? !ref : !tip)) return null
   return { head, tip, ref }
 }
@@ -269,16 +269,19 @@ export function pullSource({
     async read(target, head, watch = {}) {
       const pull = pullOf(target)
       if (!checkout) throw new Error('This host checks out no pull requests, so it cannot read one.')
+      if (!SHA.test(head)) throw new Error(`#${pull.number} has an invalid commit SHA.`)
       const say = watch.say ?? (() => {})
       say(`Reading #${pull.number} on ${pull.host ?? 'GitHub'}.`)
       const details = await read(pull)<{ title: string; body?: string | null; base: { ref: string; sha?: string }; head: { ref: string; sha?: string }; user?: { login?: string } | null; mergeable?: boolean | null; mergeable_state?: string }>(`repos/${pull.owner}/${pull.repo}/pulls/${pull.number}`)
       if (details.head.sha && details.head.sha !== head) throw new Error(`#${pull.number} moved while its details were read. Start its review again.`)
+      if (!isSafeBranchName(details.base?.ref ?? '')) throw new Error(`#${pull.number} has an invalid base branch name.`)
+      if (details.head?.ref && !isSafeBranchName(details.head.ref)) throw new Error(`#${pull.number} has an invalid head branch name.`)
       watch.titled?.(details.title)
       const { repo, base } = await checkout.fetch(pull, { head, baseBranch: details.base.ref, headBranch: details.head.ref }, say)
       const range = rangeOf(pull, head, details.base)
       if (range) ranges.set(reviewIdOf(pull), { ...range, base })
       // How far behind its base the pull request is, counted in the checkout this read already made.
-      const behind = await gitIn(repo, 'rev-list', '--count', `${head}..${pullRefs(pull).base}`).then((count) => Number.parseInt(count, 10), () => null)
+      const behind = await gitIn(repo, 'rev-list', '--count', `${head}..${pullRefs(pull).base}`, '--').then((count) => Number.parseInt(count, 10), () => null)
       const reader = gitReader(repo)
       say('Reading the changed files.')
       const capture = await captureChange(reader, base, head, limit)

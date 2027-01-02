@@ -1,6 +1,25 @@
-import { isLocalPage, MAIN_CANVAS, type CanvasKind, type CanvasState } from '#shared/protocol/canvas.ts'
+import { isLocalPage as isSharedLocalPage, MAIN_CANVAS, type CanvasKind, type CanvasState } from '#shared/protocol/canvas.ts'
 import { sessionCanvasOwner } from 'hobkin/src/cli/canvas-owner.mjs'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
+
+/** Hobkin's own dev and preview UI ports must never receive `allow-same-origin` inside a framed page. */
+const OWN_UI_PORTS = new Set(['5187', '4848'])
+
+/**
+ * A page on this Mac that may run scripts with its own origin inside the canvas panel: loopback HTTP, excluding this
+ * window's own origin and Hobkin's dev/app UI ports so a framed page can never escape the sandbox into the host UI.
+ */
+export function isLocalPage(address: string): boolean {
+  if (!isSharedLocalPage(address)) return false
+  try {
+    const url = new URL(address)
+    if (OWN_UI_PORTS.has(url.port)) return false
+    if (typeof window !== 'undefined' && window.location?.origin && url.origin === window.location.origin) return false
+    return true
+  } catch {
+    return false
+  }
+}
 
 /**
  * The canvas's rules (`030-canvas-panel`, `035-canvas-drawings`, `040-canvas-board`): what a framed page may do, what

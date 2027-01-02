@@ -13,6 +13,17 @@ const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/;
 
 export const credentialsFile = root => join(root, 'runtime', 'remote.json');
 
+/** Seconds or an HTTP date, as milliseconds from `now`. */
+export function parseRetryAfterMs(header, now = Date.now()) {
+  if (!header) return null;
+  const trimmed = String(header).trim();
+  if (!trimmed) return null;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
+  const at = Date.parse(trimmed);
+  return Number.isFinite(at) ? Math.max(0, at - now) : null;
+}
+
 /** Plain HTTP only reaches this machine. Anything else needs HTTPS, and the base is an origin, so the signed path is the path sent. */
 export function checkBaseUrl(value) {
   let url;
@@ -108,23 +119,69 @@ export function enrollment(root) {
 }
 
 /**
- * A machine with no remote.json asks Hobkin's server for its own key, once, and keeps it private to this user.
- * A file already in place is never replaced, even one that cannot be used. A failure leaves nothing behind, so a
- * later pass asks again. A home that is not the real one never asks, unless its caller hands over its own fetch.
+ * Attempts one enrollment request and returns a structured result with HTTP status, retryability and Retry-After.
+ * Non-201 response bodies are cancelled so connections are never leaked, and `shouldContinue`/`signal` are re-checked
+ * before writing `runtime/remote.json`.
  */
-export async function enroll(root, { fetch, baseUrl = DEFAULT_BASE_URL } = {}) {
+export async function attemptEnroll(root, { fetch, baseUrl = DEFAULT_BASE_URL, signal, shouldContinue, now = Date.now } = {}) {
   const file = credentialsFile(root);
-  if (!talksToServer(root, { fetch })) return false;
-  if (lstatSync(file, { throwIfNoEntry: false })) return false;
+  const stopped = () => Boolean(signal?.aborted) || shouldContinue?.() === false;
+  if (!talksToServer(root, { fetch })) {
+    return { ok: false, enrolled: false, skipped: true, status: 0, retryable: false, retryAfterMs: null };
+  }
+  if (lstatSync(file, { throwIfNoEntry: false })) {
+    return { ok: false, enrolled: false, skipped: true, alreadyExists: true, status: 0, retryable: false, retryAfterMs: null };
+  }
+  if (stopped()) {
+    return { ok: false, enrolled: false, aborted: true, status: 0, retryable: false, retryAfterMs: null };
+  }
 
-  const response = await (fetch ?? globalThis.fetch)(new URL('/api/v1/enrollments', baseUrl), {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(ENROLL_TIMEOUT_MS),
-  });
-  if (response.status !== 201) return false;
-  const { installation_id, key_id, secret } = await response.json();
-  const values = validated({ installation_id, key_id, secret, base_url: baseUrl });
+  const timeout = AbortSignal.timeout(ENROLL_TIMEOUT_MS);
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+
+  let response;
+  try {
+    response = await (fetch ?? globalThis.fetch)(new URL('/api/v1/enrollments', baseUrl), {
+      method: 'POST',
+      redirect: 'error',
+      signal: requestSignal,
+    });
+  } catch {
+    if (stopped()) return { ok: false, enrolled: false, aborted: true, status: 0, retryable: false, retryAfterMs: null };
+    return { ok: false, enrolled: false, status: 0, retryable: true, retryAfterMs: null };
+  }
+
+  if (response.status !== 201) {
+    const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'), now());
+    await response.body?.cancel?.().catch(() => {});
+    if (stopped()) return { ok: false, enrolled: false, aborted: true, status: 0, retryable: false, retryAfterMs: null };
+    return {
+      ok: false,
+      enrolled: false,
+      status: response.status,
+      retryable: response.status === 429 || response.status >= 500,
+      retryAfterMs,
+    };
+  }
+
+  if (stopped()) {
+    await response.body?.cancel?.().catch(() => {});
+    return { ok: false, enrolled: false, aborted: true, status: 0, retryable: false, retryAfterMs: null };
+  }
+
+  let values;
+  try {
+    const { installation_id, key_id, secret } = await response.json();
+    values = validated({ installation_id, key_id, secret, base_url: baseUrl });
+  } catch {
+    if (stopped()) return { ok: false, enrolled: false, aborted: true, status: 0, retryable: false, retryAfterMs: null };
+    return { ok: false, enrolled: false, status: response.status, retryable: true, retryAfterMs: null };
+  }
+
+  // Re-check right before persisting credentials so an opt-out racing with enrollment never leaves remote.json behind.
+  if (stopped()) {
+    return { ok: false, enrolled: false, aborted: true, status: 0, retryable: false, retryAfterMs: null };
+  }
 
   // Written whole under a private name, then linked into place: never half a key, never over one written meanwhile.
   mkdirSync(join(root, 'runtime'), { recursive: true, mode: 0o700 });
@@ -137,5 +194,15 @@ export async function enroll(root, { fetch, baseUrl = DEFAULT_BASE_URL } = {}) {
   } finally {
     unlinkSync(draft);
   }
-  return true;
+  return { ok: true, enrolled: true, status: 201, retryable: false, retryAfterMs: null };
+}
+
+/**
+ * A machine with no remote.json asks Hobkin's server for its own key, once, and keeps it private to this user.
+ * A file already in place is never replaced, even one that cannot be used. A failure leaves nothing behind, so a
+ * later pass asks again. A home that is not the real one never asks, unless its caller hands over its own fetch.
+ */
+export async function enroll(root, options = {}) {
+  const result = await attemptEnroll(root, options);
+  return result.enrolled === true;
 }

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import fs, { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import fs, { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, BACKUP_NAME, BACKUP_SAFETY_KEPT, DEFAULT_BACKUP_CONFIG, type BackupCadence, type BackupConfig, type BackupEntry, type BackupState, type BackupStray } from '#shared/backup/types.ts'
@@ -301,6 +301,18 @@ export function homeContents(source: string): { records: string[]; kept: string[
       } else if (UNNAMEABLE.test(entry.name)) {
         skipped.push(path)
       } else if (!entry.isDirectory()) {
+        if (entry.isSymbolicLink()) {
+          // Symlinks pointing outside the home (including absolute `skills/<name>` links to external folders)
+          // are kept in place on disk rather than archived, because macOS `/usr/bin/unzip` refuses absolute
+          // symlinks and restored records must never link outside the home.
+          const target = readlinkSync(join(source, path))
+          const sourceReal = realPlace(source)
+          const resolved = resolve(dirname(join(sourceReal, path)), target)
+          if (isAbsolute(target) || !insidePlaces(sourceReal, resolved)) {
+            kept.push(path)
+            continue
+          }
+        }
         records.push(path)
       } else if (lstatSync(join(source, path, '.git'), { throwIfNoEntry: false })) {
         kept.push(path)
@@ -366,6 +378,195 @@ const listArchive = (archive: string) =>
     execFile('unzip', ['-Z1', archive], { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (error, out) => (error ? fail(error) : done(String(out).split('\n').filter(Boolean)))),
   )
 
+const listArchiveMetadata = (archive: string) =>
+  new Promise<string[]>((done, fail) =>
+    execFile('unzip', ['-Z', archive], { maxBuffer: 256 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (error, out) => (error ? fail(error) : done(String(out).split('\n').filter(Boolean)))),
+  )
+
+const ZIPINFO_COUNT = /^Zip file size:\s+\d+\s+bytes,\s+number of entries:\s+(\d+)$/
+const ZIPINFO_ENTRY = /^([dlcbps?-][rwxstSTa-]{5,9})\s+\d+\.\d+\s+\S+\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+\s(.*)$/
+
+type ArchiveEntryKind = '-' | 'd' | 'l' | '?'
+
+/**
+ * Fast, zero-subprocess reader for standard Unix PKZIP Central Directory entries.
+ * Returns `null` for Zip64, multi-disk, or non-Unix archives so the caller falls back to `unzip -Z`.
+ */
+function readUnixZipCentralDirectory(archive: string): Array<{ kind: ArchiveEntryKind; name: string }> | null {
+  let fd: number | null = null
+  try {
+    fd = openSync(archive, 'r')
+    const size = fs.fstatSync(fd).size
+    if (size < 22) return null
+    const tailLen = Math.min(size, 65_557)
+    const tail = Buffer.allocUnsafe(tailLen)
+    if (readSync(fd, tail, 0, tailLen, size - tailLen) !== tailLen) return null
+
+    let eocd = -1
+    for (let pos = tailLen - 22; pos >= 0; pos--) {
+      if (tail.readUInt32LE(pos) === 0x06054b50 && tail.readUInt16LE(pos + 20) === tailLen - (pos + 22)) {
+        eocd = pos
+        break
+      }
+    }
+    if (eocd < 0) return null
+
+    const diskNum = tail.readUInt16LE(eocd + 4)
+    const cdDisk = tail.readUInt16LE(eocd + 6)
+    const diskEntries = tail.readUInt16LE(eocd + 8)
+    const totalEntries = tail.readUInt16LE(eocd + 10)
+    const cdSize = tail.readUInt32LE(eocd + 12)
+    const cdOffset = tail.readUInt32LE(eocd + 16)
+    if (
+      diskNum !== 0 ||
+      cdDisk !== 0 ||
+      diskEntries !== totalEntries ||
+      totalEntries === 0xffff ||
+      cdSize === 0xffffffff ||
+      cdOffset === 0xffffffff ||
+      cdOffset + cdSize > size
+    ) {
+      return null
+    }
+
+    const cd = Buffer.allocUnsafe(cdSize)
+    if (readSync(fd, cd, 0, cdSize, cdOffset) !== cdSize) return null
+
+    const entries: Array<{ kind: ArchiveEntryKind; name: string }> = []
+    let offset = 0
+    for (let i = 0; i < totalEntries; i++) {
+      if (offset + 46 > cd.length || cd.readUInt32LE(offset) !== 0x02014b50) return null
+      const versionMadeBy = cd.readUInt16LE(offset + 4)
+      if ((versionMadeBy >>> 8) !== 3) return null
+      const nameLen = cd.readUInt16LE(offset + 28)
+      const extraLen = cd.readUInt16LE(offset + 30)
+      const commentLen = cd.readUInt16LE(offset + 32)
+      const externalAttr = cd.readUInt32LE(offset + 38)
+      const next = offset + 46 + nameLen + extraLen + commentLen
+      if (next > cd.length) return null
+
+      const name = cd.toString('utf8', offset + 46, offset + 46 + nameLen)
+      const fileType = (externalAttr >>> 16) & 0o170000
+      const kind: ArchiveEntryKind =
+        fileType === 0o120000 ? 'l'
+        : fileType === 0o040000 ? 'd'
+        : fileType === 0o100000 ? '-'
+        : fileType === 0 ? (name.endsWith('/') ? 'd' : '-')
+        : '?'
+      entries.push({ kind, name })
+      offset = next
+    }
+    return offset === cd.length ? entries : null
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) {
+      try { closeSync(fd) } catch { /* ignore */ }
+    }
+  }
+}
+
+async function readZipEntriesViaUnzip(archive: string): Promise<Array<{ kind: ArchiveEntryKind; name: string }>> {
+  const lines = await listArchiveMetadata(archive)
+  let expectedCount: number | null = null
+  const parsed: Array<{ kind: ArchiveEntryKind; name: string }> = []
+  for (const line of lines) {
+    if (expectedCount === null) {
+      const countMatch = ZIPINFO_COUNT.exec(line)
+      if (countMatch) {
+        expectedCount = Number(countMatch[1])
+        continue
+      }
+    }
+    const match = ZIPINFO_ENTRY.exec(line)
+    if (match) {
+      const head = match[1]![0]
+      const kind: ArchiveEntryKind = head === '-' || head === 'd' || head === 'l' ? head : '?'
+      parsed.push({ kind, name: match[2]! })
+    }
+  }
+  if (expectedCount === null || expectedCount === 0) throw Error('That file is not a Hobkin backup.')
+  if (parsed.length !== expectedCount) throw Error('That backup could not be verified before extraction.')
+  return parsed
+}
+
+const foldArchivePath = (path: string): string => (process.platform === 'darwin' ? path.toLowerCase() : path)
+
+/**
+ * Inspects a zip archive before extraction so `unzip` can never write outside the staging folder via
+ * absolute paths, `..` traversal segments, duplicate entries, special device nodes, or paths routed
+ * through a symlink entry (including case-folded aliases on macOS APFS).
+ */
+async function validateArchiveBeforeExtract(archive: string): Promise<void> {
+  const entries = readUnixZipCentralDirectory(archive) ?? (await readZipEntriesViaUnzip(archive))
+  if (entries.length === 0) throw Error('That file is not a Hobkin backup.')
+
+  let top: string | null = null
+  const seen = new Set<string>()
+  const symlinks = new Set<string>()
+  for (const { kind, name } of entries) {
+    if (name.startsWith('/') || name.includes('\0')) throw Error('That backup contains an unsafe path.')
+    const norm = name.replace(/\/+$/, '')
+    if (!norm) throw Error('That backup contains an unsafe path.')
+    const segments = norm.split('/')
+    if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+      throw Error('That backup contains an unsafe path.')
+    }
+    if (top === null) top = segments[0]!
+    else if (segments[0] !== top) throw Error('That file is not a Hobkin backup.')
+    const key = foldArchivePath(norm)
+    if (seen.has(key)) throw Error('That backup contains duplicate entries.')
+    seen.add(key)
+
+    if (kind !== '-' && kind !== 'd' && kind !== 'l') {
+      throw Error('That backup contains an unsupported file entry.')
+    }
+    if (kind === 'l') {
+      if (key === foldArchivePath(top)) throw Error('That backup contains an unsafe symlink.')
+      symlinks.add(key)
+    }
+  }
+
+  if (symlinks.size > 0) {
+    for (const key of seen) {
+      for (let slash = key.indexOf('/'); slash > 0; slash = key.indexOf('/', slash + 1)) {
+        if (symlinks.has(key.slice(0, slash))) {
+          throw Error('That backup contains a path traversing a symlink.')
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Verifies every remaining extracted record inside `content` before `swapRecords()` touches the destination:
+ * rejects absolute/escaping symlinks and special non-regular entries.
+ */
+function validateExtractedTree(content: string): void {
+  const contentReal = realpathSync(content)
+  const walk = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const full = join(folder, entry.name)
+      const stat = lstatSync(full)
+      if (stat.isSymbolicLink()) {
+        const target = readlinkSync(full)
+        if (!target || target.includes('\0') || isAbsolute(target)) {
+          throw Error('That backup contains an unsafe symlink.')
+        }
+        const direct = resolve(dirname(full), target)
+        if (!insidePlaces(contentReal, direct) || !insidePlaces(contentReal, realPlace(direct))) {
+          throw Error('That backup contains an unsafe symlink.')
+        }
+      } else if (stat.isDirectory()) {
+        walk(full)
+      } else if (!stat.isFile()) {
+        throw Error('That backup contains an unsupported file entry.')
+      }
+    }
+  }
+  walk(contentReal)
+}
+
 const run = (file: string, args: string[], cwd: string | undefined, accepted: readonly number[], input?: string, tool = file) =>
   new Promise<void>((done, fail) => {
     const child = execFile(file, args, { cwd, maxBuffer: 16 * 1024 * 1024 }, (error, _out, stderr) => {
@@ -399,7 +600,10 @@ export const zipArchiver: Archiver = {
     const taken = new Set(await listArchive(archive))
     return records.filter((path) => !taken.has(`${folder}/${path}`))
   },
-  extract: (archive, into) => run('unzip', ['-q', '-o', archive, '-d', into], undefined, []),
+  extract: async (archive, into) => {
+    await validateArchiveBeforeExtract(archive)
+    await run('unzip', ['-q', '-o', archive, '-d', into], undefined, [])
+  },
 }
 
 /** Where `path` really is, through any link on the way, also when its last parts do not exist yet. */
@@ -520,13 +724,14 @@ function isStore(file: string): boolean {
  * connection in one read: one file, with its write-ahead log folded in, so no checkpoint can tear it.
  */
 function copyStore(from: string, to: string): void {
-  mkdirSync(dirname(to), { recursive: true })
+  mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
   const store = new DatabaseSync(from, { readOnly: true, timeout: 10_000 })
   try {
     store.prepare('VACUUM INTO ?').run(to)
   } finally {
     store.close()
   }
+  chmodSync(to, 0o600)
 }
 
 /**
@@ -537,7 +742,8 @@ function copyStore(from: string, to: string): void {
 export async function backupNow(source: string, directory: string, now: number, archiver: Archiver = zipArchiver, suffix = ''): Promise<BackupMade> {
   if (!statSync(source, { throwIfNoEntry: false })?.isDirectory()) throw Error(`There is nothing to back up at ${source}.`)
   if (inside(source, directory)) throw Error('The backups folder must be outside the folder it backs up.')
-  mkdirSync(directory, { recursive: true })
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  chmodSync(directory, 0o700)
   // Two in the same second get the next free second.
   let at = Math.floor(now / 1000) * 1000
   while (existsSync(join(directory, backupName(at, suffix)))) at += 1000
@@ -548,6 +754,10 @@ export async function backupNow(source: string, directory: string, now: number, 
   const stores = records.filter((path) => STORE_NAME.test(path) && isStore(join(source, path)))
   const theirs = new Set(stores.flatMap((path) => [path, `${path}-wal`, `${path}-shm`, `${path}-journal`]))
   try {
+    if (stores.length) {
+      mkdirSync(copies, { recursive: true, mode: 0o700 })
+      chmodSync(copies, 0o700)
+    }
     for (const path of stores) {
       try {
         copyStore(join(source, path), join(copies, basename(source), path))
@@ -571,6 +781,7 @@ export async function backupNow(source: string, directory: string, now: number, 
       missed = [...((await archiver.create(source, partial, mainRecords)) ?? [])]
       if (stores.length) missed.push(...((await archiver.create(join(copies, basename(source)), partial, stores)) ?? []))
     }
+    chmodSync(partial, 0o600)
     fs.renameSync(partial, join(directory, name))
     return { name, at, bytes: statSync(join(directory, name)).size, skipped: [...skipped, ...missed], strays: await measured(source, strays) }
   } catch (error) {
@@ -619,7 +830,8 @@ export async function restoreBackup(archive: string, dest: string, { archiver = 
   }
   // Only ever an unpacked copy of an archive, so one left behind is cleared.
   rmSync(staging, { recursive: true, force: true })
-  mkdirSync(staging, { recursive: true })
+  mkdirSync(staging, { recursive: true, mode: 0o700 })
+  chmodSync(staging, 0o700)
   try {
     await archiver.extract(archive, staging)
     const folders = readdirSync(staging, { withFileTypes: true })
@@ -627,6 +839,7 @@ export async function restoreBackup(archive: string, dest: string, { archiver = 
     const content = join(staging, folders[0]!.name)
     // Nothing a backup leaves out is taken from an archive, wherever it sits in it: an older backup of the whole home held working copies.
     for (const path of homeContents(content).kept) rmSync(join(content, path), { recursive: true, force: true })
+    validateExtractedTree(content)
     const notTaken = (await beforeReplace?.()) ?? []
     const replace = () => {
       beforeSwap?.()
@@ -675,7 +888,7 @@ function restorePlan(dest: string, content: string, notTaken: readonly string[] 
 
 const moved = (from: string, to: string): boolean => {
   try {
-    mkdirSync(dirname(to), { recursive: true })
+    mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
     fs.renameSync(from, to)
     return true
   } catch {
@@ -699,8 +912,12 @@ function swapRecords(dest: string, content: string, aside: string, { out, into }
   const setAside: string[] = []
   const movedIn: string[] = []
   try {
+    if (out.length) {
+      mkdirSync(aside, { recursive: true, mode: 0o700 })
+      chmodSync(aside, 0o700)
+    }
     for (const path of out) {
-      mkdirSync(dirname(join(aside, path)), { recursive: true })
+      mkdirSync(dirname(join(aside, path)), { recursive: true, mode: 0o700 })
       fs.renameSync(join(dest, path), join(aside, path))
       setAside.push(path)
     }
@@ -757,9 +974,11 @@ export function readBackupConfig(directory: string): BackupConfig {
 }
 
 export function writeBackupConfig(directory: string, config: BackupConfig): void {
-  mkdirSync(directory, { recursive: true })
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  chmodSync(directory, 0o700)
   const temporary = `${configFile(directory)}.tmp`
-  writeFileSync(temporary, JSON.stringify(config, null, 2))
+  writeFileSync(temporary, JSON.stringify(config, null, 2), { mode: 0o600 })
+  chmodSync(temporary, 0o600)
   fs.renameSync(temporary, configFile(directory))
 }
 
@@ -885,8 +1104,11 @@ export class Backups {
   /** Says what a backup just made could not take, and what it left out as not Hobkin's own: in the state, beside the backups, and in the log. */
   private noteSkipped({ name, skipped, strays }: BackupMade): void {
     try {
-      if (skipped.length || strays.length) writeFileSync(skippedFile(this.directory), JSON.stringify({ name, paths: skipped, strays }))
-      else rmSync(skippedFile(this.directory), { force: true })
+      if (skipped.length || strays.length) {
+        const file = skippedFile(this.directory)
+        writeFileSync(file, JSON.stringify({ name, paths: skipped, strays }), { mode: 0o600 })
+        chmodSync(file, 0o600)
+      } else rmSync(skippedFile(this.directory), { force: true })
     } catch {
       // The backup is made; only the note of what it missed is lost, and the log still has it.
     }

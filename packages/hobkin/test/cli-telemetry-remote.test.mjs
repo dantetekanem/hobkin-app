@@ -194,22 +194,23 @@ test('a batch holds at most 100 events, and the rest go in the next one', async 
   assert.equal(new Set(server.calls.flatMap(call => batchOf(call).events.map(({ event_id }) => event_id))).size, 150);
 });
 
-test('a batch the server could not take goes again later with the same bytes and batch id', async t => {
+test('a batch the server could not take goes again later with the same bytes and batch id, without inner retry amplification', async t => {
   const h = fixture(t);
   await begin(h);
   h.record('app_opened');
-  const server = fakeServer(unavailable(), unavailable(), unavailable(), batchReceipt);
+  const server = fakeServer(unavailable(), batchReceipt);
 
-  assert.equal((await sendTelemetry(h.root, h.options(server))).sent, 0);
+  assert.equal((await sendTelemetry(h.root, { ...h.options(server), random: () => 1 })).sent, 0);
+  assert.equal(server.calls.length, 1, 'background telemetry sends a single attempt per pass');
   assert.equal(uploadStatus(h.root).waiting.events, 1);
   runUploadCommand(h.root, ['on']); // A repeated yes must not discard this batch.
-  await sendTelemetry(h.root, h.options(server));
-  assert.equal(server.calls.length, 3, 'nothing goes before the batch is due again');
+  await sendTelemetry(h.root, { ...h.options(server), random: () => 1 });
+  assert.equal(server.calls.length, 1, 'nothing goes before the batch is due again');
 
   h.later(2 * 3600000);
   h.record('tab_opened', { tab: 'work' });
   assert.deepEqual(await sendTelemetry(h.root, h.options(server)), { sent: 1 });
-  assert.equal(server.calls.length, 4);
+  assert.equal(server.calls.length, 2);
   for (const call of server.calls) assert.deepEqual(call.body, server.calls[0].body);
   assert.equal(new Set(server.calls.map(call => call.headers['Idempotency-Key'])).size, 1);
   assert.deepEqual(await sendTelemetry(h.root, h.options(fakeServer(batchReceipt))), { sent: 1 }, 'what came in meanwhile goes next');
@@ -266,17 +267,132 @@ test('off drops what waits and sends nothing, and on starts again from that mome
   assert.deepEqual(batchOf(server.calls[0]).events.map(({ facts }) => facts), [{ tab: 'reports' }]);
 });
 
-test('a machine whose enrollment fails sends no usage events and writes nothing', async t => {
+test('a machine whose enrollment fails sends no usage events and persists enrollment backoff', async t => {
   const h = fixture(t, { enrolled: false });
   new RemoteSender({ root: h.root, ...h.options(fakeServer(reply(503, { error: {} }))) });
   h.record('app_opened');
   const server = fakeServer(reply(503, { error: {} }));
 
-  assert.deepEqual(await sendTelemetry(h.root, h.options(server)), { sent: 0 });
+  assert.deepEqual(await sendTelemetry(h.root, { ...h.options(server), random: () => 1 }), { sent: 0 });
 
   assert.deepEqual(server.calls.map(call => call.url), ['https://api.hobkin.dev/api/v1/enrollments']);
-  assert.equal(existsSync(join(h.root, 'telemetry')), false);
+  assert.equal(existsSync(join(h.root, 'runtime', 'remote.json')), false);
   assert.equal(uploadStatus(h.root).enrolled, false);
+  const persisted = JSON.parse(readFileSync(join(h.root, 'telemetry', 'state.json'), 'utf8'));
+  assert.equal(persisted.cursor, undefined);
+  assert.equal(persisted.batch, undefined);
+  assert.equal(persisted.salt, undefined);
+  assert.deepEqual(persisted.enrollRetry, {
+    attempts: 1,
+    nextAttemptAt: new Date(h.now() + 60000).toISOString(),
+    status: 503,
+  });
+
+  // Calling again before nextAttemptAt does NOT hammer /api/v1/enrollments.
+  h.later(30000);
+  assert.deepEqual(await sendTelemetry(h.root, { ...h.options(server), random: () => 1 }), { sent: 0 });
+  assert.equal(server.calls.length, 1);
+});
+
+test('enrollment backoff applies exponential jitter, honors Retry-After, uses 24h on 4xx, and clears on success or opt-out', async t => {
+  const h = fixture(t, { enrolled: false });
+  const issued = reply(201, {
+    installation_id: '33333333-3333-4333-8333-333333333333',
+    key_id: '44444444-4444-4444-8444-444444444444',
+    secret: 'ab'.repeat(32),
+  });
+  const server = fakeServer(
+    reply(429, { error: { code: 'rate_limited' } }, { 'retry-after': '180' }),
+    reply(403, { error: { code: 'forbidden' } }),
+    issued,
+  );
+
+  // Attempt 1: 429 with Retry-After: 180s (> 60s attempt-1 backoff).
+  await sendTelemetry(h.root, { ...h.options(server), random: () => 0 });
+  assert.equal(server.calls.length, 1);
+  let state = JSON.parse(readFileSync(join(h.root, 'telemetry', 'state.json'), 'utf8'));
+  assert.deepEqual(state.enrollRetry, {
+    attempts: 1,
+    nextAttemptAt: new Date(h.now() + 180000).toISOString(),
+    status: 429,
+  });
+
+  h.later(179000);
+  await sendTelemetry(h.root, { ...h.options(server), random: () => 0 });
+  assert.equal(server.calls.length, 1, 'waits full Retry-After before retrying enrollment');
+
+  // Attempt 2: non-429 4xx (403) -> 24h backoff.
+  h.later(1000);
+  await sendTelemetry(h.root, { ...h.options(server), random: () => 0 });
+  assert.equal(server.calls.length, 2);
+  state = JSON.parse(readFileSync(join(h.root, 'telemetry', 'state.json'), 'utf8'));
+  assert.deepEqual(state.enrollRetry, {
+    attempts: 2,
+    nextAttemptAt: new Date(h.now() + 24 * 3600000).toISOString(),
+    status: 403,
+  });
+
+  h.later(23 * 3600000);
+  await sendTelemetry(h.root, { ...h.options(server), random: () => 0 });
+  assert.equal(server.calls.length, 2, 'non-429 4xx holds off for 24 hours');
+
+  // Attempt 3 after 24h succeeds and clears enrollRetry.
+  h.later(3600000);
+  await sendTelemetry(h.root, { ...h.options(server), random: () => 0 });
+  assert.equal(server.calls.length, 3);
+  assert.equal(uploadStatus(h.root).enrolled, true);
+  state = JSON.parse(readFileSync(join(h.root, 'telemetry', 'state.json'), 'utf8'));
+  assert.equal(state.enrollRetry, undefined, 'enrollRetry cleared on enrollment success');
+});
+
+test('outer telemetry batch backoff uses proportional jitter and never goes below Retry-After', async t => {
+  const h = fixture(t);
+  await begin(h);
+  h.record('app_opened');
+  const server = fakeServer(
+    reply(503, { error: { code: 'unavailable', message: 'unavailable' } }),
+    reply(429, { error: { code: 'rate_limited', message: 'rate limited' } }, { 'retry-after': '300' }),
+  );
+
+  // Attempt 1 with random=0 -> 60s * 0.5 = 30s.
+  await sendTelemetry(h.root, { ...h.options(server), random: () => 0 });
+  assert.equal(uploadStatus(h.root).waiting.nextAttemptAt, new Date(h.now() + 30000).toISOString());
+
+  // Attempt 2 with random=0 -> base 120s * 0.5 = 60s, but Retry-After is 300s -> 300s wins.
+  h.later(30000);
+  await sendTelemetry(h.root, { ...h.options(server), random: () => 0 });
+  assert.equal(uploadStatus(h.root).waiting.nextAttemptAt, new Date(h.now() + 300000).toISOString());
+});
+
+test('RemoteSender.cancel() and telemetry upload off abort in-flight enrollment and prevent writing remote.json', async t => {
+  const h = fixture(t, { enrolled: false });
+  const started = Promise.withResolvers();
+  let aborted = false;
+  const sender = new RemoteSender({
+    root: h.root,
+    now: h.now,
+    sleep: async () => {},
+    fetch: async (_url, init) => {
+      started.resolve();
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          aborted = true;
+          reject(new DOMException('Aborted', 'AbortError'));
+        }, { once: true });
+      });
+    },
+  });
+
+  const pass = sender.pass();
+  await started.promise;
+
+  // Opting out synchronously calls cancel() on the active RemoteSender for this root.
+  runUploadCommand(h.root, ['off']);
+  assert.equal(aborted, true, 'abort fires synchronously on opt-out');
+  await pass;
+
+  assert.equal(existsSync(join(h.root, 'runtime', 'remote.json')), false, 'no credentials written after opt-out');
+  assert.equal(existsSync(join(h.root, 'telemetry', 'state.json')), false, 'no enrollRetry written after opt-out');
 });
 
 test('status says what goes, to where and how to stop it, and holds no credential', async t => {

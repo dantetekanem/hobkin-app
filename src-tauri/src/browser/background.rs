@@ -27,8 +27,7 @@ use super::navigation::{
 };
 #[cfg(target_os = "macos")]
 use super::navigation::{
-    DropFilesArgs, run_dialog, run_drag, run_drop_files, run_find, run_pages, run_paste, run_pdf, run_screenshot,
-    run_upload_with_files,
+    run_dialog, run_drag, run_find, run_pages, run_paste, run_screenshot,
 };
 use super::{
     download, from_main, may_visit, page, read, read_active, step as step_history, text,
@@ -744,6 +743,29 @@ async fn ready_background<R: Runtime>(
     .map_err(text)?
 }
 
+/// Refuses sensitive local-filesystem and credential actions inside invisible offscreen
+/// background webviews (`canvas-bg-*`), matching the visible-canvas policy used for `Signin`.
+fn check_background_action_allowed(action: &Action) -> Result<(), String> {
+    match action {
+        Action::Signin { .. } => {
+            Err("1Password sign-in requires the visible canvas on screen.".into())
+        }
+        Action::Upload { .. } => {
+            Err("File upload requires the visible canvas on screen.".into())
+        }
+        Action::Drop { .. } => {
+            Err("File drop requires the visible canvas on screen.".into())
+        }
+        Action::Paste { files: Some(f), .. } if !f.is_empty() => {
+            Err("Pasting local files requires the visible canvas on screen.".into())
+        }
+        Action::Pdf { .. } => {
+            Err("PDF export requires the visible canvas on screen.".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 async fn execute_background_action<R: Runtime>(
     app: &AppHandle<R>,
     win: &WebviewWindow<R>,
@@ -751,16 +773,8 @@ async fn execute_background_action<R: Runtime>(
     action: &Action,
     batch_mode: bool,
 ) -> Result<String, String> {
+    check_background_action_allowed(action)?;
     match action {
-        Action::Signin { .. } => {
-            return Err("1Password sign-in requires the visible canvas on screen.".into());
-        }
-        Action::Upload { files: None, .. } => {
-            return Err("File upload without paths requires the visible canvas on screen; pass `files` to attach files in the background.".into());
-        }
-        Action::Upload { files: Some(f), .. } if f.is_empty() => {
-            return Err("File upload without paths requires the visible canvas on screen; pass `files` to attach files in the background.".into());
-        }
         Action::Wait { ms: Some(ms), .. } => {
             sleep_ms((*ms).min(MAX_WAIT_MS)).await?;
             return Ok("Wait ended.".into());
@@ -862,8 +876,6 @@ async fn execute_background_action<R: Runtime>(
             .await
         }
         #[cfg(target_os = "macos")]
-        Action::Pdf { path } => run_pdf(win.as_ref(), &shown.url, path.as_deref(), true).await,
-        #[cfg(target_os = "macos")]
         Action::Find {
             text,
             direction,
@@ -879,59 +891,26 @@ async fn execute_background_action<R: Runtime>(
             true,
         ),
         #[cfg(target_os = "macos")]
-        Action::Upload {
-            on,
-            files: Some(file_paths),
-            directory,
-        } => {
-            run_upload_with_files(
-                win.as_ref(),
-                &shown.url,
-                on.as_deref(),
-                file_paths,
-                directory.unwrap_or(false),
-                true,
-            )
-            .await
-        }
-        #[cfg(target_os = "macos")]
-        Action::Drop {
-            on,
-            x,
-            y,
-            files: file_paths,
-            directory,
-        } => {
-            run_drop_files(
-                win.as_ref(),
-                &shown.url,
-                DropFilesArgs {
-                    on: on.as_deref(),
-                    x: *x,
-                    y: *y,
-                    files: file_paths,
-                    directory: directory.unwrap_or(false),
-                },
-                true,
-            )
-            .await
-        }
-        #[cfg(target_os = "macos")]
         Action::Paste {
             on,
             text: text_val,
-            files: file_paths,
+            files: _,
         } => {
+            // Non-empty `files` was already refused by `check_background_action_allowed`.
             run_paste(
                 win.as_ref(),
                 &shown.url,
                 on.as_deref(),
                 text_val.as_deref(),
-                file_paths.as_deref(),
+                None,
                 true,
             )
             .await
         }
+        Action::Signin { .. }
+        | Action::Upload { .. }
+        | Action::Drop { .. }
+        | Action::Pdf { .. } => check_background_action_allowed(action).map(|()| String::new()),
         #[cfg(target_os = "macos")]
         Action::Check { on } => {
             let script = raw_script(
@@ -1541,17 +1520,48 @@ mod tests {
     }
 
     #[test]
+    fn background_canvas_refuses_file_upload_drop_paste_files_pdf_and_signin() {
+        for blocked in [
+            r#"{"do":"signin"}"#,
+            r#"{"do":"upload","on":"e1","files":["/Users/alice/doc.pdf"]}"#,
+            r#"{"do":"upload","on":"e1"}"#,
+            r#"{"do":"drop","on":"e2","files":["/Users/alice/doc.pdf"]}"#,
+            r#"{"do":"paste","on":"e3","files":["/Users/alice/doc.pdf"]}"#,
+            r#"{"do":"pdf","path":"/tmp/out.pdf"}"#,
+            r#"{"do":"pdf"}"#,
+        ] {
+            let action: Action = serde_json::from_str(blocked).unwrap();
+            assert!(
+                check_background_action_allowed(&action).is_err(),
+                "expected refusal in background webview for {blocked}"
+            );
+        }
+        for allowed in [
+            r#"{"do":"read"}"#,
+            r#"{"do":"paste","on":"e3","text":"hello"}"#,
+            r#"{"do":"paste","on":"e3","text":"hello","files":[]}"#,
+            r#"{"do":"screenshot"}"#,
+        ] {
+            let action: Action = serde_json::from_str(allowed).unwrap();
+            assert!(
+                check_background_action_allowed(&action).is_ok(),
+                "expected allowed in background webview for {allowed}"
+            );
+        }
+    }
+
+    #[test]
     fn routine_origin_validation_and_navigation_allowlist_enforce_exact_https_origins() {
         let own = Url::parse("http://127.0.0.1:5187").unwrap();
         let origins = validate_routine_origins(
-            &["https://www.rentfaster.ca".into()],
+            &["https://rentals.example".into()],
             Some(&own),
         )
         .expect("canonical https origin should be accepted");
-        assert_eq!(origins, vec!["https://www.rentfaster.ca"]);
+        assert_eq!(origins, vec!["https://rentals.example"]);
 
         assert!(routine_destination(
-            "https://www.rentfaster.ca/ab/calgary/rentals/",
+            "https://rentals.example/listings/",
             &origins,
             Some(&own)
         )
@@ -1563,9 +1573,9 @@ mod tests {
         ));
 
         for rejected in [
-            "http://www.rentfaster.ca/",
-            "https://rentfaster.ca/",
-            "https://www.rentfaster.ca.evil.example/",
+            "http://rentals.example/",
+            "https://sub.rentals.example/",
+            "https://rentals.example.evil.example/",
             "https://example.org/",
             "http://127.0.0.1:5187/",
             "http://localhost:4848/",
@@ -1578,9 +1588,9 @@ mod tests {
         }
 
         for bad_origin in [
-            "http://www.rentfaster.ca",
-            "https://www.rentfaster.ca/path",
-            "https://user:pass@www.rentfaster.ca",
+            "http://rentals.example",
+            "https://rentals.example/path",
+            "https://user:pass@rentals.example",
             "https://localhost:5187",
         ] {
             assert!(
@@ -1593,7 +1603,7 @@ mod tests {
     #[test]
     fn routine_step_deserialization_rejects_disallowed_verbs_and_fields() {
         for ok in [
-            r#"{"do":"open","url":"https://www.rentfaster.ca/"}"#,
+            r#"{"do":"open","url":"https://rentals.example/listings/"}"#,
             r#"{"do":"read","what":"text"}"#,
             r#"{"do":"scroll","by":600}"#,
             r#"{"do":"click","on":"e4"}"#,

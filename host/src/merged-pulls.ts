@@ -3,8 +3,8 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { readItems, readProjects, paths, updateItem } from 'hobkin/src/cli/work/store.mjs'
 import { closeMergedPull, type SurveyPull } from 'hobkin/src/cli/work/unmerged.mjs'
-import type { GhCall } from './review/gh.ts'
-import { ghText } from './review/gh.ts'
+import { GITHUB_SETUP } from '#shared/review/github-setup.ts'
+import type { GhCall, GhOutcome } from './review/gh.ts'
 
 /**
  * A pull request that merged or closed outside the app leaves what the window shows within about a minute. Hobkin's
@@ -16,12 +16,92 @@ import { ghText } from './review/gh.ts'
  */
 
 const FIELDS = 'number,title,url,state,createdAt,mergedAt,mergeCommit,additions,deletions,changedFiles,headRefName,headRefOid'
-/** The most pull requests asked for in one repository, the number Hobkin's survey asks for too. */
-const MOST_PULLS = 200
+/** A single GraphQL page of recent pull requests in one repository, avoiding repeated multi-page fetches each minute. */
+const MOST_PULLS = 50
 /** How often it asks again, as often as the GitHub page reads. */
 export const MERGED_PULLS_EVERY_MS = 60_000
+/** Exponential backoff bounds for rate-limit and transient failures. */
+const BACKOFF_BASE_MS = 60_000
+const MAX_BACKOFF_MS = 15 * 60_000
 /** Items whose work is finished and still on its branch (`finishedOnBranch` in Hobkin's `unmerged.mjs`). */
 const FINISHED = ['pr', 'branch']
+
+type GhFailureKind = 'missing' | 'signed-out' | 'rate-limit' | 'transient'
+
+interface GhFailure {
+  kind: GhFailureKind
+  message: string
+  retryAfterMs: number | null
+}
+
+const TOKEN_PATTERNS: readonly [RegExp, string][] = [
+  [/\bgh[opusr]_[A-Za-z0-9]{20,}/g, '[token]'],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, '[token]'],
+  [/\b(Bearer\s+)\S+/gi, '$1[token]'],
+  [/\b(token\s*[=:]\s*)\S+/gi, '$1[token]'],
+]
+
+function redactTokens(text: string): string {
+  let safe = text
+  for (const [pattern, replacement] of TOKEN_PATTERNS) safe = safe.replace(pattern, replacement)
+  return safe
+}
+
+/** Parses a Retry-After header (delta seconds or HTTP-date) from gh error text, as milliseconds from `now`. */
+function parseRetryAfterMs(text: string, now: number): number | null {
+  const header = /\bretry[- ]?after\s*[:=]\s*([^\r\n;]+)/i.exec(text)?.[1]?.trim()
+  if (header) {
+    const secondsMatch = /^(\d+(?:\.\d+)?)(?:\s*s(?:ec(?:onds?)?)?\b)?$/i.exec(header)
+    if (secondsMatch) {
+      const seconds = Number(secondsMatch[1])
+      if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000)
+    }
+    const at = Date.parse(header)
+    if (Number.isFinite(at)) return Math.max(0, at - now)
+  }
+  const phrase = /\b(?:try again|retry|wait)\s+(?:in|after)\s+(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m)\b/i.exec(text)
+  if (phrase) {
+    const amount = Number(phrase[1])
+    if (Number.isFinite(amount) && amount >= 0) {
+      const unit = phrase[2]!.toLowerCase()
+      return Math.ceil(amount * (unit.startsWith('m') ? 60_000 : 1000))
+    }
+  }
+  return null
+}
+
+function classifyFailureText(text: string, code: number | null, now: number): GhFailure {
+  const firstLine = redactTokens(text).trim().split('\n')[0] ?? ''
+  if (/\bENOENT\b|command not found|not found: gh/i.test(text) || text.includes(GITHUB_SETUP.missing)) {
+    return { kind: 'missing', message: GITHUB_SETUP.missing, retryAfterMs: null }
+  }
+  if (code === 4 || /\b(?:HTTP\s*)?401\b|\bnot logged into\b|\bauthentication\b|\bBad credentials\b|\bgh auth login\b/i.test(text) || text.includes(GITHUB_SETUP['signed-out'])) {
+    return { kind: 'signed-out', message: GITHUB_SETUP['signed-out'], retryAfterMs: null }
+  }
+  const retryAfterMs = parseRetryAfterMs(text, now)
+  if (/\b(?:HTTP\s*)?(?:429|403)\b|rate[-_ ]?limit|secondary rate|retry[- ]?after|abuse detection/i.test(text)) {
+    return { kind: 'rate-limit', message: firstLine ? `gh said: ${firstLine}` : 'gh hit a GitHub rate limit.', retryAfterMs }
+  }
+  return {
+    kind: 'transient',
+    message: firstLine ? `gh said: ${firstLine}` : 'gh failed without saying why.',
+    retryAfterMs,
+  }
+}
+
+function classifyOutcome(outcome: Exclude<GhOutcome, { kind: 'done' }>, now: number): GhFailure {
+  if (outcome.kind === 'missing') return { kind: 'missing', message: GITHUB_SETUP.missing, retryAfterMs: null }
+  if (outcome.kind === 'timeout') return { kind: 'transient', message: `gh did not answer within ${Math.round(outcome.ms / 1000)} seconds.`, retryAfterMs: null }
+  const combined = [outcome.stderr, outcome.stdout].filter(Boolean).join('\n')
+  return classifyFailureText(combined, outcome.code, now)
+}
+
+function classifyThrown(error: unknown, now: number): GhFailure {
+  const errno = error !== null && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined
+  const message = error instanceof Error ? error.message : String(error)
+  if (errno === 'ENOENT') return { kind: 'missing', message: GITHUB_SETUP.missing, retryAfterMs: null }
+  return classifyFailureText(message, typeof errno === 'number' ? errno : null, now)
+}
 
 export interface ReviewedPull {
   owner: string
@@ -51,6 +131,7 @@ export interface MergedPullsOptions {
   wanted?: () => boolean
   everyMs?: number
   now?: () => number
+  random?: () => number
   log?: (line: string) => void
 }
 
@@ -142,6 +223,9 @@ export class MergedPulls {
   private readonly evidence = new Map<string, { at: number; heads: Map<string, string> }>()
   private readonly originCache = new Map<string, { stamp: string | null; repo: string | null }>()
   private generation = 0
+  private pausedUntilAuth = false
+  private backoffAttempts = 0
+  private backoffUntil = 0
   private readonly options: MergedPullsOptions
 
   constructor(options: MergedPullsOptions) {
@@ -153,7 +237,7 @@ export class MergedPulls {
     if (this.isClosed || this.timer) return
     const every = this.options.everyMs ?? MERGED_PULLS_EVERY_MS
     this.timer = setInterval(() => {
-      if (this.options.wanted?.() ?? true) void this.read()
+      if (this.options.wanted?.() ?? true) void this.readScheduled()
     }, every)
     this.timer.unref?.()
   }
@@ -174,35 +258,13 @@ export class MergedPulls {
   /** A disconnected host cannot carry its last GitHub observation into a new session. */
   invalidate(): void {
     this.generation++
+    this.pausedUntilAuth = false
     this.evidence.clear()
     this.scheduleExpiry()
     this.options.evidenceChanged?.()
   }
 
-  /** The first read may occur between cadence ticks. Do not leave positive evidence on screen past its own deadline. */
-  private scheduleExpiry(): void {
-    if (this.expiryTimer) clearTimeout(this.expiryTimer)
-    this.expiryTimer = null
-    if (!this.evidence.size || this.isClosed) return
-    const expiry = Math.min(...[...this.evidence.values()].map(({ at }) => at + this.lifetime))
-    this.expiryTimer = setTimeout(() => {
-      this.expiryTimer = null
-      if (this.options.wanted?.() ?? true) void this.read()
-    }, Math.max(1, expiry - (this.options.now ?? Date.now)()))
-    this.expiryTimer.unref?.()
-  }
-
-  close(): void {
-    this.isClosed = true
-    if (this.timer) clearInterval(this.timer)
-    this.timer = null
-    this.scheduleExpiry()
-  }
-
-  /** One pass over every repository that has something waiting. Never throws, and never runs twice at once. */
-  read(): Promise<void> {
-    if (this.isClosed) return Promise.resolve()
-    const generation = this.generation
+  private expireEvidence(): void {
     const now = (this.options.now ?? Date.now)()
     let expired = false
     for (const [repo, evidence] of this.evidence) {
@@ -215,6 +277,51 @@ export class MergedPulls {
       this.scheduleExpiry()
       this.options.evidenceChanged?.()
     }
+  }
+
+  /** The first read may occur between cadence ticks. Do not leave positive evidence on screen past its own deadline. */
+  private scheduleExpiry(): void {
+    if (this.expiryTimer) clearTimeout(this.expiryTimer)
+    this.expiryTimer = null
+    if (!this.evidence.size || this.isClosed) return
+    const expiry = Math.min(...[...this.evidence.values()].map(({ at }) => at + this.lifetime))
+    this.expiryTimer = setTimeout(() => {
+      this.expiryTimer = null
+      this.expireEvidence()
+      if (this.options.wanted?.() ?? true) void this.readScheduled()
+    }, Math.max(1, expiry - (this.options.now ?? Date.now)()))
+    this.expiryTimer.unref?.()
+  }
+
+  close(): void {
+    this.isClosed = true
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+    this.scheduleExpiry()
+  }
+
+  /** Scheduled timer poll: skips while paused for missing/signed-out gh or during backoff. */
+  private readScheduled(): Promise<void> {
+    if (this.isClosed || this.pausedUntilAuth) return Promise.resolve()
+    const now = (this.options.now ?? Date.now)()
+    if (now < this.backoffUntil) return Promise.resolve()
+    return this.runRead()
+  }
+
+  /** One pass over every repository that has something waiting. Never throws, and never runs twice at once. */
+  read(): Promise<void> {
+    if (this.isClosed) return Promise.resolve()
+    this.pausedUntilAuth = false
+    this.expireEvidence()
+    const now = (this.options.now ?? Date.now)()
+    if (now < this.backoffUntil) return Promise.resolve()
+    return this.runRead()
+  }
+
+  private runRead(): Promise<void> {
+    if (this.isClosed) return Promise.resolve()
+    const generation = this.generation
+    this.expireEvidence()
     if (this.running) return this.running
     this.running = this.pass()
       .catch((error: unknown) => {
@@ -226,9 +333,17 @@ export class MergedPulls {
       })
       .finally(() => {
         this.running = null
-        if (!this.isClosed && generation !== this.generation && (this.options.wanted?.() ?? true)) void this.read()
+        if (!this.isClosed && generation !== this.generation && !this.pausedUntilAuth && (this.options.wanted?.() ?? true)) void this.readScheduled()
       })
     return this.running
+  }
+
+  private recordBackoff(now: number, retryAfterMs: number | null): void {
+    const base = Math.min(MAX_BACKOFF_MS, BACKOFF_BASE_MS * 2 ** this.backoffAttempts)
+    const jitter = 0.5 + (this.options.random ?? Math.random)() * 0.5
+    const delay = Math.max(Math.round(base * jitter), retryAfterMs ?? 0)
+    this.backoffAttempts += 1
+    this.backoffUntil = now + delay
   }
 
   private async pass(): Promise<void> {
@@ -243,6 +358,8 @@ export class MergedPulls {
       }
     }
     let changed = false
+    let aborted = false
+    let succeeded = 0
     const closedUrls = new Set<string>()
     const emitClosed = (pull: { repo: string; number: number; url: string }) => {
       if (closedUrls.has(pull.url)) return
@@ -256,16 +373,28 @@ export class MergedPulls {
       const now = (this.options.now ?? Date.now)()
       if (now - (this.askedAt.get(repo) ?? Number.NEGATIVE_INFINITY) < every) continue
       this.askedAt.set(repo, now)
-      let pulls: SurveyPull[]
-      try {
-        pulls = await this.pullsOf(repo)
-      } catch (error) {
-        if (generation !== this.generation) return
-        if (this.evidence.delete(repo)) evidenceDirty = true
-        this.options.log?.(`Merged pull requests: ${repo}: ${error instanceof Error ? error.message : String(error)}`)
-        continue
-      }
+      const fetched = await this.pullsOf(repo, now)
       if (this.isClosed || generation !== this.generation) return
+      if (!fetched.ok) {
+        const { failure } = fetched
+        if (failure.kind === 'missing' || failure.kind === 'signed-out') {
+          if (this.evidence.size) {
+            this.evidence.clear()
+            evidenceDirty = true
+          }
+          this.pausedUntilAuth = true
+          this.backoffAttempts = 0
+          this.backoffUntil = 0
+        } else {
+          if (this.evidence.delete(repo)) evidenceDirty = true
+          this.recordBackoff(now, failure.retryAfterMs)
+        }
+        this.options.log?.(`Merged pull requests: ${repo}: ${failure.message}`)
+        aborted = true
+        break
+      }
+      succeeded += 1
+      const { pulls } = fetched
       const heads = new Map<string, string>()
       for (const pull of pulls) {
         if (pull.state === 'OPEN' && typeof pull.url === 'string' && typeof pull.headRefOid === 'string') heads.set(pull.url, pull.headRefOid)
@@ -280,6 +409,10 @@ export class MergedPulls {
       const index = indexPulls(pulls)
       if (this.settleItems(want.items, pulls, index, emitClosed)) changed = true
       this.settleReviews(want.reviewed, index, emitClosed)
+    }
+    if (!aborted && succeeded > 0) {
+      this.backoffAttempts = 0
+      this.backoffUntil = 0
     }
     if (evidenceDirty && generation === this.generation && !this.isClosed) this.options.evidenceChanged?.()
     if (changed && generation === this.generation && !this.isClosed) await Promise.resolve(this.options.changed()).catch((error: unknown) => this.options.log?.(`Merged pull requests: reading Hobkin again failed: ${error instanceof Error ? error.message : String(error)}`))
@@ -329,11 +462,21 @@ export class MergedPulls {
     return wants
   }
 
-  private async pullsOf(repo: string): Promise<SurveyPull[]> {
-    const text = await ghText(this.options.gh, ['pr', 'list', '--repo', repo, '--state', 'all', '--limit', String(MOST_PULLS), '--json', FIELDS])
-    const list = JSON.parse(text) as unknown
-    if (!Array.isArray(list)) throw new Error('gh answered with something that is not a list.')
-    return list as SurveyPull[]
+  private async pullsOf(repo: string, now: number): Promise<{ ok: true; pulls: SurveyPull[] } | { ok: false; failure: GhFailure }> {
+    let outcome: GhOutcome
+    try {
+      outcome = await this.options.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--limit', String(MOST_PULLS), '--json', FIELDS])
+    } catch (error) {
+      return { ok: false, failure: classifyThrown(error, now) }
+    }
+    if (outcome.kind !== 'done') return { ok: false, failure: classifyOutcome(outcome, now) }
+    try {
+      const list = JSON.parse(outcome.stdout) as unknown
+      if (!Array.isArray(list)) return { ok: false, failure: { kind: 'transient', message: 'gh answered with something that is not a list.', retryAfterMs: null } }
+      return { ok: true, pulls: list as SurveyPull[] }
+    } catch (error) {
+      return { ok: false, failure: { kind: 'transient', message: error instanceof Error ? error.message : String(error), retryAfterMs: null } }
+    }
   }
 
   /** Merged ones are closed as Hobkin closes a merge from a card, closed ones as its survey does. Says whether any item changed. */

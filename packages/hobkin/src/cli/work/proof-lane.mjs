@@ -18,12 +18,14 @@ import { lineOf, specName, whyNotVerified } from './proofs.mjs';
 import { chosenProjects, isGoal, ownerView, paths, readItems, readJson, readKeptJson, readMode } from './store.mjs';
 import { defaultBranch, gitOrNothing, gitWithin, isMerged, mergeCandidate } from './tree.mjs';
 import { landingTip, readUnmerged, SHIP_KIND } from './unmerged.mjs';
-import { defaultPullGh, mergeOwnPull, noHostedCiWithLocalTests, signedInUser } from './yolo-pulls.mjs';
+import { defaultPullGh, mergeOwnPull, noHostedCiWithLocalTests, PULLS_OFF, signedInUser } from './yolo-pulls.mjs';
+import { rulesOf } from './yolo-rules.mjs';
+import { readYolo, yoloOnProject } from './yolo.mjs';
 
 /**
- * The verified proof lane (_specs/050-tla-proofs). Proof work lands by itself once Hobkin's own checks pass on the very commit that lands,
- * whatever YOLO mode's switches, its rates or a project's readiness say, and with no rating asked. The user, 2026-11-29: "this is a bypass
- * authorization for TLA on the whole system", "this goes over yolo", "TLA work (models and proof) tasks, that work and pass, to be automerged".
+ * The verified proof lane (_specs/050-tla-proofs). Automatic proof landing runs only when YOLO mode is explicitly enabled globally and for
+ * the project, respects the project's PR merge rules (`mergePulls`, `mergeWhenChecksUnlisted`), never auto-undrafts draft PRs, and only
+ * auto-merges finished items (`waiting`, `branch`, `pr`). Explicit `hobkin work proofs land` (`explicit: true`) runs on user demand.
  *
  * Proof work is a change that holds only TLA+ models and their cfgs under `_specs/tla/`, spec notes under `_specs/`, and test files, with at
  * least one model, cfg or test: since 099-safety-work a change of tests alone is proof work too, so a project that is not ready can pin what
@@ -41,10 +43,6 @@ import { defaultPullGh, mergeOwnPull, noHostedCiWithLocalTests, signedInUser } f
  * a deleted file, words taken out of a spec or a test, a rule taken out of a model's cfg, and a file that is a link or an executable. A change of
  * tests alone need not wait for that: where the lane does not land it, or has no way to run its tests, it goes the usual rated way instead
  * (106-self-improvement). One whose tests fail waits here.
- *
- * It also ends work that was checked and then left: a branch whose item is still in the queue lands the same way, as a part of that work,
- * and the item carries on from the default branch for what is left. Like YOLO mode's pass it runs after the owner's survey and only while
- * work mode runs, and `hobkin work proofs land` runs it on the user's word.
  */
 
 const MODEL = /^_specs\/tla\/(?:[\w.-]+\/)*[\w.-]+\.tla$/;
@@ -52,8 +50,9 @@ const CONFIG = /^_specs\/tla\/(?:[\w.-]+\/)*[\w.-]+\.cfg$/;
 const NOTE = /^_specs\/(?:[\w.-]+\/)*(?:[\w.-]+\.md|proof-coverage\.json)$/;
 // One test file of Node's own shape. A helper other tests load could break tests this change never names, so it is not one.
 const TEST = /^(?:[\w.-]+\/)*(?:test|tests|__tests__)\/(?:[\w.-]+\/)*[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?$/;
-// Work a run left unfinished, whose checked part lands while the item carries on, and finished work waiting to merge.
-const LANDS = ['open', 'doing', 'stuck', 'waiting', 'branch', 'pr'];
+// Automatic passes only land finished work; explicit `hobkin work proofs land` may also land checked parts of unfinished items.
+const FINISHED_LANDS = ['waiting', 'branch', 'pr'];
+const ALL_LANDS = ['open', 'doing', 'stuck', ...FINISHED_LANDS];
 const NEXT_PASS = 'Hobkin checks it on its next pass';
 const NOT_PROOF_WORK = 'it changes more than models, their cfgs, spec notes and tests, so it goes the usual way';
 const GIT_TIMEOUT_MS = 120000;
@@ -151,10 +150,11 @@ function readLedger(root) {
 }
 
 /** Each branch that holds proof work, with the item whose work it is and what the last survey read of it. One branch is one change. */
-function candidatesOn(root, project, units) {
+function candidatesOn(root, project, units, { explicit = false } = {}) {
+  const states = explicit ? ALL_LANDS : FINISHED_LANDS;
   const seen = new Set();
   return readItems(root, project.slug).flatMap(item => {
-    const itsWork = item.branch && item.kind !== SHIP_KIND && LANDS.includes(item.state);
+    const itsWork = item.branch && item.kind !== SHIP_KIND && states.includes(item.state);
     if (!itsWork || seen.has(item.branch)) return [];
 
     // An item that waits on its pull request is read as that pull request, and any other as its local branch.
@@ -521,7 +521,11 @@ async function landBranchWork(root, { project, item, unit }, { check, test, now 
  * A change waiting on its own pull request: its models are checked at its head, or its tests run there when it has no model, and its host,
  * read again, merges it once every check passed.
  */
-async function landPullWork(root, { project, item, unit }, { check, test, gh, user, now }) {
+async function landPullWork(root, { project, item, unit }, { check, test, gh, user, now, explicit }) {
+  const rules = explicit ? null : rulesOf(root, project.slug);
+  if (!explicit && !rules.mergePulls) return { why: PULLS_OFF, refused: true };
+  if (!explicit && unit.draft) return { why: 'its pull request is a draft', refused: true };
+
   const repo = project.path ?? paths(root, project.slug).clone;
   const base = await defaultBranch(repo);
   const start = await gitOrNothing(repo, 'merge-base', unit.sha, base);
@@ -536,18 +540,15 @@ async function landPullWork(root, { project, item, unit }, { check, test, gh, us
   const checked = await verify({ root, project, item, repo, candidate: unit.sha, changed, check, test });
   if (checked.why) return checked;
 
-  // A draft is its run's word that more was to come. Its models passed Hobkin's own check, so it is made ready, as the user's own merge
-  // order makes one, and its host still has the last word on its checks.
-  if (unit.draft) {
+  // Only explicit user-ordered `hobkin work proofs land` marks a draft pull request ready once its checks pass.
+  if (unit.draft && explicit) {
     const refused = await gh(['pr', 'ready', unit.url], repo).then(() => null, error => firstLine(error.stderr || error.message));
     if (refused) return { why: `its pull request is a draft, and its host would not make it ready: ${refused}` };
   }
 
   const row = { slug: project.slug, item: item.id };
-  // Where the checks its branch requires cannot be listed, the host's own state is enough here: every check at the commit passed, the
-  // host calls it clean, and Hobkin checked the change itself. Repositories with no hosted CI workflows and a local test runner also pass
-  // once branch protection confirms zero required checks and the PR is clean.
-  const merged = await mergeOwnPull(root, { row, item, unit, gh, user, route: 'proof', mayRely: true, allowNoHostedCi: noHostedCiWithLocalTests(repo), now });
+  const mayRely = explicit ? true : Boolean(rules.mergeWhenChecksUnlisted);
+  const merged = await mergeOwnPull(root, { row, item, unit, gh, user, route: 'proof', mayRely, allowNoHostedCi: noHostedCiWithLocalTests(repo), now });
   if (!merged) {
     const noted = readItems(root, project.slug).find(({ id }) => id === item.id)?.yoloPull?.why;
     return { why: noted ?? 'its host did not merge its pull request' };
@@ -573,7 +574,7 @@ async function passOne(root, change, { known, explicit, running, check, test, gh
 
   const land = change.unit.kind === 'pr' ? landPullWork : landBranchWork;
   try {
-    return await land(root, change, { check, test, gh, user, now });
+    return await land(root, change, { check, test, gh, user, now, explicit });
   } catch (error) {
     return { why: `Hobkin could not check it: ${firstLine(error.stderr || error.message)}` };
   }
@@ -602,7 +603,8 @@ function tell(root, project, landed, now) {
  * `running` is what the owner has going, which it knows before any file says so.
  */
 export async function proofPass(root, { now = Date.now(), explicit = false, only = null, check = runProofCheck, test = runTestFile, gh = defaultPullGh, running = ownerView(root).running } = {}) {
-  if (!explicit && whyWorkModeWaits(readMode(root), now)) return { merged: [], waiting: [] };
+  const mode = readMode(root);
+  if (!explicit && (whyWorkModeWaits(mode, now) || !readYolo(root, mode).on)) return { merged: [], waiting: [] };
 
   const surveyed = readUnmerged(root).projects;
   const before = readWaits(root);
@@ -617,9 +619,10 @@ export async function proofPass(root, { now = Date.now(), explicit = false, only
 
   for (const project of chosenProjects(root)) {
     if (isGoal(project) || project.paused || (only && project.slug !== only)) continue;
+    if (!explicit && !yoloOnProject(root, project.slug, mode)) continue;
 
     const landed = [];
-    for (const change of candidatesOn(root, project, surveyed[project.slug]?.open ?? [])) {
+    for (const change of candidatesOn(root, project, surveyed[project.slug]?.open ?? [], { explicit })) {
       const { item, unit } = change;
       const key = waitKey(project.slug, unit.branch);
       const outcome = await passOne(root, change, { known: before[key], explicit, running, check, test, gh, user, now });
@@ -648,7 +651,7 @@ export async function proofPass(root, { now = Date.now(), explicit = false, only
 /** What the lane has landed lately, newest first, and each proof change that waits with why, for `hobkin work proofs`. */
 export function proofLaneView(root) {
   const surveyed = readUnmerged(root).projects;
-  const waitingOn = project => candidatesOn(root, project, surveyed[project.slug]?.open ?? []).map(({ item, unit }) => ({
+  const waitingOn = project => candidatesOn(root, project, surveyed[project.slug]?.open ?? [], { explicit: true }).map(({ item, unit }) => ({
     project: nameOf(project),
     slug: project.slug,
     item: item.id,

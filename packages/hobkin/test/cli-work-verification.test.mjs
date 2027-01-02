@@ -145,3 +145,37 @@ test('runner trouble and malformed output are not violations or silent passes; r
   assert.equal(count, 2);
   assert.deepEqual((await runBatch({ ...options, retry: true })).rows.map(r => r.state), ['passed', 'passed']);
 });
+
+test('AbortSignal and bounded timeoutMs interrupt a hung rule and release the verification lock cleanly', async t => {
+  const options = fixture(t, [one]);
+  const controller = new AbortController();
+  let sawSignal = null;
+  const abortedRun = await runBatch({
+    ...options,
+    signal: controller.signal,
+    check: ({ signal }) => new Promise(resolve => {
+      sawSignal = signal;
+      signal.addEventListener('abort', () => resolve({ state: 'interrupted', reason: 'aborted' }), { once: true });
+      setTimeout(() => controller.abort(), 30);
+    }),
+  });
+  assert.ok(sawSignal?.aborted);
+  assert.equal(abortedRun.rows[0].state, 'interrupted');
+
+  // Lock must be released; a bounded timeoutMs also interrupts a hung rule and frees the lock.
+  const timedOutRun = await runBatch({
+    ...options,
+    retry: true,
+    timeoutMs: 40,
+    check: ({ signal }) => new Promise(resolve => {
+      signal.addEventListener('abort', () => resolve({ state: 'interrupted', reason: 'timed out' }), { once: true });
+    }),
+  });
+  assert.equal(timedOutRun.rows[0].state, 'interrupted');
+  assert.match(timedOutRun.rows[0].reason, /timed out/i);
+
+  // Subsequent run acquires the lock cleanly and passes.
+  const recovered = await runBatch({ ...options, retry: true, check: async () => passed });
+  assert.equal(recovered.busy, undefined);
+  assert.equal(recovered.rows[0].state, 'passed');
+});

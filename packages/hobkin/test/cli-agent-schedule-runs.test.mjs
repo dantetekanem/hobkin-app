@@ -67,7 +67,7 @@ test("each run of a schedule is kept for its agent's conversation: when it began
 test(`a schedule keeps its newest ${MOST_RUNS} runs, more than the store's own history`, async t => {
   const h = harness(t);
   const runner = h.open();
-  runner.make(hobkin, '/work', { command: 'gh pr checks 412', every: '1m', expiresIn: 'none', maxWakes: 'none', note: 'Read the checks.', pendingExit: [8] });
+  runner.make(hobkin, '/work', { command: 'gh pr checks 412', every: '1m', expiresIn: '1d', maxWakes: 50, note: 'Read the checks.', pendingExit: [8] });
   for (let at = 0; at < MOST_RUNS + 5; at++) {
     h.clock.now = NOW + at * MINUTE;
     h.answers.push(exit(8, `pending ${at}`));

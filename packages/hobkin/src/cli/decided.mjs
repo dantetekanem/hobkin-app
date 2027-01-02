@@ -47,7 +47,7 @@ const replyOf = decision => (decision.typed ? `wrote "${plain(decision.typed)}"`
 /** The user's answers in Decisions since `since`. Search gets each question whole, and a turn gets the line Decisions showed it under. */
 function decisionEntries(root, since, { forSearch = false } = {}) {
   return answeredByUser(root, since)
-    .filter(({ answerTo }) => answerTo?.kind !== PILE_CARD)
+    .filter(row => row.answerTo?.kind !== PILE_CARD && !(forSearch && row.private === true))
     .map(decision => {
       const asker = plain(decision.from && decision.from !== 'hobkin' ? decision.from : 'Hobkin');
       const question = forSearch ? plain(decision.question, LONGEST_FULL) : plain(decision.tldr || decision.question);

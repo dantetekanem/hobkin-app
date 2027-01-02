@@ -171,3 +171,86 @@ test('manual widget refresh passes HOBKIN_WIDGET_REFRESH=1 while scheduled ticks
   assert.deepEqual(freshFlags, [false, true])
   assert.equal(refreshed.body?.view === 'stat' ? refreshed.body.value : null, '1')
 })
+
+test('ticks pause when no window wants updates and failed commands back off exponentially without shortening below every', async (t) => {
+  const root = temporaryDirectory(t)
+  let now = Date.parse('2026-11-28T12:00:00Z')
+  let connected = false
+  let shouldFail = true
+  const runs: string[] = []
+  const widgets = new HomeWidgets({
+    root: () => root,
+    now: () => now,
+    onChange: () => {},
+    wanted: () => connected,
+    store: {
+      ...store,
+      async runWidget(_home, widget) {
+        runs.push(widget.id)
+        return {
+          id: widget.id,
+          key: commandKey(widget.run),
+          at: new Date(now).toISOString(),
+          ms: 1,
+          body: shouldFail ? null : { view: 'stat', value: 'ok' },
+          error: shouldFail ? 'upstream 503' : null,
+        }
+      },
+    },
+  })
+  const settle = async () => {
+    widgets.tick()
+    await widgets.idle()
+  }
+
+  writeBoard(root, [
+    { id: 'fast', kind: 'command', title: 'Fast', every: '1m', run: 'echo 1' },
+    { id: 'hourly', kind: 'command', title: 'Hourly', every: '1h', run: 'echo 2' },
+  ])
+
+  // Zero connected windows: ticks do nothing at all.
+  await settle()
+  assert.deepEqual(runs, [])
+
+  // Window connects: initial runs fire once.
+  connected = true
+  await settle()
+  assert.deepEqual(runs, ['fast', 'hourly'])
+
+  // Failure 1 on fast (1m): backoff = max(1m, 1m) * 2^0 = 1m. Failure 1 on hourly (1h): backoff = 1h (never shortened to 5m!).
+  now += 59_000
+  await settle()
+  assert.deepEqual(runs, ['fast', 'hourly'])
+
+  now += 2_000 // +61s total
+  await settle()
+  assert.deepEqual(runs, ['fast', 'hourly', 'fast'])
+
+  // Failure 2 on fast: backoff doubles to 2m.
+  now += MINUTE + 5_000
+  await settle()
+  assert.deepEqual(runs, ['fast', 'hourly', 'fast'], 'waits 2m after second consecutive failure')
+  now += MINUTE
+  await settle()
+  assert.deepEqual(runs, ['fast', 'hourly', 'fast', 'fast'])
+
+  // Failure 3 on fast: backoff doubles to 4m, and hourly still waits its full 60m.
+  now += 3 * MINUTE
+  await settle()
+  assert.deepEqual(runs, ['fast', 'hourly', 'fast', 'fast'], 'hourly was not shortened to 5m and fast waits 4m')
+
+  // Window disconnects again: ticks pause even after backoff expires.
+  connected = false
+  now += 2 * 60 * MINUTE
+  await settle()
+  assert.deepEqual(runs, ['fast', 'hourly', 'fast', 'fast'])
+
+  // Reconnect and recover: backoff resets back to every (1m).
+  connected = true
+  shouldFail = false
+  await settle()
+  assert.deepEqual(runs, ['fast', 'hourly', 'fast', 'fast', 'fast', 'hourly'])
+  now += MINUTE + 1
+  await settle()
+  assert.deepEqual(runs, ['fast', 'hourly', 'fast', 'fast', 'fast', 'hourly', 'fast'])
+})

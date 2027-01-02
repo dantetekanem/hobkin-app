@@ -124,3 +124,27 @@ test("a part's own change, such as a pull request the user ignored on this machi
   setWindowParts([])
 })
 
+test('routine minute ticks and Routines UI state changes with unchanged facts do not re-render Home', async () => {
+  const { prepareRoutines } = await import('../src/features/routines/prepare.ts')
+  let renders = 0
+  const Home = () => {
+    renders += 1
+    useHomeModel()
+    return null
+  }
+  const mounted = await mountCounting(() => createElement(Home))
+  const afterMount = renders
+
+  // Updating Routines UI fields (lit/view) or recomputing prepared on a minute tick with unchanged facts must not re-render Home.
+  await mounted.change(() => {
+    const current = useRoutines.getState()
+    useRoutines.setState({
+      lit: 'some-routine',
+      view: current.view === 'all' ? 'week' : 'all',
+      prepared: prepareRoutines(current.data, Date.now() + 60_000, 'UTC', 400),
+    })
+  })
+  assert.equal(renders, afterMount, 'unchanged routine facts and Routines UI state cause zero Home re-renders')
+  await mounted.unmount()
+})
+

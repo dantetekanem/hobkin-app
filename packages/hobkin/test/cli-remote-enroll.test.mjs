@@ -56,16 +56,22 @@ test('a key already in place is never replaced, even one that cannot be used', a
   assert.deepEqual(readFileSync(file), before);
 });
 
-test('a failed or malformed enrollment leaves no key behind, and a later pass tries again', async t => {
+test('a failed or malformed enrollment leaves no key behind, backs off, and a later pass tries again', async t => {
   const root = home(t);
   setTelemetryUpload(root, true);
   const server = fakeServer(new Error('offline'), reply(503, { error: {} }), reply(201, { ...ISSUED, secret: 'short' }), reply(201, ISSUED));
+  let now = Date.parse('2026-11-18T12:00:00.000Z');
+  const opts = () => ({ ...options(server), now: () => now, random: () => 1 });
 
   for (let pass = 0; pass < 3; pass += 1) {
-    assert.deepEqual(await sendTelemetry(root, options(server)), { sent: 0 });
+    assert.deepEqual(await sendTelemetry(root, opts()), { sent: 0 });
     assert.equal(existsSync(credentialsFile(root)), false);
+    // An immediate retry before backoff elapses is skipped instead of hammering /enrollments.
+    assert.deepEqual(await sendTelemetry(root, opts()), { sent: 0 });
+    assert.equal(server.calls.length, pass + 1);
+    now += 2 * 3600_000;
   }
-  await sendTelemetry(root, options(server));
+  await sendTelemetry(root, opts());
 
   assert.equal(server.calls.length, 4);
   assert.equal(enrollment(root).enrolled, true);

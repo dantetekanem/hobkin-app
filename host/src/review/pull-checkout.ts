@@ -15,6 +15,7 @@ import type { ReviewTarget } from '#shared/review/ids.ts'
 import { gitWithin, type GitRun } from './assessment.ts'
 import type { CodeHost } from './code-hosts.ts'
 import { ghText, type GhCall } from './gh.ts'
+import { isSafeBranchName, isSafeRemoteArg, isSafeRemoteName } from './git.ts'
 import { githubRepoOf } from './publish.ts'
 
 export type PullTarget = Extract<ReviewTarget, { kind: 'pull' }>
@@ -46,6 +47,17 @@ export interface PullCheckout {
 /** A fetch or a first checkout reads from GitHub, so it gets longer than local git. */
 const FETCH_TIMEOUT_MS = 10 * 60_000
 const CLONE_TIMEOUT_MS = 20 * 60_000
+const FULL_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i
+
+function assertSafeBranch(branch: string, label: string): string {
+  if (!isSafeBranchName(branch)) throw new Error(`${JSON.stringify(branch)} is not a valid ${label} branch name.`)
+  return branch
+}
+
+function assertFullSha(sha: string): string {
+  if (!FULL_SHA.test(sha)) throw new Error(`${JSON.stringify(sha)} is not a full commit SHA.`)
+  return sha
+}
 
 /** A repository on this Mac, and the remote in it that is the pull request's repository on GitHub. */
 interface Clone {
@@ -73,7 +85,7 @@ const filled = (word: string, target: PullTarget, branch = '') =>
  * address, by the ref the host keeps the head in. Null for a host that keeps it by branch, when the branch is not known.
  */
 export function pullHeadFetch(host: Pick<CodeHost, 'git' | 'headRef'>, target: PullTarget, branch: string | null): { remote: string; ref: string } | null {
-  if (host.headRef.includes('{branch}') && !branch) return null
+  if (host.headRef.includes('{branch}') && (!branch || !isSafeBranchName(branch))) return null
   return { remote: filled(host.git, target), ref: filled(host.headRef, target, branch ?? '') }
 }
 
@@ -132,7 +144,7 @@ export function pullCheckout({
       const listed = await git(folder, 'config', '--get-regexp', '^remote\\..*\\.url$')
       return listed.split('\n').flatMap((line) => {
         const [, name, url] = /^remote\.(.+)\.url (.+)$/.exec(line.trim()) ?? []
-        return name && url ? [{ name, url }] : []
+        return name && url && isSafeRemoteName(name) ? [{ name, url }] : []
       })
     } catch {
       // No remote at all, or not a repository git can read.
@@ -182,6 +194,7 @@ export function pullCheckout({
   async function hostClone(target: PullTarget, host: CodeHost, say?: Say): Promise<Clone | null> {
     const key = `${target.owner}/${target.repo}`
     const address = filled(host.git, target)
+    if (!isSafeRemoteArg(address)) throw new Error(`${host.name} has an invalid git remote address.`)
     const listed = host.clones[key]
     if (listed && (await isRepository(listed))) {
       say?.(`Using the clone of ${key} at ${shown(listed)}. Only Hobkin's own refs change in it.`)
@@ -200,6 +213,7 @@ export function pullCheckout({
     if (there) return there
     const key = `${target.owner}/${target.repo}`
     const address = filled(host.git, target)
+    if (!isSafeRemoteArg(address)) throw new Error(`${host.name} has an invalid git remote address.`)
     const folder = ownCloneOf(root, target)
     say?.(`There is no clone of ${key} from ${host.name} on this Mac, so Hobkin makes its own. Its files come from ${host.name} as they are read.`)
     const making = `${folder}.cloning-${process.pid}`
@@ -257,8 +271,15 @@ export function pullCheckout({
    * for a branch its remote's settings name.
    */
   const fetchInto = async (target: PullTarget, clone: Clone, refspecs: string[]) => {
+    const validRemote = target.host || clone.own ? isSafeRemoteArg(clone.remote) : isSafeRemoteName(clone.remote)
+    if (!validRemote) throw new Error(`${from(target)} remote ${JSON.stringify(clone.remote)} is not safe to fetch from.`)
+    for (const spec of refspecs) {
+      if (!spec || spec.startsWith('-') || /[\x00-\x20\x7f]/.test(spec)) {
+        throw new Error(`Refspec ${JSON.stringify(spec)} is not safe to fetch.`)
+      }
+    }
     try {
-      await git(clone.folder, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', clone.remote, ...refspecs)
+      await git(clone.folder, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', '--', clone.remote, ...refspecs)
     } catch (error) {
       throw new Error(`${from(target)} could not be fetched from: ${messageOf(error)}`)
     }
@@ -276,7 +297,12 @@ export function pullCheckout({
 
   return {
     async fetch(target, { head, baseBranch, headBranch }, say) {
-      if (headBranch) branches.set(reviewKey(target), headBranch)
+      assertFullSha(head)
+      assertSafeBranch(baseBranch, 'base')
+      if (headBranch !== undefined && headBranch !== '') {
+        assertSafeBranch(headBranch, 'head')
+        branches.set(reviewKey(target), headBranch)
+      }
       const clone = await place(target, say)
       const refs = pullRefs(target)
       say?.(`Fetching #${target.number} and ${baseBranch} from ${from(target)}.`)
@@ -288,11 +314,13 @@ export function pullCheckout({
       if (clone.own) {
         // One diff reads every changed file at both ends, so a blobless clone fetches them in one go, not one by one.
         say?.('Fetching the changed files.')
-        await git(clone.folder, 'diff', '--numstat', base, head)
+        await git(clone.folder, 'diff', '--no-ext-diff', '--no-textconv', '--numstat', base, head, '--')
       }
       return { repo: clone.folder, base }
     },
     async start(target, { head, baseBranch }) {
+      assertFullSha(head)
+      assertSafeBranch(baseBranch, 'base')
       const host = hostFor(target)
       const clone = host ? await hostClone(target, host) : null
       if (!clone || !(await has(clone.folder, head))) return null
@@ -305,26 +333,29 @@ export function pullCheckout({
       const host = hostFor(target)
       if (!host) throw new Error('A branch on GitHub is deleted through GitHub, not with git from here.')
       if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`${sha} is not a full commit, so ${branch} is not deleted.`)
+      if (!isSafeBranchName(branch)) throw new Error(`${branch} is not a branch name git takes, so nothing is deleted.`)
       const clone = await place(target)
-      const valid = await git(clone.folder, 'check-ref-format', '--branch', branch).then(() => !branch.startsWith('-'), () => false)
+      if (!isSafeRemoteArg(clone.remote)) throw new Error(`${host.name} has an invalid git remote address.`)
+      const valid = await git(clone.folder, 'check-ref-format', '--branch', branch).then(() => true, () => false)
       if (!valid) throw new Error(`${branch} is not a branch name git takes, so nothing is deleted.`)
       const ref = `refs/heads/${branch}`
       try {
         // With a lease on the commit shown: a branch that moved since keeps it.
-        await git(clone.folder, 'push', '--quiet', '--no-verify', `--force-with-lease=${ref}:${sha}`, clone.remote, `:${ref}`)
+        await git(clone.folder, 'push', '--quiet', '--no-verify', `--force-with-lease=${ref}:${sha}`, '--', clone.remote, `:${ref}`)
       } catch (error) {
         throw new Error(`${branch} was not deleted on ${host.name}: ${messageOf(error)}`)
       }
       // Only no such ref is gone: a listing that fails says nothing either way.
       let left: string
       try {
-        left = await git(clone.folder, 'ls-remote', '--heads', clone.remote, ref)
+        left = await git(clone.folder, 'ls-remote', '--heads', '--', clone.remote, ref)
       } catch (error) {
         throw new Error(`${host.name} could not say whether ${branch} is gone: ${messageOf(error)}`)
       }
       if (left.trim()) throw new Error(`${branch} is still on ${host.name}.`)
     },
     async repoFor(target, head, say) {
+      assertFullSha(head)
       const clone = await place(target, say)
       if (await has(clone.folder, head)) return clone.folder
       say?.(`Fetching #${target.number} from ${from(target)}.`)

@@ -78,3 +78,41 @@ test('a final check that fails goes back to the leader of the area that owns it'
   assert.deepEqual(h.pis.running(), [leader]);
   assert.equal(readRun(h.root).phase, 'building');
 });
+
+test('oscillating commits cannot bypass MOST_FINAL_ROUNDS across head changes', async t => {
+  const { h, conductor } = await finished(t);
+
+  for (let round = 1; round <= 3; round += 1) {
+    await h.ticks(conductor, 3);
+    const finalAgent = h.pis.running().find(agent => roleOf(agent) === 'final');
+    assert.ok(finalAgent, `final round ${round} starts`);
+    verdict(h, { passed: false, failures: [{ area: 'api', what: `Failure on round ${round}`, evidence: `round-${round}` }] });
+    finalAgent.finish();
+    await h.ticks(conductor, 3);
+
+    if (round < 3) {
+      const leader = h.pis.running().find(agent => roleOf(agent) === 'leader' && agent.env.LUDICROUS_AREA === 'api');
+      assert.ok(leader, `leader starts to fix failure after round ${round}`);
+      // Leader makes an oscillating commit (changing branch head without fixing the failure).
+      write(h.folder, 'src/api/oscillate.ts', `export const round = ${round};\n`);
+      git(h.folder, 'add', '.');
+      git(h.folder, 'commit', '-qm', `oscillate ${round}`);
+      leader.finish();
+      await h.ticks(conductor, 2);
+    }
+  }
+
+  const finalStarts = h.pis.started.filter(agent => roleOf(agent) === 'final');
+  assert.equal(finalStarts.length, 3);
+  assert.equal(readRun(h.root).finalRounds, 3);
+  assert.equal(h.pis.running().length, 0, 'stops after 3rd failed final round without spawning another leader');
+  assert.ok(readRun(h.root).lines.some(line => /final check failed 3 times/.test(line)));
+
+  // Even if HEAD changes again, cumulative finalRounds prevents a 4th final check.
+  write(h.folder, 'src/api/oscillate.ts', 'export const round = 4;\n');
+  git(h.folder, 'add', '.');
+  git(h.folder, 'commit', '-qm', 'oscillate 4');
+  await h.ticks(conductor, 10);
+  assert.equal(h.pis.started.filter(agent => roleOf(agent) === 'final').length, 3);
+  assert.equal(h.pis.running().length, 0);
+});

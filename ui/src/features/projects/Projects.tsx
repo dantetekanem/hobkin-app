@@ -9,7 +9,7 @@ import { projectRoot } from './artifacts.ts'
 import { shelfKey } from './artifact-shelf.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { runCommand, useHost } from '@/lib/host/index.ts'
-import { hushlings } from './hushlings.ts'
+import { exampleStudio } from './hushlings.ts'
 import { addLink, decodeProjects, folderOf, type Project } from './model.ts'
 import { Agents } from './Connections.tsx'
 import { MaterialEditor, ProjectEditor } from './Editors.tsx'
@@ -38,7 +38,7 @@ export default memo(function ProjectsPreview({ work, preferred, reviews, onClose
     <Dialog.Portal>
       <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md" />
       <Dialog.Popup data-ui-drive-overlay="dialog" finalFocus={returnTo} className="@container fixed inset-2 z-50 flex min-h-0 flex-col overflow-hidden rounded-[26px] bg-background shadow-float outline-none sm:inset-4">
-        <Workspace key={JSON.stringify([home, epoch])} home={home ?? 'sample'} epoch={epoch} initial={hushlings}
+        <Workspace key={JSON.stringify([home, epoch])} home={home ?? 'sample'} epoch={epoch} initial={exampleStudio}
           work={live && home ? work : null} preferred={preferred} reviews={live && home ? reviews : null} onClose={onClose} />
       </Dialog.Popup>
     </Dialog.Portal>
@@ -105,7 +105,7 @@ export function Workspace({ home, epoch = 0, initial, work, preferred, reviews, 
             {roster.map(p => <option key={p.slug} value={`work:${p.slug}`}>{p.name}{p.paused ? ' · Paused' : ''}</option>)}
           </optgroup>}
           <optgroup label="Local studios">
-            {projects.map(p => <option key={p.id} value={`local:${p.id}`}>{p.name}{p.id === hushlings.id ? ' · Study' : ''}</option>)}
+            {projects.map(p => <option key={p.id} value={`local:${p.id}`}>{p.name}{p.id === exampleStudio.id ? ' · Study' : ''}</option>)}
           </optgroup>
         </select>
         <ChevronDown aria-hidden="true" size={15} className="pointer-events-none absolute right-2.5" />

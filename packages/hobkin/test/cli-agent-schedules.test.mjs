@@ -31,13 +31,13 @@ test('a schedule is refused with no note, a bad interval or timeout, or past the
   assert.match(ask({ in: '10m', note: 'Look.', wakeOn: 'failure' }).refused, /are for a command/);
   assert.match(ask({ every: '2m', note: 'Look.', command: 'true', pendingExit: [1, 256] }).refused, /exit codes from 0 to 255/);
 
-  const live = Array.from({ length: 5 }, (_, at) => make({ every: '2m', note: 'Look.' }, { id: `m${at}` }));
-  assert.match(ask({ every: '2m', note: 'One more.' }, { live }).refused, /already keep 5 live schedules/);
-  assert.ok(ask({ every: '2m', note: 'Mine.' }, { live, owner: run }).schedule, 'another agent has room of its own');
-  const home = Array.from({ length: 20 }, (_, at) => make({ every: '2m', note: 'Look.' }, { id: `h${at}`, owner: { kind: 'hobkin', id: `0000000${at % 10}` } }));
-  assert.match(ask({ every: '2m', note: 'One more.' }, { live: home, owner: run }).refused, /already keeps 20 live schedules/);
+  const live = Array.from({ length: 5 }, (_, at) => make({ every: '5m', note: 'Look.' }, { id: `m${at}` }));
+  assert.match(ask({ every: '5m', note: 'One more.' }, { live }).refused, /already keep 5 live schedules/);
+  assert.ok(ask({ every: '5m', note: 'Mine.' }, { live, owner: run }).schedule, 'another agent has room of its own');
+  const home = Array.from({ length: 20 }, (_, at) => make({ every: '5m', note: 'Look.' }, { id: `h${at}`, owner: { kind: 'hobkin', id: `0000000${at % 10}` } }));
+  assert.match(ask({ every: '5m', note: 'One more.' }, { live: home, owner: run }).refused, /already keeps 20 live schedules/);
   const endedOnes = home.map(item => ({ ...item, state: 'done' }));
-  assert.ok(ask({ every: '2m', note: 'Room now.' }, { live: endedOnes }).schedule, 'ended ones do not count');
+  assert.ok(ask({ every: '5m', note: 'Room now.' }, { live: endedOnes }).schedule, 'ended ones do not count');
 
   const watch = make({ name: 'Watch CI for #412', command: 'gh pr checks 412', every: '2m', note: 'Read the checks.' });
   assert.equal(watch.until, iso(NOW + 2 * 3600000));
@@ -70,15 +70,15 @@ test('a run wakes its agent by wakeOn, a pending exit code wakes and stops nothi
 
   assert.deepEqual(runs(watch({ wakeOn: 'failure' }), [exit(0), exit(1), exit(0)]).wakes.map(Boolean), [false, true, false]);
   assert.deepEqual(runs(watch({ wakeOn: 'success' }), [exit(0), exit(1), exit(0)]).wakes.map(Boolean), [true, false, true]);
-  assert.deepEqual(runs(watch({ wakeOn: 'always' }), [exit(0), exit(1)]).wakes.map(Boolean), [true, true]);
+  assert.deepEqual(runs(watch({ wakeOn: 'always', every: '5m' }), [exit(0), exit(1)]).wakes.map(Boolean), [true, true]);
   assert.deepEqual(runs(watch({ wakeOn: 'never' }), [exit(0), exit(1)]).wakes.map(Boolean), [false, false]);
 
-  const pending = runs(watch({ wakeOn: 'always', stopOn: 'failure', pendingExit: [8] }), [exit(8), exit(8), exit(8)]);
+  const pending = runs(watch({ wakeOn: 'always', every: '5m', stopOn: 'failure', pendingExit: [8] }), [exit(8), exit(8), exit(8)]);
   assert.deepEqual(pending.wakes, [null, null, null]);
   assert.equal(pending.schedule.state, 'waiting');
   assert.deepEqual(pending.schedule.history.map(item => item.outcome), ['pending', 'pending', 'pending']);
 
-  const stopped = runs(watch({ wakeOn: 'always', stopOn: 'success', pendingExit: [8] }), [exit(8), exit(1), exit(0)]);
+  const stopped = runs(watch({ wakeOn: 'always', every: '5m', stopOn: 'success', pendingExit: [8] }), [exit(8), exit(1), exit(0)]);
   assert.deepEqual(stopped.wakes.map(Boolean), [false, true, true]);
   assert.deepEqual([stopped.schedule.state, stopped.schedule.endedWhy], ['done', 'its command passed']);
   const failed = runs(watch({ stopOn: 'failure', wakeOn: 'never' }), [exit(0), exit(2)]);
@@ -87,7 +87,7 @@ test('a run wakes its agent by wakeOn, a pending exit code wakes and stops nothi
   const capped = runs(watch({ maxRuns: 3 }), [exit(0), exit(0), exit(0)]);
   assert.deepEqual([capped.schedule.state, capped.schedule.endedWhy, capped.schedule.runs], ['done', 'it ran its 3 runs', 3]);
 
-  const loud = runs(watch({ wakeOn: 'always' }), Array.from({ length: DEFAULT_WAKES }, () => exit(0)));
+  const loud = runs(watch({ wakeOn: 'always', every: '5m' }), Array.from({ length: DEFAULT_WAKES }, () => exit(0)));
   assert.deepEqual([loud.schedule.state, loud.schedule.wakes], ['done', 12]);
   assert.equal(scheduleView(loud.schedule).endedWhy, 'it woke its agent 12 times, its cap on wakes', 'the window reads it about the agent');
   assert.equal(scheduleForAgent(loud.schedule).endedWhy, 'it woke you 12 times, its cap on wakes', 'the agent reads it about itself');
@@ -189,7 +189,7 @@ test("a schedule's command runs when it is due, in its owner's folder, never twi
 test('a wake is kept until it is delivered, and a schedule that ends without waking a run tells it once', async t => {
   const h = harness(t);
   const runner = h.open();
-  const watch = runner.make(run, '/work', { command: 'gh pr checks 412', every: '2m', note: 'Read the checks.', wakeOn: 'always', pendingExit: [8] });
+  const watch = runner.make(run, '/work', { command: 'gh pr checks 412', every: '5m', note: 'Read the checks.', wakeOn: 'always', pendingExit: [8] });
   runner.tick();
   h.calls[0].end(exit(1, 'lint failed'));
   await settle();
@@ -258,7 +258,7 @@ test('pause, resume and run now do what they say for a live schedule and are ref
 test('schedules outlive a restart: a cut-off run counts as interrupted, an overdue one fires once, an expired one ends quietly and a wake waits', async t => {
   const h = harness(t);
   let runner = h.open();
-  const watch = runner.make(run, '/work', { command: 'gh pr checks 412', every: '2m', note: 'Read the checks.', wakeOn: 'always' });
+  const watch = runner.make(run, '/work', { command: 'gh pr checks 412', every: '5m', note: 'Read the checks.', wakeOn: 'always' });
   const quiet = runner.make(run, '/work', { every: '5m', note: 'Look.', expiresIn: '10m' });
   const told = runner.make(main, '/work', { in: '1m', note: 'Say hello.' });
   runner.tick();
@@ -287,7 +287,7 @@ test('schedules outlive a restart: a cut-off run counts as interrupted, an overd
   assert.equal(h.calls.length, calls + 1, 'an overdue schedule fires once');
   h.calls.at(-1).end(exit(0));
   await settle();
-  assert.equal(runner.view().find(view => view.id === watch.id).nextAt, iso(NOW + 32 * MINUTE));
+  assert.equal(runner.view().find(view => view.id === watch.id).nextAt, iso(NOW + 35 * MINUTE));
   assert.equal(existsSync(join(h.root, 'runtime/agent-schedules.json')), true);
 });
 
@@ -297,8 +297,8 @@ test('schedules end with their owner, and a home that never schedules writes not
   runner.tick({ alive: () => true });
   assert.equal(existsSync(join(h.root, 'runtime/agent-schedules.json')), false);
 
-  const mine = runner.make(run, '/work', { every: '2m', note: 'Look.' });
-  const kept = runner.make(main, '/work', { every: '2m', in: '1m', note: 'Look.' });
+  const mine = runner.make(run, '/work', { every: '5m', note: 'Look.' });
+  const kept = runner.make(main, '/work', { every: '5m', in: '1m', note: 'Look.' });
   runner.tick({ alive: owner => owner.kind !== 'run' });
   const [ended, live] = [mine, kept].map(item => runner.view().find(view => view.id === item.id));
   assert.deepEqual([ended.state, ended.endedWhy], ['cancelled', 'its agent ended']);

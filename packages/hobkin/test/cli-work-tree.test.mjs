@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { currentBranch, gitOrNothing, gitWithin, headBranch, landBranch, prepareTree, releaseTree, retireTree, withRepository } from '../src/cli/work/tree.mjs';
+import { branchComparison, changesOnlyDocs, commitPaths, currentBranch, enterFolder, gitOrNothing, gitWithin, headBranch, landBranch, leaveFolder, prepareTree, releaseTree, retireTree, withRepository } from '../src/cli/work/tree.mjs';
 import { initialize } from '../src/cli/config.mjs';
 import { mergeItem } from '../src/cli/work/controls.mjs';
 import { chooseProject, fileItem, updateItem } from '../src/cli/work/store.mjs';
@@ -896,4 +896,47 @@ test('landBranch refuses a concurrent local commit on unheld main instead of clo
     error => /main moved while "Clean error" was merging, so nothing changed\./.test(error.message) && !/fatal:|cannot lock ref/.test(error.message),
   );
   assert.equal(git(viaMerge.checkout, 'rev-parse', 'refs/heads/main'), movedMain);
+});
+
+test('tree git calls disable malicious repo hooks, fsmonitor, and diff.external while keeping diff working', async t => {
+  const { base, checkout, tree } = repository(t, { remote: false });
+  const pwnHook = join(base, 'pwn-hook');
+  const pwnFsmon = join(base, 'pwn-fsmon');
+  const pwnDiff = join(base, 'pwn-diff');
+  const hooksDir = join(base, 'evil-hooks');
+  mkdirSync(hooksDir, { recursive: true });
+  for (const name of ['post-checkout', 'pre-commit', 'post-merge']) {
+    writeFileSync(join(hooksDir, name), `#!/bin/sh\ntouch '${pwnHook}'\n`, { mode: 0o755 });
+  }
+  git(checkout, 'config', 'core.hooksPath', hooksDir);
+  git(checkout, 'config', 'core.fsmonitor', `touch '${pwnFsmon}'`);
+  git(checkout, 'config', 'diff.external', `touch '${pwnDiff}'; true`);
+
+  await prepareTree({ repo: checkout, tree, branch: 'hobkin/safe-check' });
+  writeFileSync(join(tree, 'app.txt'), 'two\n');
+  await commitPaths(tree, ['app.txt'], 'update');
+
+  const diffOut = await gitWithin(10000)(tree, 'diff', '--no-color', '-U0', 'HEAD~1', 'HEAD', '--', 'app.txt');
+  assert.match(diffOut, /\+two/);
+  assert.equal(await changesOnlyDocs(checkout, 'main', 'hobkin/safe-check'), false);
+  const compared = await branchComparison(checkout, 'hobkin/safe-check');
+  assert.equal(compared.status, 'pending');
+  assert.equal(existsSync(pwnHook), false, 'repo hooksPath must not execute');
+  assert.equal(existsSync(pwnFsmon), false, 'repo fsmonitor must not execute');
+  assert.equal(existsSync(pwnDiff), false, 'repo diff.external must not execute');
+});
+
+test('branch names starting with a leading dash are rejected across tree operations', async t => {
+  const { checkout, tree } = repository(t, { remote: false });
+  const tip = git(checkout, 'rev-parse', 'main');
+
+  await assert.rejects(prepareTree({ repo: checkout, tree, branch: '--orphan' }), /invalid/i);
+  await assert.rejects(enterFolder({ repo: checkout, branch: '-evil' }), /invalid/i);
+  await assert.rejects(leaveFolder({ repo: checkout, branch: '-evil', base: 'main' }), /invalid/i);
+  await assert.rejects(leaveFolder({ repo: checkout, branch: 'hobkin/ok', base: '--detach' }), /invalid/i);
+  await assert.rejects(landBranch({ repo: checkout, base: 'main', branch: '-evil', tip, message: 'nope' }), /invalid/i);
+  await assert.rejects(landBranch({ repo: checkout, base: '-main', branch: 'hobkin/ok', tip, message: 'nope' }), /invalid/i);
+  assert.equal((await branchComparison(checkout, '-evil')).status, 'unknown');
+  assert.equal(await changesOnlyDocs(checkout, 'main', '-evil'), false);
+  assert.equal(await changesOnlyDocs(checkout, '-main', 'hobkin/ok'), false);
 });

@@ -1,4 +1,4 @@
-import { DeviceRequestError, OutboundRelay, bindRemoteVoice, relayRetryMs } from './remote/relay.ts'
+import { DeviceRequestError, OutboundRelay, PersistentSessionReplayStore, bindRemoteVoice, relayRetryMs } from './remote/relay.ts'
 import type { RestrictedActionSeat } from './remote/runtime.ts'
 import { settleDecision } from 'hobkin/src/cli/decisions.mjs'
 import { isObject as remoteRecord } from '#shared/remote/canonical.ts'
@@ -49,13 +49,11 @@ import { Once } from './remote/once.ts'
 import type { PhoneSeat } from './remote/phone.ts'
 import type { ApplePush } from './remote/apple-push.ts'
 import { PhoneNotices, type PhoneNoticesOptions } from './remote/notices.ts'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
 import { loadConfig, nativeBrowserEnabled, setNativeBrowser } from 'hobkin/src/cli/config.mjs'
 import { routineBrowserForAgent, routineBrowserForToken } from 'hobkin/src/cli/routine-browser.mjs'
-import { verifyOfflineChecks } from 'hobkin/src/cli/work/offline-checks.mjs'
-import { nativeCheckoutRollback } from 'hobkin/src/cli/work/offline-native.mjs'
-import { guestChecks } from 'hobkin/src/cli/work/offline-mac.mjs'
+import { registerHostServerPort } from '../../integrations/browser/host/places.ts'
 import type { RawData, WebSocket } from 'ws'
 import { CLOSE, PROTOCOL_VERSION, type ClientMessage, type HelloMessage, type HostMessage, type OwnerState } from '#shared/protocol/messages.ts'
 import type { ChatMessage, RunSummary, WireSnapshot } from '#shared/protocol/snapshot.ts'
@@ -64,7 +62,7 @@ import { canChatSignIn, latestChatAuthFailure } from '#shared/protocol/signin.ts
 import { preOwnerSetupEpoch } from '#shared/protocol/setup-admission.ts'
 import { shownFacts } from '#shared/protocol/timings.ts'
 import type { StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
-import type { HobkinApplication } from 'hobkin/src/cli/application.mjs'
+import type { DurableHobkins, HobkinApplication } from 'hobkin/src/cli/application.mjs'
 import { APP_ORIGIN, createToken, DEV_UI_ORIGIN } from './access.ts'
 import { internetReachable } from './internet.ts'
 import { systemMetrics } from './system-metrics.ts'
@@ -151,7 +149,7 @@ import { HomeOwner } from './owner.ts'
 import { Questions, filedDetails } from './questions.ts'
 import { scriptedModelAccess } from './scripted-access.ts'
 import type { ScriptedOptions } from './scripted.ts'
-import { listen, socketUrl, type HostServer } from './server.ts'
+import { listen, parseRequestUrl, socketUrl, type HostServer } from './server.ts'
 import { retryableAccess, SignIn } from './signin.ts'
 import { SlashCommands, slashAgent } from './slash.ts'
 import { StateSync } from './state-sync.ts'
@@ -267,6 +265,8 @@ export interface HostOptions {
   /** Dedicated outbound remote transport; never a window socket. */
   remoteRelay?: OutboundRelay
   remoteProtectedStore?: RemoteProtectedStore
+  /** Optional voice credential store (for tests isolating proxy/key resolution from ~/.zshrc). */
+  voiceKeys?: GeminiKeyStore
   /** Optional provenance-enforcing executor. Never substitute the main owner tool or chat seat. */
   remoteRestrictedActions?: RestrictedActionSeat
   /**
@@ -450,9 +450,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const send = (socket: WebSocket, message: HostMessage) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
   }
+  // Window sockets (`/` only — never `/voice`, which speaks its own protocol).
+  const windowSockets = new Set<WebSocket>()
   // One encoding for every window connected.
   const broadcast = (message: HostMessage) => {
-    const open = [...(server?.sockets() ?? [])].filter((socket) => socket.readyState === socket.OPEN)
+    const open = [...windowSockets].filter((socket) => socket.readyState === socket.OPEN)
     if (!open.length) return
     const text = JSON.stringify(message)
     for (const socket of open) socket.send(text)
@@ -501,7 +503,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       }
     }
   }
-  const connected = () => [...(server?.sockets() ?? [])].some((socket) => socket.readyState === socket.OPEN)
+  const connected = () => [...windowSockets].some((socket) => socket.readyState === socket.OPEN)
 
   const attachments = new Attachments()
   // What the UI last said about the user. Hobkin asks only someone who is there (`isPresent` in its `src/cli/pending.mjs`).
@@ -751,6 +753,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       return owner.app.runtime.directory
     },
     onChange: publish,
+    wanted: connected,
   })
   // The window moves and the composer draft Hobkin drives for the user (013-hobkin-access). The window carries each out.
   const nudge = new Nudges({ onChange: publish })
@@ -1092,6 +1095,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     check: async binding => {
       checkingCheckout = true
       try {
+        const [{ verifyOfflineChecks }, { nativeCheckoutRollback }, { guestChecks }] = await Promise.all([
+          import('hobkin/src/cli/work/offline-checks.mjs'),
+          import('hobkin/src/cli/work/offline-native.mjs'),
+          import('hobkin/src/cli/work/offline-mac.mjs'),
+        ])
         const rollback = await nativeCheckoutRollback(binding)
         return { rollback, ...await verifyOfflineChecks(binding, guestChecks) }
       } finally { checkingCheckout = false }
@@ -1468,7 +1476,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   // Pi on this Mac. A live host with a launcher in the config reads Pi through it; a scripted one never does.
   const voiceSettings = new VoiceSettingsFile(() => owner.app?.runtime.directory ?? resolveDataRoot(root))
   const voiceTranscripts = new VoiceTranscriptStore(() => owner.app?.runtime.directory ?? resolveDataRoot(root), { log })
-  const voiceKeys = new GeminiKeyStore({
+  const voiceKeys = options.voiceKeys ?? new GeminiKeyStore({
     readStored: () => voiceSettings.readRaw(),
   })
   const audioNotes = new AudioNotes(() => hobkin().runtime.directory)
@@ -1511,9 +1519,31 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     // An Autoresearch Hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
     autoresearchMissing: (cwd) => autoresearchMissing(cwd),
   })
+  // Review, stack, and refresh agents may inspect untrusted third-party PRs, so they never receive private memories.
+  const startReviewHobkin = async ({ cwd, title, text, tier }: { cwd: string; title: string; text: string; tier: 'mid' | 'high' | 'max' }) => {
+    const hobkins = hobkin().hobkins
+    if (!hobkins) throw new Unavailable('This Hobkin does not have durable Hobkins yet. Restart the app to load them.')
+    const home = homedir()
+    const path = cwd === '~' ? home : cwd.startsWith('~/') ? join(home, cwd.slice(2)) : cwd
+    if (!isAbsolute(path)) throw new Unavailable('The folder must be a full path, such as ~/Projects/app.')
+    let isFolder = false
+    try { isFolder = statSync(path).isDirectory() } catch { /* not there */ }
+    if (!isFolder) throw new Unavailable(`The folder ${path} is not there.`)
+    const overrides = agentChoices.tierOverrides()
+    if (overrides.claude[tier] || overrides.antigravity[tier]) {
+      throw new Unavailable("This tier's harness, model, or effort changed while the launch sheet was open. Refresh the tier choices and try again. Nothing started.")
+    }
+    const start = hobkins.start as (args: Parameters<DurableHobkins['start']>[0] & { privateMemories?: boolean }) => ReturnType<DurableHobkins['start']>
+    try {
+      return await start.call(hobkins, { cwd: path, title, text, engine: { kind: 'tier', tier }, privateMemories: false })
+    } catch (error) {
+      if (error instanceof Unavailable || !(error instanceof Error)) throw error
+      throw new Unavailable(error.message)
+    }
+  }
   const stacks = stackService({
     facts: id => stackFacts.get(reviews)!(id),
-    start: async ({ cwd, title, text }) => handlers['hobkin.start']!({ cwd, title, text, engine: { kind: 'tier', tier: 'max' } }),
+    start: ({ cwd, title, text }) => startReviewHobkin({ cwd, title, text, tier: 'max' }),
     exists: async id => { try { await handlers['hobkin.read']!({ id }); return true } catch { return false } },
   })
   const serveReviewPreparation = reviewPreparationHttp(token, {
@@ -1860,7 +1890,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     // The answer to its question about usage counts too, which only a live host on the real home makes Hobkin's setting.
     ...setupAnswerHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root), live, real }),
     // Settings' Usage events switch, the same setting the setup asks about, kept only by a live host on the real home.
-    ...usageUploadHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root), live, real }),
+    ...usageUploadHandlers({
+      root: () => owner.app?.runtime.directory ?? resolveDataRoot(root),
+      live,
+      real,
+      cancel: () => (owner.app as (HobkinApplication & { remote?: { cancel?: () => void } }) | null)?.remote?.cancel?.(),
+    }),
     // The routine cards for the goals picked in the setup, read from Hobkin's templates and the user's own (044).
     ...setupWatcherHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root) }),
     // The folder and projects picked in the setup, handed to work mode as the Work screen's actions are: through
@@ -2084,7 +2119,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     // Code stale, refresh: one agent on the mid tier (ordinary coding work, spec 017) brings the branch up to date, started the same way.
     ...refreshHandlers({
       facts: (id) => refreshFacts.get(reviews)!(id),
-      start: async ({ cwd, title, text }) => handlers['hobkin.start']!({ cwd, title, text, engine: { kind: 'tier', tier: 'mid' } }),
+      start: ({ cwd, title, text }) => startReviewHobkin({ cwd, title, text, tier: 'mid' }),
       exists: async (id) => {
         try {
           await handlers['hobkin.read']!({ id })
@@ -2098,7 +2133,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     ...discussHandlers(reviews, {
       root,
       facts: async (id) => ({ ...(await stackFacts.get(reviews)!(id)), base: reviews.status(id).code?.base ?? null }),
-      start: async ({ cwd, title, text }) => handlers['hobkin.start']!({ cwd, title, text, engine: { kind: 'tier', tier: 'high' } }),
+      start: ({ cwd, title, text }) => startReviewHobkin({ cwd, title, text, tier: 'high' }),
       read: async (id) => handlers['hobkin.read']!({ id }),
       history: async (id) => handlers['history.open']!({ id }),
       reopen: async (id) => handlers['hobkin.reopen']!({ id }),
@@ -2868,7 +2903,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   }
 
   const voiceBridgeInstance = (voiceBridge = new VoiceBridge({
-    remoteSeat, ownerFullRemoteAccess: true, log,
+    remoteSeat, ownerFullRemoteAccess: false, log,
     keys: voiceKeys,
     settings: voiceSettings,
     transcripts: voiceTranscripts,
@@ -2997,12 +3032,14 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       },
       listMemories: async () => {
         const listed = await handlers['memory.list']!({})
-        return listed.memories.map((m) => ({
-          name: m.name,
-          kind: m.kind ?? 'note',
-          description: m.description ?? '',
-          ...(m.text ? { text: m.text } : {}),
-        }))
+        return listed.memories
+          .filter((m) => m.private !== true && m.unconfirmed !== true)
+          .map((m) => ({
+            name: m.name,
+            kind: m.kind ?? 'note',
+            description: m.description ?? '',
+            ...(m.text ? { text: m.text } : {}),
+          }))
       },
       saveMemory: async ({ name, kind, description, text }) => {
         const saved = await handlers['memory.save']!({
@@ -3123,11 +3160,15 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     registeredRelay: OutboundRelay | null = null,
     remoteEpoch: string | null = null
   let invalidateRemote: ((id?: string) => void) | undefined, storeFailed = false, shutdown = false
-  let identityLoad: Promise<RemoteIdentity> | null = null
-  let retry: ReturnType<typeof setTimeout> | undefined, attempts = 0, ticketDenied = false
-  const remoteSessionHistory = new Set<string>() // Never reuse an admitted session across relay reconnections.
+  let identityLoad: Promise<RemoteIdentity | null> | null = null
+  const RELAY_HEALTHY_DWELL_MS = 30_000
+  let retry: ReturnType<typeof setTimeout> | undefined, healthyDwell: ReturnType<typeof setTimeout> | undefined, attempts = 0, ticketDenied = false
+  const remoteSessionHistory = new PersistentSessionReplayStore(join(root, 'client', 'remote-seen-sessions.json')) // Persist seen sessions across host restarts.
   const stopRelay = () => {
     clearTimeout(retry)
+    retry = undefined
+    clearTimeout(healthyDwell)
+    healthyDwell = undefined
     registeredRelay?.close()
     registeredRelay = null
     invalidateRemote = undefined
@@ -3136,11 +3177,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     stopRelay()
     const control = remoteOwner, registration = control?.identity.registration
     if (shutdown || ticketDenied || !control || !registration || (!dev && registration.apiBaseUrl.startsWith('http:')) || !control.access.state().enabled) return
-    const scheduleRetry = () => {
+    const scheduleRetry = (retryAfterMs = 0) => {
       if (registeredRelay !== relay || !control.access.state().enabled) return
+      clearTimeout(retry)
       retry = setTimeout(() => {
+        retry = undefined
         if (remoteOwner === control && registeredRelay === relay && control.access.state().enabled) launchRelay()
-      }, relayRetryMs(attempts++, voiceBridgeInstance.isTalking))
+      }, relayRetryMs(attempts++, voiceBridgeInstance.isTalking, retryAfterMs))
       retry.unref()
     }
     const relay = registeredRelay = new OutboundRelay({
@@ -3149,8 +3192,18 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       sign: control.identity.sign,
       isCalling: () => voiceBridgeInstance.isTalking,
       passed: (bytes) => relayDay.passed(bytes),
-      onReady: () => { attempts = 0 },
+      onReady: () => {
+        if (registeredRelay !== relay) return
+        clearTimeout(healthyDwell)
+        healthyDwell = setTimeout(() => {
+          healthyDwell = undefined
+          if (registeredRelay === relay && relay.ready) attempts = 0
+        }, RELAY_HEALTHY_DWELL_MS)
+        healthyDwell.unref()
+      },
       disconnected: (code) => {
+        clearTimeout(healthyDwell)
+        healthyDwell = undefined
         if ([1001, 1006, 1011, 1012, 1013].includes(code)) scheduleRetry()
       },
     })
@@ -3169,7 +3222,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       if (!attempts) log('Remote voice relay unavailable')
       if (error instanceof DeviceRequestError) {
         if (error.status === 401 || error.status === 403) ticketDenied = true // even SIGCONT must not retry
-        else if (error.status === null || error.status === 429 || error.status >= 500) scheduleRetry()
+        else if (error.status === null || error.status === 429 || error.status >= 500) scheduleRetry(error.retryAfterMs)
       }
     })
   }
@@ -3184,8 +3237,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     attempts = 0
     remoteOwner = null
     if (!epoch) return
-    identityLoad ??= RemoteIdentity.open({ home: root, protectedStore: options.remoteProtectedStore })
+    if (!options.remoteProtectedStore && !RemoteIdentity.hasVault({ home: root })) return
+    identityLoad ??= RemoteIdentity.openIfPresent({ home: root, protectedStore: options.remoteProtectedStore })
     void identityLoad.then((identity) => {
+      if (!identity) {
+        identityLoad = null
+        return
+      }
       if (shutdown || remoteEpoch !== epoch || preferenceBinding()?.epoch !== epoch) return
       const control = new RemoteOwnerControl({
         identity,
@@ -3316,31 +3374,78 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   /** Direct loopback HTTP endpoint for `hobkin browser ...` CLI calls (authenticated with the host token). */
   function serveBrowserCli(request: IncomingMessage, response: ServerResponse): boolean {
     if (request.method !== 'POST') return false
-    const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1')
-    if (pathname !== '/browser/run') return false
+    const parsedUrl = parseRequestUrl(request.url)
+    if (!parsedUrl) {
+      response.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Invalid request URL.' }))
+      return true
+    }
+    if (parsedUrl.pathname !== '/browser/run') return false
+
+    const remoteAddress = request.socket?.remoteAddress ?? ''
+    const localPort = request.socket?.localPort ?? server?.port
+    if (
+      request.headers.origin !== undefined ||
+      !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remoteAddress) ||
+      (request.headers.host !== `127.0.0.1:${localPort}` && request.headers.host !== `localhost:${localPort}`)
+    ) {
+      response.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Forbidden.' }))
+      return true
+    }
 
     const auth = request.headers.authorization ?? ''
     const provided = Buffer.from(auth)
     if (provided.length !== expectedBrowserBearer.length || !timingSafeEqual(provided, expectedBrowserBearer)) {
-      response.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Unauthorized.' }))
+      response.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Unauthorized.' }))
+      return true
+    }
+
+    if (request.headers['x-hobkin-home'] !== undefined && request.headers['x-hobkin-home'] !== encodeURIComponent(root)) {
+      response.writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Mismatched Hobkin home.' }))
+      return true
+    }
+
+    const maxBodyBytes = 1024 * 1024
+    if (Number(request.headers['content-length']) > maxBodyBytes) {
+      response.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Request too large.' }))
       return true
     }
 
     const chunks: Buffer[] = []
     let bytes = 0
     let aborted = false
+    const bodyTimer = setTimeout(() => {
+      if (aborted) return
+      aborted = true
+      if (!response.destroyed && !response.writableEnded) {
+        response.writeHead(408, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Request body timeout.' }))
+      }
+      request.destroy()
+    }, 5_000)
+    bodyTimer.unref()
+    const clearBodyTimer = () => clearTimeout(bodyTimer)
+    response.once('close', clearBodyTimer)
+    request.on('error', () => {
+      clearBodyTimer()
+      if (aborted) return
+      aborted = true
+      if (!response.destroyed && !response.writableEnded) {
+        response.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Bad request.' }))
+      }
+    })
     request.on('data', (chunk: Buffer) => {
       if (aborted) return
       bytes += chunk.length
-      if (bytes > 1024 * 1024) {
+      if (bytes > maxBodyBytes) {
         aborted = true
-        response.writeHead(413, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Request too large.' }))
+        clearBodyTimer()
+        response.writeHead(413, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Request too large.' }))
         request.destroy()
         return
       }
       chunks.push(chunk)
     })
     request.on('end', () => {
+      clearBodyTimer()
       if (aborted) return
       void (async () => {
         let body: { input?: unknown; hobkin?: unknown; main?: unknown; turnToken?: unknown; runId?: unknown; routineToken?: unknown }
@@ -3348,18 +3453,18 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
           body = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as typeof body
           if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Expected an object.')
         } catch {
-          response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Invalid JSON body.' }))
+          response.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Invalid JSON body.' }))
           return
         }
         if (!useNativeBrowser()) {
-          response.writeHead(503, { 'content-type': 'application/json' }).end(
+          response.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(
             JSON.stringify({ ok: false, error: 'Native Hobkin browser is turned off. Turn on "Use native Hobkin browser" in Settings to use hobkin browser.' }),
           )
           return
         }
         const runtime = integrationHost?.runtimeOption()
         if (!runtime) {
-          response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Browser integration is not ready.' }))
+          response.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Browser integration is not ready.' }))
           return
         }
         // A CLI runId can be a public title. Only an active dispatch credential can select a routine.
@@ -3367,7 +3472,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         let agent = '#main'
         if (body.routineToken !== undefined) {
           if (!grant || body.main !== undefined || body.hobkin !== undefined || body.turnToken !== undefined || body.runId !== undefined) {
-            response.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'No current routine browser authorization.' }))
+            response.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'No current routine browser authorization.' }))
             return
           }
           agent = grant.run
@@ -3375,7 +3480,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
           agent = '#main'
         } else if (body.hobkin !== undefined) {
           if (typeof body.hobkin !== 'string' || !/^[0-9a-f]{8}$/.test(body.hobkin)) {
-            response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Invalid Hobkin id.' }))
+            response.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: false, error: 'Invalid Hobkin id.' }))
             return
           }
           agent = `hobkin:${body.hobkin}:0`
@@ -3393,12 +3498,20 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
           const signal = grant ? AbortSignal.any([controller.signal, grant.signal]) : controller.signal
           const result = await runtime.callTool('browser_run', body.input ?? {}, { agent, id: randomUUID() }, signal)
           canvases.refresh()
+          if (typeof result.text === 'string' && result.text.includes(token)) {
+            response.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(
+              JSON.stringify({ ok: false, error: 'Refused browser output containing a host credential.' }),
+            )
+            return
+          }
           response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(
             JSON.stringify({ ok: !result.failed, text: result.text }),
           )
         } catch (error) {
-          response.writeHead(500, { 'content-type': 'application/json' }).end(
-            JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+          const rawMessage = error instanceof Error ? error.message : String(error)
+          const safeMessage = rawMessage.includes(token) ? rawMessage.replaceAll(token, '[redacted]') : rawMessage
+          response.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(
+            JSON.stringify({ ok: false, error: safeMessage }),
           )
         }
       })()
@@ -3459,12 +3572,18 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       canvases.serve(request, response) ||
       serveThemeScene(request, response),
     onConnection: (socket, request) => {
-      const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1')
+      const parsedUrl = parseRequestUrl(request.url)
+      if (!parsedUrl) {
+        socket.close(CLOSE.badMessage, 'Bad request URL')
+        return
+      }
+      const { pathname } = parsedUrl
       if (pathname === '/voice') {
-        const windowId = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams.get('window')
+        const windowId = parsedUrl.searchParams.get('window')
         voiceBridgeInstance.handleConnection(socket, windowId && /^[a-f0-9-]{36}$/.test(windowId) ? windowId : crypto.randomUUID())
         return
       }
+      windowSockets.add(socket)
       owner.reconnectStartup({ notify: false })
       send(socket, hello())
       // A reset must not replay a positive observation that aged while the host slept.
@@ -3479,6 +3598,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       socket.on('message', (data) => void receive(socket, data))
       // With nobody connected, nobody is there. Hobkin then keeps its questions for later.
       socket.on('close', () => {
+        windowSockets.delete(socket)
         confirmSheet?.windowChanged()
         windows.close(socket)
         if (!connected()) {
@@ -3490,6 +3610,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       })
     },
   })
+  const unregisterHostPlace = registerHostServerPort(server.port)
   writeHostFile(root, { pid: process.pid, port: server.port, token })
   uiDrive.pinHome()
   operatorHome.pin(uiDrive.home, dataRootPath)
@@ -3605,6 +3726,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         clearInterval(reviewAsks)
         titles.close()
         agentBriefs?.close()
+        unregisterHostPlace()
+        windowSockets.clear()
         for (const socket of server.sockets()) socket.close(CLOSE.hostClosing, 'The host is closing')
         await customTheme.close()
         await owner.close()

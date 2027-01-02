@@ -6,6 +6,7 @@ import type { SystemMetrics, UsageFacts } from '#shared/protocol/system.ts'
 import type { HostTiers } from '#shared/tiers/tiers.ts'
 import { useTheme } from '@/app/theme.ts'
 import { observedModel } from 'hobkin/src/cli/readings-settings-contract.mjs'
+import { readClock, subscribeClock } from '@/lib/clock.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { useCommittedReading, sameReadingHost, readingHost as sourceOf, type ReadingHost } from './readings-owner.ts'
 import { useHost } from '@/lib/host/hooks.ts'
@@ -17,7 +18,7 @@ import {
 import { useSettings } from './store.ts'
 import { graphicsCard, useStyleSheetsAdded } from './window-readings.ts'
 
-/** Frames drawn in the last second, the slowest one, and the refresh rate the gaps between frames suggest. Measured only while this is on screen. */
+/** Frames drawn in the last second, the slowest one, and the refresh rate the gaps between frames suggest. Measured only while this is on screen and visible. */
 function useFrames(): { fps: number | null; slowest: number | null; hz: number | null } {
   const [frames, setFrames] = useState<{ fps: number | null; slowest: number | null; hz: number | null }>({ fps: null, slowest: null, hz: null })
 
@@ -29,6 +30,8 @@ function useFrames(): { fps: number | null; slowest: number | null; hz: number |
     let request = 0
     const gaps: number[] = []
     const loop = (now: number) => {
+      request = 0
+      if (typeof document !== 'undefined' && document.hidden) return
       const gap = now - last
       slowest = Math.max(slowest, gap)
       gaps.push(gap)
@@ -43,19 +46,37 @@ function useFrames(): { fps: number | null; slowest: number | null; hz: number |
       }
       request = requestAnimationFrame(loop)
     }
-    request = requestAnimationFrame(loop)
-    return () => cancelAnimationFrame(request)
+    const start = () => {
+      if (request || (typeof document !== 'undefined' && document.hidden)) return
+      count = 0
+      slowest = 0
+      last = performance.now()
+      since = last
+      request = requestAnimationFrame(loop)
+    }
+    const stop = () => {
+      if (!request) return
+      cancelAnimationFrame(request)
+      request = 0
+    }
+    const onVisibility = () => {
+      if (document.hidden) stop()
+      else start()
+    }
+    start()
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      stop()
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [])
 
   return frames
 }
 
 function useEverySecond(): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
+  const [now, setNow] = useState(() => readClock(1000))
+  useEffect(() => subscribeClock(1000, () => setNow(readClock(1000))), [])
   return now
 }
 
@@ -66,21 +87,34 @@ const media = (query: string): boolean => matchMedia(query).matches
 /** The host answers; a missing answer shows as a dash rather than a guess. */
 function useHostReading<T>(read: () => Promise<T>, everyMs: number | null): T | null {
   const hasHost = useHasHost()
+  const connected = useHost((state) => state.link === 'open')
   const host = useHost((state) => state.epoch)
   const [value, setValue] = useState<{reading: T; host: ReadingHost} | null>(null)
   useEffect(() => {
-    if (!hasHost) return
+    if (!hasHost || !connected) return
     let live = true
+    let pending = false
     const source = sourceOf(hostStore.getState())
-    const refresh = () => void read().then((next) => live && sameReadingHost(source, hostStore.getState()) && setValue({reading: next, host: source}), () => {})
+    const refresh = () => {
+      if (!live || pending || hostStore.getState().link !== 'open') return
+      pending = true
+      void read()
+        .then(
+          (next) => {
+            if (live && sameReadingHost(source, hostStore.getState())) setValue({ reading: next, host: source })
+          },
+          () => {},
+        )
+        .finally(() => { pending = false })
+    }
     refresh()
-    const timer = everyMs ? setInterval(refresh, everyMs) : null
+    const stop = everyMs ? subscribeClock(everyMs, refresh) : null
     return () => {
       live = false
-      if (timer) clearInterval(timer)
+      stop?.()
     }
     // `read` is a stable module-level call per use.
-  }, [hasHost, everyMs, host]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hasHost, connected, everyMs, host]) // eslint-disable-line react-hooks/exhaustive-deps
   return value && sameReadingHost(value.host, hostStore.getState()) ? value.reading : null
 }
 

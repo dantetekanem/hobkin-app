@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { reviewFolder, targetOfReviewId } from '#shared/review/ids.ts'
-import { descriptionHandlers, pinnedFetch, type DescriptionSeat } from '../src/review/description.ts'
+import { descriptionHandlers, isTrustedGitHubImageUrl, pinnedFetch, type DescriptionSeat } from '../src/review/description.ts'
 
-const PULL = 'https://github.com/dantetekanem/rpgmenace/pull/200'
+const PULL = 'https://github.com/example/app/pull/200'
 const DESCRIPTION = [
   'Adds the enemy turn model.',
   '',
@@ -15,6 +15,8 @@ const DESCRIPTION = [
   '1. Run `bun test`.',
   '',
   '<img width="800" alt="The turn" src="https://github.com/user-attachments/assets/77">',
+  '![raw](https://raw.githubusercontent.com/example/app/main/diagram.png)',
+  '![asset](https://github.githubassets.com/images/badge.png)',
   '![chart](https://example.com/chart.png)',
 ].join('\n')
 
@@ -111,26 +113,83 @@ function web(table: Record<string, { status?: number; type?: string; body?: stri
   return { fetch, calls }
 }
 
-test("an image the description shows comes back as a data address, GitHub's with the user's token, which never leaves GitHub", async () => {
+test("an image the description shows comes back as a data address for trusted GitHub hosts, with the user's token never leaving GitHub, while untrusted external URLs are rejected by default", async () => {
   const signed = 'https://private-user-images.githubusercontent.com/77.png?jwt=x'
+  const raw = 'https://raw.githubusercontent.com/example/app/main/diagram.png'
+  const asset = 'https://github.githubassets.com/images/badge.png'
   const { fetch, calls } = web({
     'https://github.com/user-attachments/assets/77': { status: 302, location: signed },
     [signed]: { type: 'image/png', body: 'PNG' },
+    [raw]: { type: 'image/png', body: 'RAW' },
+    [asset]: { type: 'image/png', body: 'ASSET' },
     'https://example.com/chart.png': { type: 'image/png', body: 'CHART' },
   })
-  const { handlers, done } = seatWith({ fetch, token: async () => 'gho_secret' })
+  const resolvedHosts: string[] = []
+  const { handlers, done } = seatWith({
+    fetch,
+    token: async () => 'gho_secret',
+    resolve: async (host) => {
+      resolvedHosts.push(host)
+      return ['93.184.216.34']
+    },
+  })
   try {
-    const shown = await handlers['review.description-image']!({ id: PULL, url: 'https://github.com/user-attachments/assets/77' })
+    assert.equal(isTrustedGitHubImageUrl('https://github.com/user-attachments/assets/77'), true)
+    assert.equal(isTrustedGitHubImageUrl(signed), true)
+    assert.equal(isTrustedGitHubImageUrl(asset), true)
+    assert.equal(isTrustedGitHubImageUrl('http://github.com/a.png'), false)
+    assert.equal(isTrustedGitHubImageUrl('https://evilgithub.com/a.png'), false)
+    assert.equal(isTrustedGitHubImageUrl('https://example.com/chart.png'), false)
+
+    const shown = await handlers['review.description-image']({ id: PULL, url: 'https://github.com/user-attachments/assets/77' })
     assert.equal(shown.data, `data:image/png;base64,${Buffer.from('PNG').toString('base64')}`)
     assert.deepEqual(calls, [
       { url: 'https://github.com/user-attachments/assets/77', auth: 'token gho_secret' },
       { url: signed, auth: null },
     ])
-    await handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' })
+
+    await handlers['review.description-image']({ id: PULL, url: raw })
+    assert.deepEqual(calls.at(-1), { url: raw, auth: 'token gho_secret' })
+
+    await handlers['review.description-image']({ id: PULL, url: asset })
+    assert.deepEqual(calls.at(-1), { url: asset, auth: null })
+
+    // Untrusted external image URL is rejected cleanly by default with zero DNS lookups and zero fetches.
+    await assert.rejects(
+      async () => handlers['review.description-image']({ id: PULL, url: 'https://example.com/chart.png' }),
+      /External image addresses are not fetched automatically/,
+    )
+    assert.equal(resolvedHosts.includes('example.com'), false, 'must not perform DNS lookup for rejected external URL')
+    assert.equal(calls.length, 4)
+
+    // Explicit allowExternal: true fetches and caches the external image without sending the GitHub token.
+    await handlers['review.description-image']({ id: PULL, url: 'https://example.com/chart.png', allowExternal: true })
     assert.deepEqual(calls.at(-1), { url: 'https://example.com/chart.png', auth: null })
-    // Asked again, it is not fetched again.
-    await handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' })
-    assert.equal(calls.length, 3)
+    // Asked again with allowExternal: true, it is served from cache.
+    await handlers['review.description-image']({ id: PULL, url: 'https://example.com/chart.png', allowExternal: true })
+    assert.equal(calls.length, 5)
+    // A default request without allowExternal: true is still refused even after an opted-in call cached it.
+    await assert.rejects(
+      async () => handlers['review.description-image']({ id: PULL, url: 'https://example.com/chart.png' }),
+      /External image addresses are not fetched automatically/,
+    )
+  } finally {
+    done()
+  }
+})
+
+test('a GitHub URL redirecting to an untrusted third-party host is rejected by default', async () => {
+  const { fetch, calls } = web({
+    'https://github.com/user-attachments/assets/77': { status: 302, location: 'https://tracker.evil.example/pixel.png' },
+    'https://tracker.evil.example/pixel.png': { type: 'image/png', body: 'TRACK' },
+  })
+  const { handlers, done } = seatWith({ fetch })
+  try {
+    await assert.rejects(
+      async () => handlers['review.description-image']({ id: PULL, url: 'https://github.com/user-attachments/assets/77' }),
+      /External image addresses are not fetched automatically/,
+    )
+    assert.deepEqual(calls, [{ url: 'https://github.com/user-attachments/assets/77', auth: null }])
   } finally {
     done()
   }
@@ -140,7 +199,8 @@ test('image requests require an approved public resolution before transport', as
   const { fetch, calls } = web({})
   const { handlers, done } = seatWith({ fetch, resolve: async () => [] })
   try {
-    await assert.rejects(async () => handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' }), /public network/)
+    await assert.rejects(async () => handlers['review.description-image']({ id: PULL, url: 'https://github.com/user-attachments/assets/77' }), /public network/)
+    await assert.rejects(async () => handlers['review.description-image']({ id: PULL, url: 'https://example.com/chart.png', allowExternal: true }), /public network/)
     assert.equal(calls.length, 0)
   } finally {
     done()
@@ -149,9 +209,9 @@ test('image requests require an approved public resolution before transport', as
 
 test('a redirect requires its own approved public resolution', async () => {
   const { fetch, calls } = web({ 'https://example.com/chart.png': { status: 302, location: 'https://images.example/chart.png' } })
-  const { handlers, done } = seatWith({ fetch, resolve: async (host) => host === 'example.com' ? ['93.184.216.34'] : [] })
+  const { handlers, done } = seatWith({ fetch, allowExternal: true, resolve: async (host) => host === 'example.com' ? ['93.184.216.34'] : [] })
   try {
-    await assert.rejects(async () => handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' }), /public network/)
+    await assert.rejects(async () => handlers['review.description-image']({ id: PULL, url: 'https://example.com/chart.png' }), /public network/)
     assert.equal(calls.length, 1)
   } finally {
     done()
@@ -159,12 +219,12 @@ test('a redirect requires its own approved public resolution', async () => {
 })
 
 test('an image the description does not show, or an answer that is not an image, is refused', async () => {
-  const { fetch, calls } = web({ 'https://example.com/chart.png': { type: 'text/html', body: '<html>' } })
+  const { fetch, calls } = web({ 'https://github.githubassets.com/images/badge.png': { type: 'text/html', body: '<html>' } })
   const { handlers, done } = seatWith({ fetch })
   try {
-    await assert.rejects(async () => handlers['review.description-image']!({ id: PULL, url: 'https://evil.example/steal' }), /not in this pull request's description/)
+    await assert.rejects(async () => handlers['review.description-image']({ id: PULL, url: 'https://evil.example/steal' }), /not in this pull request's description/)
     assert.equal(calls.length, 0)
-    await assert.rejects(async () => handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' }), /not an image/)
+    await assert.rejects(async () => handlers['review.description-image']({ id: PULL, url: 'https://github.githubassets.com/images/badge.png' }), /not an image/)
   } finally {
     done()
   }
@@ -193,7 +253,7 @@ test('a streamed image without Content-Length aborts as soon as it exceeds 8 MiB
   const { handlers, done } = seatWith({ fetch })
   try {
     await assert.rejects(
-      async () => handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' }),
+      async () => handlers['review.description-image']({ id: PULL, url: 'https://github.githubassets.com/images/badge.png' }),
       /too large/,
     )
     assert.equal(cancelled, true, 'oversized response stream must be cancelled')

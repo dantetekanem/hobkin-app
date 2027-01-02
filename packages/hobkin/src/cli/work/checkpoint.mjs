@@ -34,9 +34,11 @@ function checkpointRecord({ waiting, reported, repeated }) {
   return repeated ? 'unchanged' : 'recorded';
 }
 
+export const MAX_CONTINUATIONS = 4;
+
 // A clean process exit says nothing about whether the assigned item finished. Read its own
 // record before the runtime admits the receipt, edits a report, or notifies any readers.
-export async function admitWorkResult(root, { slug, item: id, cwd }, result) {
+export async function admitWorkResult(root, { slug, item: id, cwd, continuations = 0 }, result) {
   if (result.status !== 'completed') return result;
   const item = readItems(root, slug).find(row => row.id === id);
   const decision = openDecisions(root).find(({ answerTo }) => answerTo?.kind === 'work' && answerTo.slug === slug && answerTo.item === id);
@@ -49,7 +51,8 @@ export async function admitWorkResult(root, { slug, item: id, cwd }, result) {
   const advanced = reported && (!before || newCheck || (head ? head !== before.head : item.proof !== before.proof));
   const misses = advanced ? 0 : (before?.misses ?? 0) + 1;
   const blocker = reported && item.blockedOn;
-  const held = Boolean(decision || blocker) || misses >= 2 || (reported && !advanced) || !item;
+  const capReached = continuations >= MAX_CONTINUATIONS;
+  const held = Boolean(decision || blocker) || capReached || misses >= 2 || (reported && !advanced) || !item;
   const seen = before?.notices ?? [];
   const finding = reported ? item.finding : null;
   // A real decision already has its own card. A run can report a new finding without
@@ -59,15 +62,23 @@ export async function admitWorkResult(root, { slug, item: id, cwd }, result) {
   let key = null;
   if (!decision && !blocker) {
     if (newFinding) key = findingKey;
+    else if (capReached) key = 'hold:continuation-limit';
     else if (held) key = 'hold:no-progress';
   }
   const quiet = !key || seen.includes(key);
   const record = checkpointRecord({ waiting: decision || item?.blockedOn, reported, repeated: !newFinding && !advanced && item?.proof === before?.proof });
-  const lastError = String(item?.left || result.text || 'The run ended without recording an outcome.').trim().split('\n')[0].slice(0, 500);
-  const reason = record === 'recorded' ? 'Checks recorded; acceptance is still incomplete' : 'No new evidence';
+  const rawError = String(item?.left || result.text || 'The run ended without recording an outcome.').trim().split('\n')[0].slice(0, 500);
+  const capNote = `Reached the per-session continuation limit (${MAX_CONTINUATIONS}) while still open.`;
+  const lastError = capReached && !decision && !blocker
+    ? `${capNote}${rawError ? ` ${rawError}` : ''}`.slice(0, 500)
+    : rawError;
+  const reason = capReached
+    ? `Reached the continuation limit (${MAX_CONTINUATIONS})`
+    : record === 'recorded' ? 'Checks recorded; acceptance is still incomplete' : 'No new evidence';
   const message = newFinding ? finding.message : `${reason} for ${item?.title ?? id}. Review the last checkpoint before retrying: ${lastError}`;
   const workCheckpoint = {
     record, quiet, held, resume: !held, misses, lastError,
+    ...(capReached ? { continuations, limitReached: true } : {}),
     ...(blocker && !decision ? { blockedOn: blocker } : {}),
     ...(before?.lastBaseCheck ? { lastBaseCheck: before.lastBaseCheck } : {}),
     ...checks,

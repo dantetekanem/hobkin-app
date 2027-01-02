@@ -176,3 +176,40 @@ test('durable Antigravity Hobkin always bypasses permissions and fails clearly w
   assert.match(res.error ?? '', /Antigravity CLI/)
   assert.equal(missing.calls.length, 0)
 })
+
+test('a durable Antigravity conferenceTurn routes isolated without bypass permissions, schedules, sharedPi/skills, or HOBKIN_TURN', async () => {
+  let scheduled = false
+  const { run, calls } = makeRouter({
+    runs,
+    antigravity: { ...ANTIGRAVITY_DEFAULTS, enabled: true, permissions: 'all', sandbox: false },
+    scheduling: async () => {
+      scheduled = true
+      return { HOBKIN_SCHEDULE_TOKEN: 'a'.repeat(32), HOBKIN_HOME: '/home/data' }
+    },
+  })
+  await run(
+    {
+      id: 'h1',
+      harness: 'antigravity',
+      purpose: 'durable',
+      conferenceTurn: true,
+      cwd: '/tmp/repo',
+      prompt: 'Conference prompt',
+      directions: 'Conference rules only',
+      sessionFile: '/tmp/h1.jsonl',
+      antigravity: { model: 'gemini-4-neon', effort: 'max' },
+      env: { HOBKIN_TURN: 'secret-turn-token', HOBKIN_SCHEDULE_TOKEN: 'injected' },
+    },
+    {},
+  )
+  assert.equal(scheduled, false)
+  assert.equal(calls.length, 1)
+  const launch = calls[0]!.antigravity!
+  assert.equal(launch.settings.permissions, 'ask')
+  assert.equal(launch.settings.sandbox, true)
+  assert.equal(launch.settings.model, 'gemini-4-neon')
+  assert.equal(launch.settings.effort, 'max')
+  assert.equal(launch.directions, 'Conference rules only')
+  assert.equal(launch.env?.HOBKIN_TURN, undefined)
+  assert.equal(launch.env?.HOBKIN_SCHEDULE_TOKEN, undefined)
+})

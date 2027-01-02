@@ -3,6 +3,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -194,10 +195,15 @@ static int32_t capture_once_with_filter(
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __block CGImageRef captured = NULL;
     __block bool had_error = false;
+    __block _Atomic bool finished = false;
 
     [SCScreenshotManager captureImageWithFilter:filter
                                   configuration:config
                               completionHandler:^(CGImageRef image, NSError *error) {
+        if (atomic_exchange(&finished, true)) {
+            // Caller already timed out; never retain or leak GPU/IOSurface-backed CGImageRef.
+            return;
+        }
         if (error != nil || image == NULL) {
             had_error = true;
         } else {
@@ -208,6 +214,14 @@ static int32_t capture_once_with_filter(
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC));
     if (dispatch_semaphore_wait(sem, timeout) != 0) {
+        if (!atomic_exchange(&finished, true)) {
+            return -3;
+        }
+        // Handler won the race right as timeout fired; wait for its signal and release any image.
+        dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+        if (captured != NULL) {
+            CGImageRelease(captured);
+        }
         return -3;
     }
     if (had_error || captured == NULL) {
@@ -219,9 +233,16 @@ static int32_t capture_once_with_filter(
 
     size_t target_w = (size_t)out_w;
     size_t target_h = (size_t)out_h;
+    if (target_w > SIZE_MAX / 4) {
+        CGImageRelease(captured);
+        return -5;
+    }
     size_t bytes_per_row = target_w * 4;
-    size_t total_bytes = bytes_per_row * target_h;
-    uint8_t *buffer = (uint8_t *)malloc(total_bytes);
+    if (target_h > SIZE_MAX / bytes_per_row) {
+        CGImageRelease(captured);
+        return -5;
+    }
+    uint8_t *buffer = (uint8_t *)calloc(target_h, bytes_per_row);
     if (!buffer) {
         CGImageRelease(captured);
         return -5;
@@ -248,6 +269,7 @@ static int32_t capture_once_with_filter(
         return -5;
     }
 
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
     CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
     CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)target_w, (CGFloat)target_h), captured);
     CGContextRelease(ctx);

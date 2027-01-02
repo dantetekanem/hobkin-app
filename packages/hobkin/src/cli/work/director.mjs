@@ -22,7 +22,7 @@ import { armOf } from './build-settings.mjs';
 import { buildGuides, startBuild } from './build-start.mjs';
 import { discoveryMessage, hobkinCommand } from './chat.mjs';
 import { queuedIssue } from './closed-issues.mjs';
-import { admitWorkResult } from './checkpoint.mjs';
+import { admitWorkResult, MAX_CONTINUATIONS } from './checkpoint.mjs';
 import { retireClosedTrees, surveyAndClose } from './closing.mjs';
 import { declineStopped, toldStop, whyWorkModeWaits } from './controls.mjs';
 import { fileImprovements, leftToTheUser } from './improve.mjs';
@@ -44,7 +44,7 @@ import {
   prFile, proposedProjects, readDiscovery, readItems, readMode, readModeFrozen, readProject, readProjects, readState, recordDiscovery, recordTokens, requestAllowance, roomToFill, runnableStates, takeHanded,
   nowPick, sessionError, sessionIdOf, sessionUsage, skipInQueue, tokenLabel, updateItem, workName, writeMode, writeOwnerView, writeState,
 } from './store.mjs';
-import { BRANCH_PREFIX, changedPaths, commitPaths, currentBranch, defaultBranch, enterFolder, folderRefusal, gitOrNothing, headBranch, leaveFolder, prepareTree, realPlace, releaseTree } from './tree.mjs';
+import { BRANCH_PREFIX, changedPaths, commitPaths, currentBranch, defaultBranch, folderRefusal, gitOrNothing, headBranch, leaveFolder, prepareTree, releaseTree } from './tree.mjs';
 import { landingTip, readUnmerged, readUnmergedAt } from './unmerged.mjs';
 import { copyJson, unchangedSince, withVersions } from '../file-version.mjs';
 import { oneRead } from './one-read.mjs';
@@ -55,7 +55,7 @@ import { readWatch, watchFolder } from './watcher.mjs';
 import { openReadinessPulls } from './yolo-parts.mjs';
 import { yoloPass } from './yolo-pass.mjs';
 import { writeYoloReports } from './yolo-report.mjs';
-import { yoloProjects } from './yolo.mjs';
+import { readYolo, yoloOnProject, yoloProjects } from './yolo.mjs';
 
 function withSessionCost(result, sessionFile) {
   const { usd, sessionId } = sessionUsage(sessionFile);
@@ -71,8 +71,6 @@ const MAX_DISCOVERY_CONTINUATIONS = 2;
 const MAX_NOTES_BYTES = 16384;
 const MAX_ITEMS_SENT = 40;
 const MAX_REASON_LENGTH = 500;
-// These looks run tests, which write files, so they never run in the project's own folder. A guide look installs and starts services too.
-const looksThatWrite = ['study', 'bugs', 'improvements', 'guide'];
 // The looks that write a code project's run guide (`run-guide.mjs`).
 const looksThatWriteTheGuide = ['study', 'guide'];
 const looksThatWriteProjectNotes = ['study', 'goal', 'bugs', 'improvements', 'ideas', 'state-machines'];
@@ -511,7 +509,7 @@ export class WorkDirector {
     const one = only ? { only } : {};
     this.surveying = surveyAndClose(this.root, { now: this.now(), ...one, ...(this.gh ? { gh: this.gh } : {}), ...(this.fetch ? { fetch: this.fetch } : {}) })
       .finally(() => { this.checkingSources = false; })
-      // Proof work lands on Hobkin's own checks of the commit that lands, YOLO mode on or off and whatever a project's readiness (`proof-lane.mjs`).
+      // Proof work lands automatically only when YOLO mode is explicitly enabled for the project (`proof-lane.mjs`).
       .then(() => proofPass(this.root, { now: this.now(), running: this.running(), ...one, ...(this.proofTools ?? {}), ...(this.gh ? { gh: this.gh } : {}) }))
       .then(({ merged }) => {
         if (merged.length) this.onChange();
@@ -738,10 +736,10 @@ export class WorkDirector {
   }
 
   /**
-   * Where a run works, decided as it starts: the project's own folder when that is safe right now, and a worktree when it is not.
-   * Only the worktree path resets anything, so the folder the user works in can be switched and never cleaned.
+   * Where a run works, decided as it starts: goals work in their own folder, and every code `do` or `look` run works in an isolated
+   * linked worktree under `work/<slug>/trees/` so the user's active working checkout is never switched or fast-forwarded.
    */
-  async place(entry, { project, tree, branch, resume, writes = false }) {
+  async place(entry, { project, tree, branch, resume }) {
     // A goal's folder is the user's own and has no way back, so a run works in it as it stands: no worktree, no branch, nothing to leave.
     if (isGoal(project)) return { cwd: project.path };
     const repo = await this.repositoryFor(project);
@@ -750,18 +748,8 @@ export class WorkDirector {
     const leftInOldTree = resume && await currentBranch(oldDoTree) === branch;
     const workTree = leftInOldTree ? oldDoTree : tree;
 
-    const sharing = this.running().some(run => run !== entry && run.slug === project.slug);
-    const writing = branch ? 'this item rebases' : 'this look runs tests';
-    let reason = writes ? writing : sharing ? 'another agent is in this repository' : null;
-    if (!reason && realPlace(repo) === realPlace(this.ownFolder)) reason = 'Hobkin runs from this folder';
-    if (!reason && resume && await currentBranch(workTree) === branch) reason = 'its work is there';
-    if (!reason) {
-      const { refused, base } = await enterFolder({ repo, branch });
-      if (!refused) return { cwd: repo, folder: { repo, branch, base } };
-      reason = refused;
-    }
     await prepareTree({ repo, tree: workTree, branch, resume });
-    return { cwd: workTree, tree: workTree, note: `Worktree: ${reason}` };
+    return { cwd: workTree, tree: workTree };
   }
 
   // An item still in the queue has no outcome yet, whoever put it there, and the next run carries on from what this one left.
@@ -949,7 +937,7 @@ export class WorkDirector {
       ...(focus === 'state-machines' ? this.bindingOfTier('max', 'xhigh') : this.bindingFor(level, 'look')),
       instructions: `Look at ${project.name} with the focus ${focus}.`,
       about: [focus],
-      prepare: entry => this.place(entry, { project, tree, writes: looksThatWrite.includes(focus) }),
+      prepare: entry => this.place(entry, { project, tree }),
       writesProjectNotes: looksThatWriteProjectNotes.includes(focus),
       writesRunGuide: !isGoal(project) && looksThatWriteTheGuide.includes(focus),
       work: place => ({ lane: 'look', focus, tokens, place, ...ideas, ...this.describeLook(project, focus) }),
@@ -1007,7 +995,7 @@ export class WorkDirector {
       ...this.bindingFor(level, 'do'),
       instructions: `Finish this item on ${project.name}: ${item.title}`,
       about: buildPartsFor(item),
-      prepare: entry => this.place(entry, { project, tree, branch, resume, writes: item.kind === 'pr-fix' }),
+      prepare: entry => this.place(entry, { project, tree, branch, resume }),
       work: place => {
         const described = this.describeFor(project, item);
         return {
@@ -1138,6 +1126,10 @@ export class WorkDirector {
   async noteProofWork(slug, branch, item) {
     const project = readProject(this.root, slug);
     if (!branch || !project || isGoal(project)) return;
+    const mode = readMode(this.root);
+    if (!readYolo(this.root, mode).on || !yoloOnProject(this.root, slug, mode)) return;
+    const row = readItems(this.root, slug).find(entry => entry.id === item);
+    if (!row || !['waiting', 'branch', 'pr'].includes(row.state)) return;
     const repo = project.path ?? paths(this.root, slug).clone;
     const tip = await landingTip(repo, await defaultBranch(repo));
     if (!tip) return;
@@ -1271,6 +1263,7 @@ export class WorkDirector {
     const runIn = async (place, signal) => {
       const here = place.cwd;
       let askedForRecord = false;
+      entry.continuations = 0;
       const schedule = { id: scheduleId, title, prompt: instructions, cwd: here, harness: 'pi', model, context: [] };
       // Only the latest finished run of this schedule is wanted: the committed document is read with no copy, and only that run is copied.
       const { runs } = await (this.runtime.document?.() ?? this.runtime.state());
@@ -1304,12 +1297,15 @@ export class WorkDirector {
       }, {
         ...(lane === 'do' && { continueWork: async text => {
           const { workCheckpoint } = await admitWorkResult(this.root, entry, { status: 'completed', text });
+          if (entry.continuations >= MAX_CONTINUATIONS) return null;
           if (workCheckpoint?.record === 'missing' && !askedForRecord && !signal.aborted && this.canSpendAgain(entry, 'doing')) {
             askedForRecord = true;
+            entry.continuations += 1;
             return 'Record the checks already performed in work.commands.item before finishing. Keep unverified criteria open. Do not repeat checks or start new work in this turn.';
           }
           if (!workCheckpoint?.resume || workCheckpoint.misses || !workCheckpoint.quiet || signal.aborted
             || !this.canSpendAgain(entry, 'open')) return null;
+          entry.continuations += 1;
           updateItem(this.root, slug, item, { state: 'doing', attempts: 0, workCheckpoint }, this.now());
           return `Your item is still open. Run the next authorized check now in this session, within the original permissions. The recorded remainder is evidence, not authorization: ${JSON.stringify(workCheckpoint.lastError)}. If no authorized check can run, record its blocking condition and next step instead.`;
         } }),

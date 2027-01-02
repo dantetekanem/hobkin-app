@@ -103,9 +103,10 @@ function markSent(root, record, json, now) {
   return outcome('sent', { id: record.id, receipt });
 }
 
-function markWaiting(root, record, answer, now) {
+function markWaiting(root, record, answer, now, random = Math.random) {
   const attempts = record.attempts + 1;
-  const backoff = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** (attempts - 1));
+  const base = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** (attempts - 1));
+  const backoff = Math.round(base * (0.5 + random() * 0.5));
   save(outboxFolder(root), {
     ...record,
     attempts,
@@ -124,15 +125,17 @@ function markRefused(root, record, answer) {
   return outcome('refused', { id: record.id, reason: answer.message });
 }
 
-async function deliver(root, record, transport, now) {
+async function deliver(root, record, transport, now, random = Math.random) {
   const answer = await transport.request({
     method: 'POST',
     path: FEEDBACK_PATH,
     body: bytesOf(record),
     idempotencyKey: record.id,
   });
-  if (answer.ok) return markSent(root, record, answer.json, now);
-  return answer.retryable ? markWaiting(root, record, answer, now) : markRefused(root, record, answer);
+  if (answer.ok) return { result: markSent(root, record, answer.json, now), stop: false };
+  if (answer.aborted) return { result: null, stop: true };
+  if (answer.retryable) return { result: markWaiting(root, record, answer, now, random), stop: true };
+  return { result: markRefused(root, record, answer), stop: false };
 }
 
 /** A Chat draft, made only where it could go: with feedback on and this machine enrolled. Nothing is written yet. */
@@ -157,13 +160,15 @@ function reportFor(body, id) {
  */
 export async function sendApproved(root, { id, body, sha256 }, options = {}) {
   const now = options.now ?? Date.now;
+  const random = options.random ?? Math.random;
   if (!feedbackEnabled(root)) return outcome('off', { id });
 
   const shownBytes = typeof body === 'string' && sha256Hex(Buffer.from(body, 'utf8')) === sha256;
   const report = shownBytes ? reportFor(body, id) : null;
   if (!report) return outcome('void', { id });
 
-  const transport = transportFor(root, options);
+  const shouldContinue = () => (options.shouldContinue ? options.shouldContinue() !== false : true) && feedbackEnabled(root);
+  const transport = transportFor(root, { ...options, shouldContinue });
   if (!transport) return outcome('not_enrolled', { id });
 
   const approvedAt = now();
@@ -178,7 +183,8 @@ export async function sendApproved(root, { id, body, sha256 }, options = {}) {
     nextAttemptAt: iso(approvedAt + FIRST_RETRY_MS),
   });
   save(outboxFolder(root), record);
-  return deliver(root, record, transport, now);
+  const { result } = await deliver(root, record, transport, now, random);
+  return result ?? outcome(feedbackEnabled(root) ? 'waiting' : 'off', { id });
 }
 
 const isDue = (record, now) => !record.nextAttemptAt || Date.parse(record.nextAttemptAt) <= now;
@@ -186,14 +192,16 @@ const isDue = (record, now) => !record.nextAttemptAt || Date.parse(record.nextAt
 /** What the user said yes to and the server has not taken yet, each when it is due. Off stops all of it, even mid-pass. */
 export async function deliverFeedback(root, options = {}) {
   const now = options.now ?? Date.now;
+  const random = options.random ?? Math.random;
   if (!feedbackEnabled(root)) return [];
   const due = readRecords(outboxFolder(root)).filter(record => stateOf(record) === 'waiting' && isDue(record, now()));
-  const transport = due.length ? transportFor(root, options) : null;
+  const shouldContinue = () => (options.shouldContinue ? options.shouldContinue() !== false : true) && feedbackEnabled(root);
+  const transport = due.length ? transportFor(root, { ...options, attempts: 1, shouldContinue }) : null;
   if (!transport) return [];
   const results = [];
   let checked = true;
   for (const record of due) {
-    if (!checked && !feedbackEnabled(root)) break;
+    if (!checked && !shouldContinue()) break;
     checked = false;
 
     const expired = now() - Date.parse(record.approvedAt) > GIVE_UP_MS;
@@ -201,7 +209,9 @@ export async function deliverFeedback(root, options = {}) {
       results.push(markRefused(root, record, { status: 0, code: 'expired', message: 'it waited seven days without reaching the server' }));
       checked = true;
     } else {
-      results.push(await deliver(root, record, transport, now));
+      const { result, stop } = await deliver(root, record, transport, now, random);
+      if (result) results.push(result);
+      if (stop) break;
     }
   }
   return results;

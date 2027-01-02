@@ -7,7 +7,8 @@ import { focusInput } from '@/app/focus.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { useNow } from '@/features/chat/use-now.ts'
 import { useStill } from '@/features/reports/still.ts'
-import { runCommand, useHasHost } from '@/lib/host/index.ts'
+import { subscribeClock } from '@/lib/clock.ts'
+import { hostStore, runCommand, useHasHost, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { timeOf, waited } from '../reports/time.ts'
 import { askAboutWidget, clockFace, computerRows, everyWords, uptimeWords, type MeterRow } from './board.ts'
@@ -203,35 +204,41 @@ function GaugeTable({ columns, rows }: Pick<Gauges, 'columns' | 'rows'>) {
 /** The last reading of this Mac, so Home shows it at once when it opens again, while it reads again. */
 let lastReading: { metrics: SystemMetrics; asOf:number } | null = null
 
-/** This Mac's figures from the host, read now and every five seconds while the widget is on screen. */
+/** This Mac's figures from the host, read now and every five seconds while the widget is on screen and connected. */
 function useMetrics(): { metrics: SystemMetrics | null; asOf:number|null; unreadable: boolean } {
   const hasHost = useHasHost()
+  const connected = useHost((state) => state.link === 'open')
   const [reading, setReading] = useState(lastReading)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
-    if (!hasHost) return
+    if (!hasHost || !connected) return
     let live = true
+    let pending = false
     const read = () => {
-      void runCommand('system.metrics').then(
-        (next) => {
-          lastReading = {metrics:next,asOf:Date.now()}
-          if (!live) return
-          setReading(lastReading)
-          setFailed(false)
-        },
-        () => {
-          if (live) setFailed(true)
-        },
-      )
+      if (!live || pending || hostStore.getState().link !== 'open') return
+      pending = true
+      void runCommand('system.metrics')
+        .then(
+          (next) => {
+            lastReading = {metrics:next,asOf:Date.now()}
+            if (!live) return
+            setReading(lastReading)
+            setFailed(false)
+          },
+          () => {
+            if (live) setFailed(true)
+          },
+        )
+        .finally(() => { pending = false })
     }
     read()
-    const timer = setInterval(read, COMPUTER_MS)
+    const stop = subscribeClock(COMPUTER_MS, read)
     return () => {
       live = false
-      clearInterval(timer)
+      stop()
     }
-  }, [hasHost])
-  return { metrics:reading?.metrics ?? null, asOf:reading?.asOf ?? null, unreadable: failed || !hasHost }
+  }, [hasHost, connected])
+  return { metrics:reading?.metrics ?? null, asOf:reading?.asOf ?? null, unreadable: failed || !hasHost || !connected }
 }
 
 /** This Mac: CPU, memory, disk and battery. */

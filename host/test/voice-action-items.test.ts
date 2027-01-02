@@ -204,10 +204,27 @@ test('Voice declarations, brain snapshot, and system instruction expose Action I
   assert.ok(names.includes('list_action_items'))
   assert.ok(names.includes('manage_action_item'))
 
-  const { seat } = makeSeat()
+  const { seat } = makeSeat({
+    listActionItems: async (): Promise<ActionItemListResult> => ({
+      items: [
+        ...sampleItems,
+        {
+          ...sampleItems[0]!,
+          id: 'act-private',
+          title: 'Private medical bill',
+          private: true,
+        } as ListedActionItem,
+      ],
+      total: sampleItems.length + 1,
+      reminders: [
+        sampleReminder,
+        { ...sampleReminder, id: 'priv-rem:2026-12-01', title: 'Private therapy session', private: true } as PendingReminderItem,
+      ],
+    }),
+  })
   const brain = await gatherVoiceBrainSnapshot(seat, { screen: 'actions', openAgent: null, openAction: 'act-1' })
-  assert.equal(brain.actionItems?.length, 3)
-  assert.equal(brain.reminders?.length, 1)
+  assert.equal(brain.actionItems?.length, 3, 'private action items must be excluded from Gemini Live snapshot')
+  assert.equal(brain.reminders?.length, 1, 'private reminders must be excluded from Gemini Live snapshot')
 
   const prompt = buildVoiceSystemInstruction(
     { screen: 'actions', openAgent: null, openAction: 'act-1' },
@@ -218,6 +235,8 @@ test('Voice declarations, brain snapshot, and system instruction expose Action I
   assert.match(prompt, /Action Item "Pay electric bill" \(id: act-1/)
   assert.match(prompt, /\[dec-1\].*Unsubscribe from marketing list\?/)
   assert.match(prompt, /\[dentist:2026-12-01\].*Book dentist appointment/)
+  assert.doesNotMatch(prompt, /Private medical bill/)
+  assert.doesNotMatch(prompt, /Private therapy session/)
 })
 
 test('Voice tools support full Action Items & reminders control: list, open, done, drop, answer, dismiss, dismiss_all, restore, and disambiguation', async () => {

@@ -249,7 +249,9 @@ export function buildInvocation(request, root) {
           // The facilitator has no prompt file: the room sends its directions with each request.
           : request.purpose === 'conference-facilitator' && typeof request.directions === 'string' && request.directions.trim()
             ? request.directions
-            : prompt(request.purpose);
+            : request.purpose === 'humanizer'
+              ? prompt('humanizer-report')
+              : prompt(request.purpose);
   if (!isAbsolute(request.sessionFile ?? '')) throw Error('Pi requires an explicit job session file.');
   // The companion adds the home's skill picks without suppressing normal Pi/launcher skill discovery.
   const skills = noTools ? [] : skillArguments(root);

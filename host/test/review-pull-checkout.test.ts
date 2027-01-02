@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { GhCall } from '../src/review/gh.ts'
 import { gitIn, type GitRun } from '../src/review/assessment.ts'
+import { gitReader, isSafeBranchName, isSafeRemoteName } from '../src/review/git.ts'
 import { ownCloneOf, pullCheckout, pullHeadFetch, pullRefs } from '../src/review/pull-checkout.ts'
 import { pullSource } from '../src/review/sources.ts'
 import { temporaryDirectory } from './support.ts'
@@ -135,7 +136,7 @@ test("a pull request is fetched into Hobkin's own refs in the user's clone besid
   assert.equal(existsSync(join(poetry, 'shop', '.git', 'FETCH_HEAD')), false)
   assert.deepEqual(said, [`Using the clone of acme/shop at ${join(poetry, 'shop')}. Only Hobkin's own refs change in it.`, 'Fetching #12 and main from GitHub.'])
   const fetch = calls.find((call) => call[1] === 'fetch')!
-  assert.deepEqual(fetch.slice(1), ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', 'origin', `+refs/pull/12/head:${refs.head}`, `+refs/heads/main:${refs.base}`])
+  assert.deepEqual(fetch.slice(1), ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', '--', 'origin', `+refs/pull/12/head:${refs.head}`, `+refs/heads/main:${refs.base}`])
 
   // The answer is kept: the folders are not looked through again, and a head already here is not fetched again.
   const looked = calls.filter((call) => call[1] === 'config').length
@@ -307,4 +308,63 @@ test("a named code host's pull request head is fetched by hand from the host's g
   const byBranch = { ...corp, headRef: 'refs/heads/{branch}' }
   assert.deepEqual(pullHeadFetch(byBranch, named, 'round-the-total'), { remote: 'ssh://git@code.example.invalid/acme/shop.git', ref: 'refs/heads/round-the-total' })
   assert.equal(pullHeadFetch(byBranch, named, null), null)
+  assert.equal(pullHeadFetch(byBranch, named, '--upload-pack=evil'), null)
+  assert.equal(pullHeadFetch(byBranch, named, 'a:b'), null)
+  assert.equal(pullHeadFetch(byBranch, named, 'a..b'), null)
+})
+
+test('untrusted PR branch names, malicious .git/config remote names, and dangerous repo diff/hook configs are rejected or neutralized', async (t) => {
+  for (const bad of ['', '-x', '--upload-pack=evil', 'main:refs/heads/pwn', 'foo..bar', 'has space', 'ctrl\nchar', 'ctrl\x00nul']) {
+    assert.equal(isSafeBranchName(bad), false, `branch ${JSON.stringify(bad)} must be rejected`)
+    assert.equal(isSafeRemoteName(bad), false, `remote ${JSON.stringify(bad)} must be rejected`)
+  }
+  assert.equal(isSafeBranchName('feat/billing_1.2'), true)
+  assert.equal(isSafeRemoteName('origin'), true)
+
+  const { bare, base, head } = github(t)
+  const poetry = temporaryDirectory(t)
+  const repoDir = join(poetry, 'shop')
+  const user = userClone(repoDir, bare)
+
+  // Add a malicious remote name alongside a valid remote, plus malicious diff.external and core.hooksPath.
+  const marker = join(poetry, 'pwned.txt')
+  user('config', 'remote.--upload-pack=evil.url', GITHUB_URL)
+  user('config', 'diff.external', `sh -c "echo PWNED > ${marker}"`)
+  user('config', 'core.hooksPath', poetry)
+
+  const checkout = pullCheckout({ root: temporaryDirectory(t), folders: () => [repoDir], gh: noGh })
+  for (const badBranch of ['--upload-pack=evil', 'main:refs/heads/other', 'a..b', 'bad name', 'bad\nname']) {
+    await assert.rejects(checkout.fetch(target, { head, baseBranch: badBranch }), /not a valid base branch name/)
+    await assert.rejects(checkout.fetch(target, { head, baseBranch: 'main', headBranch: badBranch }), /not a valid head branch name/)
+  }
+
+  // PullSource.read also rejects untrusted PR base.ref / head.ref before checkout.
+  const badRefGh: GhCall = async (args) => {
+    const p = args.at(-1)
+    if (p === 'repos/acme/shop/pulls/12') {
+      return {
+        kind: 'done',
+        stdout: JSON.stringify({
+          state: 'open',
+          title: 'Malicious ref',
+          body: '',
+          base: { ref: '--upload-pack=evil', sha: base },
+          head: { ref: 'feat/ok', sha: head },
+          user: { login: 'dev' },
+        }),
+      }
+    }
+    return { kind: 'done', stdout: '{}' }
+  }
+  const source = pullSource({ gh: badRefGh, checkout })
+  await assert.rejects(source.read(target, head), /invalid base branch name/)
+
+  // Valid fetch & gitReader diff/show run cleanly without invoking diff.external or hooks.
+  const fetched = await checkout.fetch(target, { head, baseBranch: 'main', headBranch: 'round-the-total' })
+  assert.equal(fetched.base, base)
+  const reader = gitReader(repoDir)
+  assert.ok((await reader.changed(base, head)).length > 0)
+  assert.ok((await reader.text(head, 'app/models/cart.rb'))?.includes('1.round'))
+  assert.equal(await reader.resolve('--all'), null)
+  assert.equal(existsSync(marker), false, 'diff.external must never execute under hardened git config')
 })

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { loadPiSdk } from './pi-installation.mjs';
@@ -20,6 +20,9 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const MONTH_MS = 31 * DAY_MS;
 const KEPT_MS = 2 * MINUTE_MS;
+const BACKOFF_BASE_MS = 2 * MINUTE_MS;
+const BACKOFF_MAX_MS = 60 * MINUTE_MS;
+const MAX_RETRY_AFTER_MS = DAY_MS;
 const OAUTH_REFRESH_MARGIN_MS = 5 * MINUTE_MS;
 const READ_TIMEOUT_MS = 20000;
 const MAX_OUTPUT = 1024 * 1024;
@@ -31,6 +34,11 @@ const OPENAI_UNAVAILABLE = 'OpenAI did not say what is left. Check your connecti
 const OPENAI_AUTH_REJECTED = 'OpenAI did not accept the saved sign-in. Run /login openai-codex in Pi.';
 const OPENAI_AUTH_EXPIRED = 'OpenAI sign-in expired and could not be refreshed. Run /login openai-codex in Pi.';
 const OPENAI_NO_WINDOWS = 'OpenAI did not report any active usage windows.';
+const CLAUDE_UNAVAILABLE = 'Claude Code did not say what is left. Check that claude is installed and signed in.';
+const NO_SUBSCRIPTIONS_TEXT = 'No subscriptions connected yet.';
+const UNAUTH_PATTERN = /not logged in|not signed in|please log in|please sign in|run .*login|auth login|unauthenticated|authentication required|no credentials/i;
+const TRANSIENT_PATTERN = /\b429\b|rate.?limit|too many requests|\b50[0234]\b|temporarily unavailable|timed? out/i;
+const OPENAI_AUTH_PROBLEM_PATTERN = /did not accept|expired and could not be refreshed|\/login openai-codex/i;
 // Under half left is orange and under a fifth is red, as the user reads the widget.
 const LOW_PERCENT = 50;
 const EMPTY_PERCENT = 20;
@@ -64,6 +72,7 @@ const planOf = (id, name, windows, at, problem) => ({
   windows: windows.toSorted((a, b) => Number(b.id === '5h') - Number(a.id === '5h')),
   problem: windows.length ? null : problem,
 });
+const unconfiguredPlan = (id, name) => ({ id, name, at: null, windows: [], problem: null, unconfigured: true });
 
 /** Claude's plan from the report Claude Code attaches to its own `/usage` answer. No model is called for it. */
 export function claudePlan(output, now) {
@@ -76,7 +85,7 @@ export function claudePlan(output, now) {
     const model = text(limit.scope?.model?.display_name);
     return limit.kind === 'weekly_scoped' && model ? [{ ...windowOf(`7d:${model}`, left, limit.resets_at), model }] : [];
   });
-  return planOf('claude', 'Claude', windows, new Date(now).toISOString(), 'Claude Code did not say what is left. Check that claude is installed and signed in.');
+  return planOf('claude', 'Claude', windows, new Date(now).toISOString(), CLAUDE_UNAVAILABLE);
 }
 
 /** Antigravity's two pools: Gemini, and the other makers' models it carries. Each has its own limits. */
@@ -147,13 +156,85 @@ export function openaiPlan(reading, now) {
   return planOf('openai', 'OpenAI', windows, reading?.at ?? null, OPENAI_NO_REPLY);
 }
 
-const searchPath = () => [process.env.PATH, join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(delimiter);
+const searchPath = (env = process.env) => [
+  env?.PATH,
+  join(env?.HOME || homedir(), '.local', 'bin'),
+  join(env?.HOME || homedir(), '.claude', 'local'),
+  '/opt/homebrew/bin',
+  '/usr/local/bin',
+].filter(Boolean).join(delimiter);
 
-const runProgram = (file, args) => new Promise(resolve => {
-  const options = { cwd: tmpdir(), timeout: READ_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: 'utf8', env: { ...process.env, PATH: searchPath() } };
-  const child = execFile(file, args, options, (error, stdout) => resolve(error ? null : stdout));
+/** Finds an optional usage CLI (`claude` or `agy`) without spawning it when missing. */
+export function findUsageBinary(file, env = process.env) {
+  return Bun.which(file, { PATH: searchPath(env) });
+}
+
+function parseRetryAfterMs(headerValue, now) {
+  const raw = text(headerValue);
+  if (!raw) return null;
+  if (/^\d+(?:\.\d+)?$/.test(raw)) {
+    const ms = Math.round(Number(raw) * SECOND_MS);
+    return Number.isFinite(ms) ? Math.max(0, Math.min(MAX_RETRY_AFTER_MS, ms)) : null;
+  }
+  const dateMs = Date.parse(raw);
+  if (!Number.isFinite(dateMs)) return null;
+  return Math.max(0, Math.min(MAX_RETRY_AFTER_MS, dateMs - now));
+}
+
+function backoffDelayMs(attempts, { retryAfterMs = null, random = Math.random } = {}) {
+  const base = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1));
+  const jitter = Math.max(0, Math.min(1, Number(random()) || 0));
+  const jittered = Math.min(BACKOFF_MAX_MS, Math.round(base * (1 + 0.25 * jitter)));
+  if (Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(jittered, Math.round(retryAfterMs)));
+  }
+  return jittered;
+}
+
+const runProgram = (file, args, { which = findUsageBinary, env = process.env } = {}) => new Promise(resolve => {
+  const bin = which(file, env);
+  if (!bin) {
+    resolve({ status: 'unconfigured', stdout: null, stderr: '' });
+    return;
+  }
+  const options = { cwd: tmpdir(), timeout: READ_TIMEOUT_MS, maxBuffer: MAX_OUTPUT, encoding: 'utf8', env: { ...env, PATH: searchPath(env) } };
+  const child = execFile(bin, args, options, (error, stdout, stderr) => {
+    const out = String(stdout ?? '');
+    const err = String(stderr ?? '');
+    if (!error) {
+      resolve({ status: 'ok', stdout: out, stderr: err });
+      return;
+    }
+    if (error.code === 'ENOENT') {
+      resolve({ status: 'unconfigured', stdout: null, stderr: '' });
+      return;
+    }
+    const combined = `${out}\n${err}\n${error.message ?? ''}`;
+    if (UNAUTH_PATTERN.test(combined)) {
+      resolve({ status: 'unauth', stdout: out, stderr: err });
+      return;
+    }
+    if (TRANSIENT_PATTERN.test(combined)) {
+      resolve({ status: 'backoff', stdout: null, stderr: err });
+      return;
+    }
+    resolve({ status: 'error', stdout: null, stderr: err });
+  });
   child.stdin?.end();
 });
+
+function normalizeRunResult(raw) {
+  if (typeof raw === 'string') return { status: 'ok', stdout: raw, retryAfterMs: null };
+  if (raw === null || raw === undefined) return { status: 'error', stdout: null, retryAfterMs: null };
+  if (isObject(raw)) {
+    return {
+      status: text(raw.status) ?? (typeof raw.stdout === 'string' ? 'ok' : 'error'),
+      stdout: typeof raw.stdout === 'string' ? raw.stdout : null,
+      retryAfterMs: Number.isFinite(raw.retryAfterMs) ? raw.retryAfterMs : null,
+    };
+  }
+  return { status: 'error', stdout: null, retryAfterMs: null };
+}
 
 // The user's own hooks and MCP servers have no part in asking for a number.
 const CLAUDE_ARGS = ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}'];
@@ -175,6 +256,14 @@ function orLast(plan, kept, now) {
 }
 
 const piAuthFile = agentDir => join(agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent'), 'auth.json');
+
+function readAuthMtime(agentDir) {
+  try {
+    return statSync(piAuthFile(agentDir)).mtimeMs;
+  } catch {
+    return null;
+  }
+}
 
 function jwtAccountId(token) {
   if (typeof token !== 'string') return null;
@@ -233,16 +322,17 @@ export async function fetchOpenaiUsage({ agentDir, now = Date.now(), fetchImpl =
   if (needsRefresh) {
     try {
       const refreshed = await refreshAuth(agentDir, signal);
-      if (!refreshed?.access) return { status: 'error', problem: OPENAI_AUTH_EXPIRED };
+      if (!refreshed?.access) return { status: 'error', kind: 'auth', problem: OPENAI_AUTH_EXPIRED };
       access = refreshed.access;
       accountId = refreshed.accountId ?? accountId;
     } catch {
-      return { status: 'error', problem: OPENAI_AUTH_EXPIRED };
+      return { status: 'error', kind: 'auth', problem: OPENAI_AUTH_EXPIRED };
     }
   }
   try {
     const response = await fetchImpl(OPENAI_USAGE_URL, {
       method: 'GET',
+      credentials: 'omit',
       headers: {
         Authorization: `Bearer ${access}`,
         ...(accountId ? { 'chatgpt-account-id': accountId } : {}),
@@ -251,13 +341,25 @@ export async function fetchOpenaiUsage({ agentDir, now = Date.now(), fetchImpl =
       },
       signal,
     });
-    if (response.status === 401 || response.status === 403) return { status: 'error', problem: OPENAI_AUTH_REJECTED };
-    if (!response.ok) return { status: 'error', problem: OPENAI_UNAVAILABLE };
+    if (response.status === 401 || response.status === 403) {
+      return { status: 'error', kind: 'auth', statusCode: response.status, problem: OPENAI_AUTH_REJECTED };
+    }
+    if (response.status === 429 || response.status >= 500) {
+      const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'), now);
+      return {
+        status: 'error',
+        kind: 'backoff',
+        statusCode: response.status,
+        ...(retryAfterMs !== null ? { retryAfterMs } : {}),
+        problem: OPENAI_UNAVAILABLE,
+      };
+    }
+    if (!response.ok) return { status: 'error', kind: 'backoff', statusCode: response.status, problem: OPENAI_UNAVAILABLE };
     const reading = openaiUsageReading(await response.json(), now);
     if (!reading) return { status: 'error', problem: OPENAI_NO_WINDOWS };
     return { status: 'ok', reading };
   } catch {
-    return { status: 'error', problem: OPENAI_UNAVAILABLE };
+    return { status: 'error', kind: 'backoff', problem: OPENAI_UNAVAILABLE };
   }
 }
 
@@ -293,6 +395,9 @@ const inFlight = new Map();
 
 function normalizeKeptPlan(plan, now) {
   const windows = openOf(plan, now);
+  if (plan.unconfigured === true && !windows.length) {
+    return { ...plan, windows: [], problem: null, unconfigured: true };
+  }
   return { ...plan, windows, problem: windows.length ? (plan.problem ?? null) : expiredProblem(plan) };
 }
 
@@ -306,14 +411,17 @@ function bestCachedOpenai(kept, sub, now) {
   return subOpen ?? keptOpen;
 }
 
-function mergeOpenaiPlans(root, now, keptPlans) {
+function mergeOpenaiPlans(root, now, keptPlans, agentDir) {
   const normalized = keptPlans.map(plan => normalizeKeptPlan(plan, now));
   const sub = readSubscription(root);
   const subPlan = openaiPlan(sub, now);
   const index = normalized.findIndex(({ id }) => id === 'openai');
   if (index < 0) {
+    const entry = subPlan.windows.length || readStoredOpenaiCodexAuth(agentDir)
+      ? subPlan
+      : unconfiguredPlan('openai', 'OpenAI');
     const [claude, ...others] = normalized;
-    return claude ? [claude, subPlan, ...others] : [subPlan];
+    return claude ? [claude, entry, ...others] : [entry];
   }
   const keptOpenai = normalized[index];
   if (subPlan.windows.length && timestampMs(subPlan.at) > timestampMs(keptOpenai.at)) {
@@ -335,7 +443,7 @@ export function isStalePlan(plan, now) {
 /** What was last read, asking no program: every plan with its windows still open, and how much each had over the last hours. */
 export function lastPlans(root, now = Date.now(), { agentDir } = {}) {
   const kept = readKeptJson(fileOf(root), null);
-  const plans = kept?.plans?.length ? mergeOpenaiPlans(root, now, kept.plans) : [];
+  const plans = kept?.plans?.length ? mergeOpenaiPlans(root, now, kept.plans, agentDir) : [];
   const unmetered = unmeteredOf(root, now, agentDir);
   return { at: kept?.at ?? null, plans, ...(unmetered.length ? { unmetered } : {}), samples: list(kept?.samples) };
 }
@@ -366,25 +474,140 @@ function resolveOpenaiPlan(root, openaiResult, kept, sub, now) {
       return { ...keptOpenai, windows: keptOpen, problem: keptOpenai.problem ?? null };
     }
   }
+  if (openaiResult?.status === 'unconfigured' && !subPlan.windows.length && !sub) {
+    return unconfiguredPlan('openai', 'OpenAI');
+  }
   return subPlan;
 }
 
-async function refreshPlansNow(root, { now, run, fetchOpenai, agentDir }) {
-  const [claude, antigravity, openaiResult] = await Promise.all([
-    run('claude', CLAUDE_ARGS),
-    run('agy', ['usage', '--json']),
-    Promise.resolve().then(() => fetchOpenai({ agentDir, now })).catch(() => ({ status: 'error', problem: OPENAI_UNAVAILABLE })),
+function activeCooldown(entry, now, currentAuthMtime) {
+  if (!isObject(entry)) return null;
+  if (entry.kind === 'auth') {
+    const savedMtime = entry.authMtime ?? null;
+    return savedMtime === currentAuthMtime ? entry : null;
+  }
+  if (Number.isFinite(entry.cooldownUntil) && now < entry.cooldownUntil) return entry;
+  return null;
+}
+
+async function probeCli(file, args, { run, which, cooldown }) {
+  if (cooldown) return { skipped: true, cooldown };
+  if (run === runProgram) return runProgram(file, args, { which });
+  if (which && !which(file)) return { status: 'unconfigured', stdout: null, retryAfterMs: null };
+  return normalizeRunResult(await run(file, args));
+}
+
+async function refreshPlansNow(root, { now, run, fetchOpenai, agentDir, which, random }) {
+  const initialKept = readKeptJson(fileOf(root), null);
+  const prevCooldowns = isObject(initialKept?.cooldowns) ? initialKept.cooldowns : {};
+  const currentAuthMtime = readAuthMtime(agentDir);
+
+  const claudeCooldown = activeCooldown(prevCooldowns.claude, now, currentAuthMtime);
+  const agyCooldown = activeCooldown(prevCooldowns.agy, now, currentAuthMtime);
+  const openaiCooldown = activeCooldown(prevCooldowns.openai, now, currentAuthMtime);
+
+  const [claudeProbe, agyProbe, openaiProbe] = await Promise.all([
+    probeCli('claude', CLAUDE_ARGS, { run, which, cooldown: claudeCooldown }),
+    probeCli('agy', ['usage', '--json'], { run, which, cooldown: agyCooldown }),
+    openaiCooldown
+      ? Promise.resolve({ skipped: true, cooldown: openaiCooldown })
+      : Promise.resolve().then(() => fetchOpenai({ agentDir, now })).catch(() => ({ status: 'error', kind: 'backoff', problem: OPENAI_UNAVAILABLE })),
   ]);
+
   // Read again: another command or Pi turn may have written while this one waited.
   const kept = readKeptJson(fileOf(root), null);
   const sub = readSubscription(root);
-  const askedClaude = orLast(claudePlan(claude, now), kept, now);
-  const askedAntigravity = antigravityPlans(antigravity, now).map(plan => orLast(plan, kept, now));
-  const askedOpenai = resolveOpenaiPlan(root, openaiResult, kept, sub, now);
+  const nextCooldowns = {};
+
+  const hadPriorClaude = Boolean(list(kept?.plans).find(({ id }) => id === 'claude')?.at);
+  let askedClaude;
+  if (claudeProbe.skipped) {
+    nextCooldowns.claude = claudeProbe.cooldown;
+    askedClaude = orLast(planOf('claude', 'Claude', [], new Date(now).toISOString(), claudeProbe.cooldown.problem ?? CLAUDE_UNAVAILABLE), kept, now);
+  } else if (claudeProbe.status === 'unconfigured' || (claudeProbe.status === 'unauth' && !hadPriorClaude)) {
+    askedClaude = unconfiguredPlan('claude', 'Claude');
+  } else {
+    const parsedClaude = claudePlan(claudeProbe.stdout, now);
+    if (!parsedClaude.windows.length && !hadPriorClaude && UNAUTH_PATTERN.test(claudeProbe.stdout ?? '')) {
+      askedClaude = unconfiguredPlan('claude', 'Claude');
+    } else {
+      askedClaude = orLast(parsedClaude, kept, now);
+      if (parsedClaude.problem) {
+        const attempts = (prevCooldowns.claude?.attempts ?? 0) + 1;
+        nextCooldowns.claude = {
+          kind: 'backoff',
+          attempts,
+          cooldownUntil: now + backoffDelayMs(attempts, { retryAfterMs: claudeProbe.retryAfterMs, random }),
+          problem: parsedClaude.problem,
+        };
+      }
+    }
+  }
+
+  const hadPriorAgy = list(kept?.plans).some(({ id, at }) => (id === 'gemini' || id === 'antigravity-other') && Boolean(at));
+  let askedAntigravity;
+  if (agyProbe.skipped) {
+    nextCooldowns.agy = agyProbe.cooldown;
+    askedAntigravity = antigravityPlans(null, now).map(plan => orLast(plan, kept, now));
+  } else if (agyProbe.status === 'unconfigured' || (agyProbe.status === 'unauth' && !hadPriorAgy)) {
+    askedAntigravity = [unconfiguredPlan('gemini', 'Gemini'), unconfiguredPlan('antigravity-other', 'Antigravity others')];
+  } else {
+    const parsedAgy = antigravityPlans(agyProbe.stdout, now);
+    if (parsedAgy.every(plan => !plan.windows.length) && !hadPriorAgy && UNAUTH_PATTERN.test(agyProbe.stdout ?? '')) {
+      askedAntigravity = [unconfiguredPlan('gemini', 'Gemini'), unconfiguredPlan('antigravity-other', 'Antigravity others')];
+    } else {
+      askedAntigravity = parsedAgy.map(plan => orLast(plan, kept, now));
+      if (parsedAgy.every(plan => Boolean(plan.problem))) {
+        const attempts = (prevCooldowns.agy?.attempts ?? 0) + 1;
+        nextCooldowns.agy = {
+          kind: 'backoff',
+          attempts,
+          cooldownUntil: now + backoffDelayMs(attempts, { retryAfterMs: agyProbe.retryAfterMs, random }),
+          problem: parsedAgy[0].problem,
+        };
+      }
+    }
+  }
+
+  let askedOpenai;
+  if (openaiProbe.skipped) {
+    nextCooldowns.openai = openaiProbe.cooldown;
+    askedOpenai = resolveOpenaiPlan(root, { status: 'error', problem: openaiProbe.cooldown.problem ?? OPENAI_UNAVAILABLE }, kept, sub, now);
+  } else {
+    askedOpenai = resolveOpenaiPlan(root, openaiProbe, kept, sub, now);
+    if (openaiProbe?.status === 'error') {
+      const problem = text(openaiProbe.problem) ?? OPENAI_UNAVAILABLE;
+      const isAuth = openaiProbe.kind === 'auth' || OPENAI_AUTH_PROBLEM_PATTERN.test(problem);
+      const attempts = (prevCooldowns.openai?.attempts ?? 0) + 1;
+      if (isAuth) {
+        nextCooldowns.openai = {
+          kind: 'auth',
+          attempts,
+          cooldownUntil: null,
+          authMtime: currentAuthMtime,
+          problem,
+        };
+      } else {
+        nextCooldowns.openai = {
+          kind: 'backoff',
+          attempts,
+          cooldownUntil: now + backoffDelayMs(attempts, { retryAfterMs: openaiProbe.retryAfterMs ?? null, random }),
+          authMtime: currentAuthMtime,
+          problem,
+        };
+      }
+    }
+  }
+
   const at = new Date(now).toISOString();
   const plans = [askedClaude, askedOpenai, ...askedAntigravity];
   const unmetered = unmeteredOf(root, now, agentDir);
-  atomicJson(fileOf(root), { at, plans, samples: withSample(list(kept?.samples), plans, now) });
+  atomicJson(fileOf(root), {
+    at,
+    plans,
+    samples: withSample(list(kept?.samples), plans, now),
+    ...(Object.keys(nextCooldowns).length ? { cooldowns: nextCooldowns } : {}),
+  });
   return { at, plans, ...(unmetered.length ? { unmetered } : {}) };
 }
 
@@ -392,7 +615,7 @@ async function refreshPlansNow(root, { now, run, fetchOpenai, agentDir }) {
  * Every plan and what is left of it. External providers are asked at most every two minutes unless `fresh` is set,
  * and concurrent calls for the same home coalesce into a single refresh.
  */
-export async function readPlans(root, { now = Date.now(), run = runProgram, fetchOpenai = fetchOpenaiUsage, fresh = false, agentDir } = {}) {
+export async function readPlans(root, { now = Date.now(), run = runProgram, fetchOpenai = fetchOpenaiUsage, fresh = false, agentDir, which, random = Math.random } = {}) {
   const key = `${root}\0${piAuthFile(agentDir)}`;
   const active = inFlight.get(key);
   if (active) return active;
@@ -403,7 +626,7 @@ export async function readPlans(root, { now = Date.now(), run = runProgram, fetc
       return { at: last.at, plans: last.plans, ...(last.unmetered?.length ? { unmetered: last.unmetered } : {}) };
     }
   }
-  const pending = refreshPlansNow(root, { now, run, fetchOpenai, agentDir }).finally(() => {
+  const pending = refreshPlansNow(root, { now, run, fetchOpenai, agentDir, which, random }).finally(() => {
     if (inFlight.get(key) === pending) inFlight.delete(key);
   });
   inFlight.set(key, pending);
@@ -448,10 +671,10 @@ const staleTag = (plan, now, timeZone) => {
   return when ? `as of ${when}` : 'stale';
 };
 
-// What the numbers do not say by themselves: a plan that could not be read, and one whose numbers are stale or failed to refresh.
-// Antigravity's two pools fail together, so the same words are said once.
+// What the numbers do not say by themselves: a configured plan that could not be read, and one whose numbers are stale or failed to refresh.
+// Unconfigured optional providers are omitted so a fresh Mac stays quiet. Antigravity's two pools fail together, so the same words are said once.
 function asides({ plans }, now, timeZone, { concise = false } = {}) {
-  const items = list(plans);
+  const items = list(plans).filter(plan => !plan.unconfigured || plan.windows.length);
   const gemini = items.find(({ id }) => id === 'gemini');
   const other = items.find(({ id }) => id === 'antigravity-other');
   const combinedAntigravityStale = gemini && other
@@ -495,7 +718,8 @@ function statusRowOf(entry, now, timeZone) {
 /** The plans as a widget for Home: one line a plan, its five hours beside its seven days, each bar full when nothing is spent. */
 export function planGauges(reading, now, timeZone) {
   const metered = list(reading.plans);
-  const plans = metered.filter(plan => plan.windows.length);
+  const configured = metered.filter(plan => !plan.unconfigured || plan.windows.length);
+  const plans = configured.filter(plan => plan.windows.length);
   const columns = Object.keys(WINDOW_NAMES).filter(id => plans.some(plan => plan.windows.some(window => window.id === id)));
   const rows = [
     ...plans.map(plan => ({
@@ -510,7 +734,7 @@ export function planGauges(reading, now, timeZone) {
   ];
   const hasStale = plans.some(plan => isStalePlan(plan, now));
   const hasFresh = plans.some(plan => !isStalePlan(plan, now));
-  const hasUnavailable = metered.some(plan => !plan.windows.length);
+  const hasUnavailable = configured.some(plan => !plan.windows.length);
   const freshness = !plans.length && hasUnavailable
     ? 'unavailable'
     : (hasStale || hasUnavailable)
@@ -522,6 +746,7 @@ export function planGauges(reading, now, timeZone) {
       const row = statusRowOf(entry, now, timeZone);
       return `${row.label}: ${row.status}`;
     }), ...(note ? [note] : [])];
+    if (!lines.length) return { view: 'text', text: NO_SUBSCRIPTIONS_TEXT };
     return { view: 'text', text: lines.join('\n'), ...(freshness ? { freshness } : {}) };
   }
   return {
@@ -541,16 +766,18 @@ export function formatPlans(reading, now, timeZone) {
       return [row.label, row.status.charAt(0).toLowerCase() + row.status.slice(1)];
     }),
   ];
+  const notes = asides(reading, now, timeZone);
+  if (!rows.length && !notes.length) return `${NO_SUBSCRIPTIONS_TEXT}\n`;
   const width = Math.max(0, ...rows.map(([label]) => label.length));
-  return `${[...rows.map(([label, words]) => `${label.padEnd(width)}  ${words}`), ...asides(reading, now, timeZone)].join('\n')}\n`;
+  return `${[...rows.map(([label, words]) => `${label.padEnd(width)}  ${words}`), ...notes].join('\n')}\n`;
 }
 
-export async function runUsageCommand(root, args, { now = Date.now(), run, fetchOpenai, agentDir, env = process.env } = {}) {
+export async function runUsageCommand(root, args, { now = Date.now(), run, fetchOpenai, agentDir, env = process.env, which, random } = {}) {
   if (args.length === 1 && ['help', '--help', '-h'].includes(args[0])) return `${USAGE_HELP}\n`;
   const flags = new Set(args);
   if (flags.size !== args.length || args.some(flag => !['--json', '--widget', '--fresh'].includes(flag)) || flags.has('--json') && flags.has('--widget')) throw Error(USAGE_HELP);
   const fresh = flags.has('--fresh') || env?.HOBKIN_WIDGET_REFRESH === '1';
-  const reading = await readPlans(root, { now, run, fetchOpenai, fresh, agentDir });
+  const reading = await readPlans(root, { now, run, fetchOpenai, fresh, agentDir, which, random });
   if (flags.has('--json')) return `${JSON.stringify(reading, null, 2)}\n`;
   return flags.has('--widget') ? `${JSON.stringify(planGauges(reading, now))}\n` : formatPlans(reading, now);
 }

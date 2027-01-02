@@ -1,23 +1,30 @@
-import { createHash } from 'node:crypto'
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { scrubText } from '#shared/integrations/redact.ts'
 import { Unavailable } from '../commands.ts'
 import type { PiRun } from '../pi/install.ts'
 import { withFolders } from '../pi/login-path.ts'
 import { checksumOf, type NodeFetch } from '../pi/node.ts'
-import { download, failure, ran, realFetch, realRun } from './run.ts'
+import { download, failure, isSafeArchiveEntry, MAX_ARCHIVE_BYTES, MAX_TEXT_BYTES, minimalEnv, ran, realFetch, realRun } from './run.ts'
 
 /**
  * A gh of hobkin's own (025-onboarding), for a Mac without GitHub's command line tool, so no one needs Homebrew or
  * Terminal. hobkin downloads GitHub's official macOS build of the gh version it was tried with, for this Mac's chip,
- * from the cli/cli release on GitHub, checks it against the checksums file of that same release, and unpacks it into
- * its own home. Then its `bin` folder goes on the host's PATH, where Change Review and everything else hobkin starts
- * find it. It needs no admin password and changes nothing else on the Mac.
+ * from the cli/cli release on GitHub, checks it against both Hobkin's pinned SHA-256 and the release checksums file,
+ * inspects the archive entries for path traversal, and unpacks it into its own home. Then its `bin` folder goes on the
+ * host's PATH, where Change Review and everything else hobkin starts find it. It needs no admin password and changes
+ * nothing else on the Mac.
  */
 
 /** The gh version the setup was tried with. It moves up with hobkin's releases, once the new one has been tried. */
 export const GH_VERSION = '2.105.0'
+
+/** Pinned official SHA-256 checksums for GH_VERSION macOS release archives so same-origin tampering cannot substitute a build. */
+export const GH_PINNED_CHECKSUMS: Readonly<Record<string, string>> = Object.freeze({
+  [`gh_${GH_VERSION}_macOS_arm64.zip`]: '2a5d03103ae444927383b93d9ffd65579a26e2eb900ce1cf11f55258d5319ded',
+  [`gh_${GH_VERSION}_macOS_amd64.zip`]: '23602cbccbbdc6285a8520745b714cb927ce2ca621779373c2a20cd8e33fda66',
+})
 
 const DOWNLOAD_MS = 10 * 60_000
 const UNPACK_MS = 5 * 60_000
@@ -50,10 +57,15 @@ export function ghBuild(version = GH_VERSION, platform: string = process.platfor
 const isProgram = (file: string) => {
   try {
     accessSync(file, constants.X_OK)
-    return statSync(file).isFile()
+    return lstatSync(file).isFile()
   } catch {
     return false
   }
+}
+
+function sameDigest(actualHex: string, expectedHex: string): boolean {
+  if (!/^[0-9a-f]{64}$/i.test(actualHex) || !/^[0-9a-f]{64}$/i.test(expectedHex)) return false
+  return timingSafeEqual(Buffer.from(actualHex.toLowerCase(), 'hex'), Buffer.from(expectedHex.toLowerCase(), 'hex'))
 }
 
 export interface GhInstallOptions {
@@ -68,6 +80,10 @@ export interface GhInstallOptions {
   env?: NodeJS.ProcessEnv
   /** The carried Node's folder, which stays last on the PATH. */
   carried?: string
+  /** Overrides the pinned SHA-256 table (used in tests). Defaults to `GH_PINNED_CHECKSUMS`. */
+  pinnedChecksums?: Readonly<Record<string, string>>
+  /** Permits local HTTP loopback servers in tests only. */
+  allowHttpLoopback?: boolean
 }
 
 /**
@@ -84,18 +100,37 @@ export async function installGh({
   run = realRun,
   env = process.env,
   carried = dirname(process.execPath),
+  pinnedChecksums = GH_PINNED_CHECKSUMS,
+  allowHttpLoopback = false,
 }: GhInstallOptions): Promise<void> {
   const build = ghBuild(version, platform, arch)
   if (!build) throw new Unavailable('hobkin installs its own gh only on a Mac, with Apple silicon or an Intel chip.')
 
-  const sums = await download(fetcher, build.sums, 'GitHub', DOWNLOAD_MS, (answer) => answer.text())
+  const pinned = pinnedChecksums[build.file]
+  if (!pinned || !/^[0-9a-f]{64}$/i.test(pinned)) {
+    throw Error(`Hobkin has no pinned checksum for ${build.file}, so nothing was installed.`)
+  }
+
+  const sums = await download(fetcher, build.sums, 'GitHub', DOWNLOAD_MS, (answer) => answer.text(), {
+    maxBytes: MAX_TEXT_BYTES,
+    allowHttpLoopback,
+  })
   const expected = checksumOf(sums, build.file)
   if (!expected) throw Error(`GitHub's checksums for gh ${build.version} list no ${build.file}, so nothing was installed.`)
-  const archive = Buffer.from(await download(fetcher, build.url, 'GitHub', DOWNLOAD_MS, (answer) => answer.arrayBuffer()))
-  if (createHash('sha256').update(archive).digest('hex') !== expected) {
+  if (!sameDigest(expected, pinned)) {
+    throw Error(`GitHub's checksums for gh ${build.version} did not match Hobkin's pinned checksum for ${build.file}, so nothing was installed.`)
+  }
+  const archive = Buffer.from(
+    await download(fetcher, build.url, 'GitHub', DOWNLOAD_MS, (answer) => answer.arrayBuffer(), {
+      maxBytes: MAX_ARCHIVE_BYTES,
+      allowHttpLoopback,
+    }),
+  )
+  if (!sameDigest(createHash('sha256').update(archive).digest('hex'), pinned)) {
     throw Error(`The gh download did not match its checksum from GitHub's release, so nothing was installed.`)
   }
 
+  const childEnv = minimalEnv(env)
   mkdirSync(join(root, 'client'), { recursive: true, mode: 0o700 })
   const work = mkdtempSync(join(root, 'client', 'gh-install-'))
   try {
@@ -103,7 +138,13 @@ export async function installGh({
     const unpacked = join(work, 'unpacked')
     writeFileSync(file, archive)
     mkdirSync(unpacked)
-    const unzipped = await ran(run, '/usr/bin/unzip', ['-q', file, '-d', unpacked], UNPACK_MS)
+    const listed = await ran(run, '/usr/bin/unzip', ['-Z1', file], UNPACK_MS, childEnv)
+    if (listed.error) throw failure('The gh download could not be unpacked, so nothing was installed.', listed, UNPACK_MS)
+    const entries = listed.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+    if (!entries.length || entries.some((entry) => !isSafeArchiveEntry(entry, build.folder))) {
+      throw Error('The gh archive contains an unsafe entry path, so nothing was installed.')
+    }
+    const unzipped = await ran(run, '/usr/bin/unzip', ['-q', file, '-d', unpacked], UNPACK_MS, childEnv)
     if (unzipped.error) throw failure('The gh download could not be unpacked, so nothing was installed.', unzipped, UNPACK_MS)
     const made = join(unpacked, build.folder)
     if (!isProgram(join(made, 'bin', 'gh'))) throw Error(`The unpacked gh download has no bin/gh in ${build.folder}, so nothing was installed.`)

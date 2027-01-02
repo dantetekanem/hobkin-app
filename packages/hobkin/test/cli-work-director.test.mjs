@@ -808,21 +808,22 @@ test('a taken project is studied in its own tree, and changes wait until that is
   assert.equal(readItems(h.root, 'api')[0].state, 'open');
 });
 
-test('after the study the agent looks for work and starts on what is open, on a branch in the project\'s own folder', async t => {
+test('after the study the agent looks for work and starts on what is open, in an isolated worktree without touching the user\'s checkout', async t => {
   const h = fixture(t);
   const checkout = repository(h.base, 'api');
-  let branchDuringTheRun, publication;
+  let branchDuringTheRun, checkoutBranchDuringTheRun, publication;
   writeFileSync(join(h.root, 'runtime.lock'), '');
   h.agent = request => {
     study(h.root)(request);
     if (request.purpose === 'work-do') {
       branchDuringTheRun = git(request.cwd, 'branch', '--show-current');
+      checkoutBranchDuringTheRun = git(checkout, 'branch', '--show-current');
       publication = JSON.parse(execFileSync('sh', ['-c', h.work(request).openPull], { cwd: request.cwd, encoding: 'utf8' }));
     }
   };
   writeMode(h.root, { enabled: true, lastDiscoveryAt: new Date(h.clock).toISOString() });
   chooseProject(h.root, checkout);
-  fileItem(h.root, 'api', item);
+  const filed = fileItem(h.root, 'api', item);
 
   await h.ticks(4);
 
@@ -830,11 +831,12 @@ test('after the study the agent looks for work and starts on what is open, on a 
   assert.deepEqual(looks.slice(0, 2), ['study', 'security']);
   const run = h.calls.find(call => call.purpose === 'work-do');
   assert.ok(run, 'a do run started');
-  assert.equal(run.cwd, checkout);
+  assert.equal(run.cwd, itemTree(h.root, 'api', filed));
   assert.match(branchDuringTheRun, /^hobkin\/[0-9a-f]{6}-update-rack$/);
+  assert.equal(checkoutBranchDuringTheRun, 'main', 'the user checkout is never switched even during a run');
   assert.deepEqual(publication, { pr: null }, 'the actual worker command leaves an off project local');
-  assert.equal(git(checkout, 'branch', '--show-current'), 'main', 'the folder is back where it was');
-  assert.deepEqual([h.work(run).item.key, h.work(run).landing, h.work(run).place], ['update:rack', 'off', 'folder']);
+  assert.equal(git(checkout, 'branch', '--show-current'), 'main', 'the folder stays where the user left it');
+  assert.deepEqual([h.work(run).item.key, h.work(run).landing, h.work(run).place], ['update:rack', 'off', 'tree']);
   assert.match(h.work(run).projectNotes, /An API/);
   assert.match(h.work(run).commands.item, /work item api --home/);
   // Each run is told what its own kind of work needs, and nothing about the others (103-lean-start).
@@ -1620,6 +1622,60 @@ test('a new finding at the same head is reported instead of a generic no-progres
   assert.match(result.text, /A failed start consumes an unread update/);
 });
 
+test('continueWork caps automatic continuations per session at MAX_CONTINUATIONS (4) and holds a still-open item cleanly', async t => {
+  const h = fixture(t);
+  await readyToDo(h);
+  const [{ id }] = readItems(h.root, 'api');
+  h.runtime.ownedLifecycle = { snapshot: () => [] };
+  const replies = [];
+  h.agent = async (request, { continueWork }) => {
+    for (let step = 1; step <= 6; step += 1) {
+      git(request.cwd, 'commit', '--allow-empty', '-qm', `trivial step ${step}`);
+      updateItem(h.root, 'api', id, { state: 'open', proof: `Trivial step ${step}.`, left: `Remaining after step ${step}.` });
+      const reply = await continueWork(`Step ${step} done.`);
+      replies.push(reply);
+      if (!reply) break;
+    }
+  };
+  await h.tick();
+
+  assert.deepEqual(replies.map(Boolean), [true, true, true, true, false], 'at most 4 continuations are granted in one session');
+  const [saved] = readItems(h.root, 'api');
+  assert.equal(saved.state, 'open');
+  assert.equal(saved.workCheckpoint.held, true);
+  assert.equal(saved.workCheckpoint.resume, false);
+  assert.equal(saved.workCheckpoint.limitReached, true);
+  assert.equal(saved.workCheckpoint.continuations, 4);
+  assert.match(saved.lastError, /continuation limit \(4\)/i);
+  assert.deepEqual(readMode(h.root).queueSkipped, [`item:api:${id}`], 'held item is skipped so it does not auto-loop');
+
+  // Next tick does not restart the held item automatically.
+  h.clock += HOUR;
+  await h.tick();
+  assert.equal(doRuns(h).length, 1);
+
+  // Finishing the item on the final turn after 4 continuations still succeeds cleanly.
+  const h2 = fixture(t);
+  await readyToDo(h2);
+  const [{ id: id2 }] = readItems(h2.root, 'api');
+  h2.runtime.ownedLifecycle = { snapshot: () => [] };
+  const replies2 = [];
+  h2.agent = async (request, { continueWork }) => {
+    for (let step = 1; step <= 5; step += 1) {
+      git(request.cwd, 'commit', '--allow-empty', '-qm', `progress ${step}`);
+      if (step < 5) {
+        updateItem(h2.root, 'api', id2, { state: 'open', proof: `Step ${step}.`, left: `Remaining ${step}.` });
+      } else {
+        updateItem(h2.root, 'api', id2, { state: 'done', proof: 'All done.', left: null });
+      }
+      replies2.push(await continueWork(`Step ${step}.`));
+    }
+  };
+  await h2.tick();
+  assert.deepEqual(replies2.map(Boolean), [true, true, true, true, false]);
+  assert.equal(readItems(h2.root, 'api')[0].state, 'done');
+});
+
 test('a passive check plan for an item without a checklist advances once per recorded step', async t => {
   const h = fixture(t);
   await readyToDo(h);
@@ -2228,26 +2284,28 @@ test('a max run that never started uses up none of the day\'s max runs, and teac
   assert.deepEqual(entries[0].estimate, firstGuess.do);
 });
 
-test('a folder moved under a run only ended that run, so the item is not sent to the skipped end', async t => {
+test('switching branches in the user\'s checkout mid-run does not disturb an isolated worktree run', async t => {
   const h = fixture(t);
   const checkout = repository(h.base, 'api');
-  h.agent = waitForAbort;
+  const release = Promise.withResolvers();
+  h.agent = () => release.promise;
   writeMode(h.root, { enabled: true, lastDiscoveryAt: new Date(h.clock).toISOString() });
   chooseProject(h.root, checkout);
-  fileItem(h.root, 'api', item);
+  const filed = fileItem(h.root, 'api', item);
   studied(h, 'api');
   writeState(h.root, 'api', { lastIdeasAt: new Date(h.clock).toISOString() });
   await h.director.tick();
-  while (!h.director.running()[0]?.folder) await new Promise(resolve => setTimeout(resolve, 10));
+  while (!h.calls.length || !h.director.running()[0]?.tree) await new Promise(resolve => setTimeout(resolve, 10));
 
-  // With the mode off the tick stops the run and starts nothing, so what is on disk is what this run left.
-  writeMode(h.root, { enabled: false });
-  git(checkout, 'switch', '-q', 'main');
-  await h.tick();
-  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.director.running()[0].cwd, itemTree(h.root, 'api', filed));
+  assert.equal(h.director.running()[0].folder, undefined);
+  git(checkout, 'switch', '-qc', 'my-branch');
+  await h.director.tick();
+  assert.equal(h.calls[0].signal.aborted, false, 'the worktree run is completely isolated from the user checkout');
+  assert.equal(git(checkout, 'branch', '--show-current'), 'my-branch');
 
-  assert.deepEqual(readItems(h.root, 'api').map(({ state, attempts }) => [state, attempts]), [['open', 0]]);
-  assert.deepEqual(readMode(h.root).queueSkipped, []);
+  release.resolve();
+  await h.settled();
 });
 
 test('the user\'s directions reach every run', async t => {

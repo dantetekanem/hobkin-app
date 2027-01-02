@@ -14,6 +14,44 @@ export const MAX_STEPS = 30;
 const MAX_STDIO_BYTES = 64 * 1024;
 const MAX_FD3_BYTES = 256 * 1024;
 const ABORT_KILL_GRACE_MS = 250;
+export const DEFAULT_SANDBOX_TIMEOUT_MS = 5 * 60 * 1000;
+
+const activeSandboxPgids = new Set();
+let exitReaperRegistered = false;
+
+export function reapActiveSandboxes() {
+  for (const pgid of activeSandboxPgids) {
+    try {
+      process.kill(-pgid, 'SIGKILL');
+    } catch {
+      try {
+        process.kill(pgid, 'SIGKILL');
+      } catch {
+        // Process group already exited.
+      }
+    }
+  }
+  activeSandboxPgids.clear();
+  exitReaperRegistered = false;
+}
+
+function registerSandboxPgid(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  activeSandboxPgids.add(pid);
+  if (!exitReaperRegistered) {
+    exitReaperRegistered = true;
+    process.once('exit', reapActiveSandboxes);
+  }
+}
+
+function unregisterSandboxPgid(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  activeSandboxPgids.delete(pid);
+  if (activeSandboxPgids.size === 0 && exitReaperRegistered) {
+    process.off('exit', reapActiveSandboxes);
+    exitReaperRegistered = false;
+  }
+}
 
 export const HEGEL_SANDBOX_PROFILE = `(version 1)
 (deny default)
@@ -204,8 +242,8 @@ export async function createSandboxWorkspace(tmpBaseOverride = undefined) {
 }
 
 /**
- * Runs a command inside macOS sandbox-exec with NO execution deadline/timeout.
- * External callers handle stalls via AbortSignal.
+ * Runs a command inside macOS sandbox-exec with a bounded execution timeout,
+ * AbortSignal cancellation, and a process exit PGID reaper so detached children never survive host quit.
  */
 export async function runInSandbox({
   sandboxExecPath,
@@ -216,6 +254,7 @@ export async function runInSandbox({
   cwd,
   env,
   signal,
+  timeoutMs = DEFAULT_SANDBOX_TIMEOUT_MS,
   captureFd3 = false,
 }) {
   if (signal?.aborted) {
@@ -223,6 +262,7 @@ export async function runInSandbox({
       code: null,
       exitSignal: null,
       interrupted: true,
+      timedOut: false,
       stdout: '',
       stderr: '',
       fd3: '',
@@ -247,8 +287,9 @@ export async function runInSandbox({
       stdio: captureFd3 ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
     });
 
-    // A foreground turn can start during a check. Lower the child's priority, never kill it for being slow.
     if (child.pid) {
+      registerSandboxPgid(child.pid);
+      // A foreground turn can start during a check. Lower the child's priority while it runs.
       try { setPriority(child.pid, 12); } catch { /* Already exited, or priority changes unsupported. */ }
     }
     const outChunks = [];
@@ -259,6 +300,8 @@ export async function runInSandbox({
     let fd3Len = 0;
     let fd3Overflow = false;
     let aborted = false;
+    let timedOut = false;
+    let executionTimer = null;
     let killTimer = null;
     let settled = false;
 
@@ -266,17 +309,31 @@ export async function runInSandbox({
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', onAbort);
+      if (executionTimer) clearTimeout(executionTimer);
       if (killTimer) clearTimeout(killTimer);
+      if (aborted || timedOut) killProcessTree(child, 'SIGKILL');
+      unregisterSandboxPgid(child.pid);
       resolvePromise(result);
     };
 
-    const onAbort = () => {
+    const stopChild = () => {
+      if (aborted) return;
       aborted = true;
       killProcessTree(child, 'SIGTERM');
       killTimer = setTimeout(() => killProcessTree(child, 'SIGKILL'), ABORT_KILL_GRACE_MS);
       killTimer.unref?.();
     };
+
+    const onAbort = () => stopChild();
     signal?.addEventListener('abort', onAbort, { once: true });
+
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      executionTimer = setTimeout(() => {
+        timedOut = true;
+        stopChild();
+      }, timeoutMs);
+      executionTimer.unref?.();
+    }
 
     child.stdout.on('data', chunk => {
       const remaining = MAX_STDIO_BYTES - outLen;
@@ -309,7 +366,8 @@ export async function runInSandbox({
       finish({
         code: null,
         exitSignal: null,
-        interrupted: aborted || Boolean(signal?.aborted),
+        interrupted: aborted || timedOut || Boolean(signal?.aborted),
+        timedOut,
         stdout: Buffer.concat(outChunks, outLen).toString('utf8'),
         stderr: Buffer.concat(errChunks, errLen).toString('utf8'),
         fd3: Buffer.concat(fd3Chunks, fd3Len).toString('utf8'),
@@ -322,7 +380,8 @@ export async function runInSandbox({
       finish({
         code,
         exitSignal,
-        interrupted: aborted || Boolean(signal?.aborted) || exitSignal !== null,
+        interrupted: aborted || timedOut || Boolean(signal?.aborted) || exitSignal !== null,
+        timedOut,
         stdout: Buffer.concat(outChunks, outLen).toString('utf8'),
         stderr: Buffer.concat(errChunks, errLen).toString('utf8'),
         fd3: Buffer.concat(fd3Chunks, fd3Len).toString('utf8'),

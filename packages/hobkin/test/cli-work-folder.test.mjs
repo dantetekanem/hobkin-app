@@ -372,7 +372,7 @@ test('nothing in the in-place path runs reset or clean in the user\'s folder', a
   await prepareTree({ repo, tree, branch: 'hobkin/two' });
 
   const calls = readFileSync(log, 'utf8').trim().split('\n');
-  assert.ok(calls.some(call => call.includes(`-C ${tree} reset`)), 'the worktree path is the one that resets');
+  assert.ok(calls.some(call => call.startsWith(`-C ${tree} `) && /\breset\b/.test(call)), 'the worktree path is the one that resets');
   const destructive = calls.filter(call => /\b(reset|clean)\b/.test(call));
   assert.ok(destructive.length);
   for (const call of destructive) assert.ok(call.startsWith(`-C ${tree} `), call);

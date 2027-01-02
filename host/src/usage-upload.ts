@@ -25,9 +25,11 @@ export function setUsageUpload(root: string, upload: boolean): void {
 export interface UsageUploadOptions extends UsageHere {
   /** The folder the home's data is in. */
   root: () => string
+  /** Cancels any in-flight telemetry upload synchronously when usage upload is turned off. */
+  cancel?: () => void
 }
 
-export function usageUploadHandlers({ root, ...here }: UsageUploadOptions): Pick<HostHandlers, 'usage.read' | 'usage.apply'> {
+export function usageUploadHandlers({ root, cancel, ...here }: UsageUploadOptions): Pick<HostHandlers, 'usage.read' | 'usage.apply'> {
   const saves = savesUsage(here)
   const read = (): UsageUpload => ({ upload: saves && telemetryUploadEnabled(root()), saves })
 
@@ -35,7 +37,9 @@ export function usageUploadHandlers({ root, ...here }: UsageUploadOptions): Pick
     'usage.read': read,
     'usage.apply': ({ upload }) => {
       if (!saves) throw new Unavailable("This host is not the one on your Mac's own Hobkin home, so it does not change whether usage counts are sent.")
-      setUsageUpload(root(), upload)
+      const home = root()
+      setUsageUpload(home, upload)
+      if (!upload) cancel?.()
       return read()
     },
   }

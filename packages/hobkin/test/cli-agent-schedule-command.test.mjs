@@ -155,7 +155,7 @@ test('hobkin background goes through the token-bound shell route; a restricted, 
   await assert.rejects(cli(allow, ['list']), /not a run/);
 });
 
-test('hobkin schedule takes what the tool takes: a lifetime with no end, an interval of a day and no cap on wakes', async t => {
+test('hobkin schedule enforces the hard caps on lifetime, wakes, and plain wake intervals', async t => {
   const h = home(t);
   const app = await h.open();
   await startSession({ root: h.root, title: 'Watch the job', brief: 'Check the job every day.', cwd: h.root, approved: true, tier: 'mid' });
@@ -163,11 +163,17 @@ test('hobkin schedule takes what the tool takes: a lifetime with no end, an inte
   await until(() => h.calls.length === 1);
   const asked = await app.agentScheduleEnvironment(h.calls[0].request.id, { commands: false });
 
-  const made = await schedule(app, asked, ['make'], json({ name: 'Look at the job', every: '1d', expiresIn: 'none', maxWakes: 'none', note: 'Look at the job.' }));
+  await assert.rejects(schedule(app, asked, ['make'], json({ name: 'Endless', every: '1d', expiresIn: 'none', note: 'Look.' })), /1m to 7d/);
+  await assert.rejects(schedule(app, asked, ['make'], json({ name: 'Too long', every: '1d', expiresIn: '8d', note: 'Look.' })), /1m to 7d/);
+  await assert.rejects(schedule(app, asked, ['make'], json({ name: 'Uncapped', every: '1d', maxWakes: 'none', note: 'Look.' })), /1 to 50/);
+  await assert.rejects(schedule(app, asked, ['make'], json({ name: 'Too fast', every: '1m', note: 'Look.' })), /at most every 5m/);
+
+  const made = await schedule(app, asked, ['make'], json({ name: 'Look at the job', every: '1d', expiresIn: '7d', maxWakes: 50, note: 'Look at the job.' }));
 
   const [view] = app.agentSchedules.view();
-  assert.deepEqual([view.every, view.until, view.maxWakes], [24 * 3600, undefined, undefined]);
-  assert.match(made.text, /It has no end: cancel it when you are done\./);
+  assert.deepEqual([view.every, view.maxWakes], [24 * 3600, 50]);
+  assert.ok(view.until);
+  assert.match(made.text, /50 times at most/);
   await assert.rejects(runScheduleCommand('/nowhere', ['cancel'], { env: asked }), /maxWakes, expiresIn/, 'its usage names every field');
   h.calls[0].end.resolve({ status: 'completed', text: 'Useful: Done.', cost: null });
 });

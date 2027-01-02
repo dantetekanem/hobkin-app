@@ -5,7 +5,7 @@ import * as speech from '../src/features/voice/speech-protection.ts'
 import { createElement } from 'react'
 import { AudioNoteDraft, MicReadyButton } from '../src/features/voice/AudioNoteDraft.tsx'
 import { useView } from '../src/app/view-store.ts'
-import { toggleAudioShortcut, useAudioNote, useMicReady } from '../src/features/voice/audio-note.ts'
+import { enableMicReady, toggleAudioShortcut, useAudioNote, useMicReady } from '../src/features/voice/audio-note.ts'
 import { audioNoteState, confirmAudioNote, restoreAudioNote, takeAudioNote } from '../src/features/voice/audio-note-state.ts'
 import { windowUpdates } from '../src/lib/window-updates.ts'
 import { soundPhase } from '../src/features/chat/gloss-playback.ts'
@@ -115,7 +115,7 @@ function mountNote(target: string, header = false, selected = false) {
   return mountView(() => createElement(Composer))
 }
 
-test('the mic control and device stay out of text chats until Record is used in that conversation', async () => {
+test('default Record releases the mic on Stop, keeps Mic Ready off, and returning to a chat never calls getUserMedia', async () => {
   const mic = fixture()
   const target = 'first-audio'
   let view = await mountNote(target, true, true)
@@ -131,29 +131,31 @@ test('the mic control and device stay out of text chats until Record is used in 
     await view.change(countdown)
     await view.change(() => mic.contexts[0]!.frame(512, 0.25))
     await view.change(toggle)
+    assert.equal(track.readyState, 'ended', 'Stop immediately releases the MediaStream when Mic Ready was not opted in')
     await view.change(() => confirmAudioNote(target, takeAudioNote(target)!))
-    assert.equal(String(control()!.getAttribute('aria-pressed')), 'true')
+    assert.equal(String(control()!.getAttribute('aria-pressed')), 'false', 'Record never auto-arms Mic Ready')
     await view.unmount()
-    assert.equal(track.readyState, 'ended')
     view = await mountNote('text-only', true, true)
     assert.ok(!control())
     assert.equal(mic.permissions.length, 1)
     await view.unmount()
     view = await mountNote(target, true, true)
     assert.ok(control())
-    assert.equal(mic.permissions.length, 2)
+    assert.equal(mic.permissions.length, 1, 'returning to an audio chat must not silently call getUserMedia')
+    assert.equal(String(control()!.getAttribute('aria-pressed')), 'false')
   } finally { await view.unmount(); mic.restore() }
 })
 
-function mountReturningChat(target: string) {
-  useMicReady.setState(state => new Map(state).set(target, 'inactive'), true)
-  return mountNote(target, true, true)
+async function mountOptedInChat(target: string) {
+  const view = await mountNote(target, true, true)
+  await view.change(() => enableMicReady(target))
+  return view
 }
 
 test('even a prewarmed mic counts down once, waits for fresh input and keeps only post-count samples', async () => {
   const mic = fixture(true)
   const target = 'count-in'
-  const view = await mountReturningChat(target)
+  const view = await mountOptedInChat(target)
   const toggle = () => view.container.querySelector('button')!.click()
   const status = () => view.container.querySelector('[role="status"]')?.textContent
   try {
@@ -196,13 +198,13 @@ test('even a prewarmed mic counts down once, waits for fresh input and keeps onl
 test('canceling a countdown cannot arm or qualify the next take, even with a live device', async () => {
   const mic = fixture()
   const target = 'cancel-count'
-  const view = await mountNote(target, true)
+  const view = await mountOptedInChat(target)
   const toggle = () => view.container.querySelector('button')!.click()
   try {
-    await view.change(toggle)
     const track = mic.grant(0)
     await view.change(() => {})
     await view.change(() => mic.contexts[0]!.frame(512, 0.25))
+    await view.change(toggle)
     await view.change(() => mock.timers.tick(1000))
     await view.change(() => view.container.querySelector('button[aria-label="Cancel audio note recording"]')!.click())
     assert.equal(track.readyState, 'live')
@@ -244,11 +246,15 @@ test('a stalled mic never cues Speak, releases its device and leaves an earlier 
   } finally { await view.unmount(); mic.restore() }
 })
 
-test('returning to an audio chat warms before Record, ignores digital startup silence and discards idle audio', async () => {
+test('opted-in Mic Ready warms before Record, ignores digital startup silence and discards idle audio', async () => {
   const mic = fixture()
-  const view = await mountReturningChat('open-study')
+  // Returning to a chat with prior 'inactive' phase must NOT call getUserMedia until explicitly opted in.
+  useMicReady.setState(state => new Map(state).set('open-study', 'inactive'), true)
+  const view = await mountNote('open-study', true, true)
   const toggle = () => view.container.querySelector('button')!.click()
   try {
+    assert.equal(mic.permissions.length, 0, 'returning to an inactive audio chat must not auto-open the mic')
+    await view.change(() => enableMicReady('open-study'))
     assert.equal(mic.permissions.length, 1)
     const track = mic.grant(0)
     await view.change(() => {})
@@ -278,9 +284,9 @@ test('returning to an audio chat warms before Record, ignores digital startup si
   } finally { await view.unmount(); mic.restore() }
 })
 
-test('Record during conversation warm-up captures the first available frame without a second request', async () => {
+test('Record during opted-in warm-up captures the first available frame without a second request', async () => {
   const mic = fixture()
-  const view = await mountReturningChat('early-press')
+  const view = await mountOptedInChat('early-press')
   const toggle = () => view.container.querySelector('button')!.click()
   try {
     assert.equal(mic.permissions.length, 1)
@@ -309,7 +315,7 @@ test('a refused prewarm never commits provisional speech or automatically retrie
   const ready = new Promise<void>((_, reject) => { refuse = reject })
   let closes = 0
   const guard = spyOn(speech, 'protectSpeech').mockReturnValue({ ready, close() { closes++ } })
-  const view = await mountReturningChat('failed-entry')
+  const view = await mountOptedInChat('failed-entry')
   try {
     const track = mic.grant(0)
     await view.change(() => {})
@@ -327,9 +333,9 @@ test('a refused prewarm never commits provisional speech or automatically retrie
 
 test('leaving a conversation during prewarm disposes its late grant without claiming the next chat', async () => {
   const mic = fixture()
-  const old = await mountReturningChat('previous')
+  const old = await mountOptedInChat('previous')
   await old.unmount()
-  const view = await mountReturningChat('selected')
+  const view = await mountOptedInChat('selected')
   try {
     const obsolete = mic.grant(0)
     const selected = mic.grant(1)
@@ -345,7 +351,7 @@ test('leaving a conversation during prewarm disposes its late grant without clai
   } finally { await view.unmount(); mic.restore() }
 })
 
-test('Mic Ready uses one live mic for a counted first take and an instant repeat, discarding idle and stale worklet frames', async () => {
+test('Mic Ready is strictly opt-in; once enabled via trusted click it reuses one live mic across takes until turned off', async () => {
   const mic = fixture(true)
   const view = await mountNote('study', true)
   const toggle = () => view.container.querySelector('button')!.click()
@@ -353,9 +359,25 @@ test('Mic Ready uses one live mic for a counted first take and an instant repeat
   try {
     assert.equal(mic.permissions.length, 0)
     assert.ok(!ready())
+    // First one-shot Record reveals the Mic Ready toggle in its OFF state and stops the mic immediately on Stop.
     await view.change(toggle)
-    const track = mic.grant(0)
+    const single = mic.grant(0)
     await view.change(() => {})
+    assert.match(view.container.textContent, /Get ready.*3/)
+    await view.change(countdown)
+    await view.change(() => mic.post([45]))
+    await view.change(toggle)
+    assert.equal(single.readyState, 'ended')
+    assert.equal(String(ready().getAttribute('aria-pressed')), 'false')
+    await view.change(() => confirmAudioNote('study', takeAudioNote('study')!))
+
+    // Synthetic clicks cannot arm Mic Ready; only a trusted user toggle enables standby.
+    await view.change(() => ready().click())
+    assert.equal(mic.permissions.length, 1, 'synthetic clicks cannot arm the mic')
+    await view.change(() => Reflect.get(ready(), 'bubble').call(ready(), 'click', undefined, { isTrusted: true }))
+    const track = mic.grant(1)
+    await view.change(() => {})
+    await view.change(toggle)
     await view.change(countdown)
     await view.change(() => mic.post([]))
     assert.match(view.container.textContent, /Waiting for mic/)
@@ -368,8 +390,8 @@ test('Mic Ready uses one live mic for a counted first take and an instant repeat
         }
         mic.post([sample, sample + 1])
       })
-      assert.equal(mic.permissions.length, 1)
-      assert.equal(mic.loads(), 1)
+      assert.equal(mic.permissions.length, 2)
+      assert.equal(mic.loads(), 2)
       await view.change(toggle)
       assert.equal(track.readyState, 'live')
       await view.change(() => mic.post([888]))
@@ -383,25 +405,7 @@ test('Mic Ready uses one live mic for a counted first take and an instant repeat
     assert.equal(String(ready().getAttribute('aria-pressed')), 'true')
     await view.change(() => ready().click())
     assert.equal(track.readyState, 'ended')
-    await view.change(toggle)
-    const single = mic.grant(1)
-    await view.change(() => {})
-    assert.match(view.container.textContent, /Get ready.*3/)
-    await view.change(countdown)
-    await view.change(() => mic.post([45]))
-    await view.change(toggle)
-    assert.equal(single.readyState, 'ended')
     assert.equal(String(ready().getAttribute('aria-pressed')), 'false')
-    await view.change(() => confirmAudioNote('study', takeAudioNote('study')!))
-    await view.change(() => ready().click())
-    assert.equal(mic.permissions.length, 2, 'synthetic clicks cannot rearm the mic')
-    await view.change(() => Reflect.get(ready(), 'bubble').call(ready(), 'click', undefined, { isTrusted: true }))
-    const rearmed = mic.grant(2)
-    await view.change(() => {})
-    await view.change(() => mic.post([1234]))
-    assert.equal(takeAudioNote('study'), undefined)
-    await view.change(() => ready().click())
-    assert.equal(rearmed.readyState, 'ended')
   } finally { await view.unmount(); mic.restore() }
 })
 
@@ -419,6 +423,7 @@ test('Mic Ready waits for host admission once, then the shortcut takes the first
       querySelectorAll: (selector: string) => view.container.querySelectorAll(selector),
       activeElement: view.container.querySelector('button'),
     })
+    await view.change(() => enableMicReady(target))
     await view.change(() => { assert.equal(toggleAudioShortcut(target), true) })
     const track = mic.grant(0)
     await view.change(() => {})
@@ -450,13 +455,12 @@ test('Mic Ready waits for host admission once, then the shortcut takes the first
   }
 })
 
-test('Mic Ready Off belongs to one chat and survives leaving and reopening that chat', async () => {
+test('Mic Ready Off releases pending warm-up grants and returning to any chat never opens its microphone', async () => {
   const mic = fixture()
-  let view = await mountNote('opt-out', true)
+  let view = await mountOptedInChat('opt-out')
   const toggle = () => view.container.querySelector('button')!.click()
   const control = () => view.container.querySelector('button[aria-label="Mic Ready"]')
   try {
-    await view.change(toggle)
     await view.change(() => control()!.click()) // Off even while the first permission is pending.
     const late = mic.grant(0)
     await view.change(() => {})
@@ -470,9 +474,8 @@ test('Mic Ready Off belongs to one chat and survives leaving and reopening that 
     await view.change(countdown)
     await view.change(() => mic.contexts[1]!.frame(512, 0.5))
     await view.change(() => view.container.querySelector('button[aria-label="Cancel audio note recording"]')!.click())
-    assert.equal(other.readyState, 'live')
+    assert.equal(other.readyState, 'ended', 'Cancel releases the mic immediately without opt-in standby')
     await view.unmount()
-    assert.equal(other.readyState, 'ended')
     view = await mountNote('opt-out', true, true)
     assert.equal(mic.permissions.length, 2, 'returning to a chat marked Off never opens its microphone')
     assert.equal(String(control()!.getAttribute('aria-pressed')), 'false')
@@ -490,13 +493,13 @@ test('Mic Ready Off belongs to one chat and survives leaving and reopening that 
 for (const interruption of ['disconnected', 'suspended', 'replaced']) {
   test(`Mic Ready stops advertising a ${interruption} input without silently reopening the mic`, async () => {
     const mic = fixture()
-    const view = await mountNote(interruption, true)
+    const view = await mountOptedInChat(interruption)
     try {
-      await view.change(() => view.container.querySelector('button')!.click())
       const button = view.container.querySelector('button[aria-label="Mic Ready"]')!
       const track = mic.grant(0)
       await view.change(() => {})
       const ctx = mic.contexts[0]!
+      await view.change(() => view.container.querySelector('button')!.click())
       await view.change(countdown)
       await view.change(() => ctx.frame(512, 0.25))
       await view.change(() => view.container.querySelector('button[aria-label="Cancel audio note recording"]')!.click())
@@ -521,9 +524,8 @@ for (const interruption of ['disconnected', 'suspended', 'replaced']) {
 
 test('Mic Ready releases a late grant on hide and never rearms itself', async () => {
   const mic = fixture()
-  const view = await mountNote('leave', true)
+  const view = await mountOptedInChat('leave')
   try {
-    await view.change(() => view.container.querySelector('button')!.click())
     const button = view.container.querySelector('button[aria-label="Mic Ready"]')!
     await view.change(() => { mic.page.hidden = true; mic.page.dispatchEvent(new Event('visibilitychange')) })
     const track = mic.grant(0)
@@ -538,13 +540,13 @@ test('Mic Ready keeps the fallback mic across blur and stops only on Off', async
   const mic = fixture()
   const win = new EventTarget()
   Object.assign(mic.page, { defaultView: win })
-  const view = await mountNote('blur', true)
+  const view = await mountOptedInChat('blur')
   try {
-    await view.change(() => view.container.querySelector('button')!.click())
     const button = view.container.querySelector('button[aria-label="Mic Ready"]')!
     const track = mic.grant(0)
     await view.change(() => {})
     const ctx = mic.contexts[0]!
+    await view.change(() => view.container.querySelector('button')!.click())
     await view.change(countdown)
     await view.change(() => ctx.frame(512, -0.5))
     await view.change(() => view.container.querySelector('button')!.click())

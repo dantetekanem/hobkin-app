@@ -479,7 +479,11 @@ export class VoiceBridge {
     const thinking = saved?.thinking ?? VOICE_THINKING_DEFAULT
     const personality = sanitizeVoicePersonality(saved?.personality)
     const model = resolveVoiceModelPath(VOICE_MODEL_DEFAULT, provider.model)
-    const fullAccess = this.options.ownerFullRemoteAccess === true
+    const fullAccess =
+      this.options.ownerFullRemoteAccess === true &&
+      p.grants.includes('agents_read') &&
+      p.grants.includes('chat') &&
+      p.grants.includes('approvals')
     const fullBrain = fullAccess ? await gatherVoiceBrainSnapshot(this.seat) : null
     const brain = fullBrain ?? (await gatherVoiceBrainSnapshot(baseSeat, undefined, undefined, p))
     current()
@@ -699,7 +703,7 @@ export class VoiceBridge {
 
     const sendToAgent = async (agentId: string, text: string, images?: readonly string[], more?: { messageId?: string; report?: string; files?: readonly string[] }) => {
       current()
-      if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.sendRemoteAgentMessage) {
+      if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !p.grants.includes('approvals') || !baseSeat.sendRemoteAgentMessage) {
         throw Error('Agent messaging unavailable')
       }
       const receipt = await baseSeat.sendRemoteAgentMessage(agentId, text, p, images, more)
@@ -713,7 +717,7 @@ export class VoiceBridge {
 
     const startAgent = async (args: Parameters<NonNullable<VoiceHostSeat['startRemoteAgent']>>[0]) => {
       current()
-      if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.startRemoteAgent) {
+      if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !p.grants.includes('approvals') || !baseSeat.startRemoteAgent) {
         throw Error('Agent launch unavailable')
       }
       const started = await baseSeat.startRemoteAgent(args, p)

@@ -46,6 +46,7 @@ import { assessTestEvidence, runWords, type TestGraph } from '../../../packages/
 import { FAILED_WAITS_MS } from './turns.ts'
 import { tokensIn } from './usage.ts'
 import { gitCommonDirectory, readyHostTree } from './host-tree.ts'
+import { HARDENED_GIT_CONFIG, safeGitRev } from './git.ts'
 import { isolatedRunnerErrors, testsNotRun, unitStory, unitWords, type UnitPlace, type UnitRun } from './unit-story.ts'
 import { readyInstalls } from './tree-installs.ts'
 
@@ -509,7 +510,7 @@ export type GitRun = (cwd: string, ...args: string[]) => Promise<string>
 export const gitWithin =
   (timeoutMs: number): GitRun =>
   async (cwd, ...args) =>
-    (await run('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: timeoutMs, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout.trim()
+    (await run('git', ['-C', cwd, ...HARDENED_GIT_CONFIG, ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: timeoutMs, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout.trim()
 
 export const gitIn: GitRun = gitWithin(GIT_TIMEOUT_MS)
 
@@ -533,6 +534,7 @@ function lostReviewLink(tree: string, common: string): boolean {
  * lockfiles are the change's, and an install of its own where they are not, with what was installed said.
  */
 export async function readyReviewTree({ repo, tree, head, git = gitIn, log, say, skipInstalls = false }: { repo: string; tree: string; head: string; git?: GitRun; log?: (line: string) => void; say?: (line: string) => void; skipInstalls?: boolean }): Promise<string> {
+  safeGitRev(head, 'commit')
   if (resolve(tree) === resolve(repo)) throw new Error('A review tree is never the project’s own folder.')
   if (existsSync(tree) && !isLinkedTree(tree)) throw new Error(`${tree} is not a review worktree, so it is left alone.`)
   const atHead = async () => {
@@ -1385,7 +1387,7 @@ export class Assessments {
     if (cached != null) return cached
     if (view.pending.has(path) || (this.retryAfter.get(key) ?? 0) > Date.now()) return null
     const places = placesForRead()
-    const args = ['show', `${head}:${path}`]
+    const args = [...HARDENED_GIT_CONFIG, 'show', '--no-ext-diff', '--no-textconv', `${head}:${path}`]
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
     Object.assign(env, { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' })
     for (const cwd of places) {
@@ -1428,7 +1430,7 @@ export class Assessments {
     const slot = this.nextSlot++ % this.blobSlots.length
     const fetch = this.blobSlots[slot]!.then(async () => {
       if (this.controller.signal.aborted) return null
-      const { stdout } = await run('git', ['show', `${head}:${path}`], { cwd, env: { ...env, ...(process.env.GIT_ALLOW_PROTOCOL !== undefined ? { GIT_ALLOW_PROTOCOL: process.env.GIT_ALLOW_PROTOCOL } : {}) }, encoding: 'utf8', timeout: 20_000, maxBuffer: SHOW_BYTES, signal: this.controller.signal })
+      const { stdout } = await run('git', [...HARDENED_GIT_CONFIG, 'show', '--no-ext-diff', '--no-textconv', `${head}:${path}`], { cwd, env: { ...env, ...(process.env.GIT_ALLOW_PROTOCOL !== undefined ? { GIT_ALLOW_PROTOCOL: process.env.GIT_ALLOW_PROTOCOL } : {}) }, encoding: 'utf8', timeout: 20_000, maxBuffer: SHOW_BYTES, signal: this.controller.signal })
       return stdout
     }).catch(() => null).finally(() => this.fetching.delete(key))
     this.blobSlots[slot] = fetch.then(() => {})

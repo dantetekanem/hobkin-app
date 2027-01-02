@@ -33,8 +33,14 @@ export interface DescriptionSeat {
   guidance: () => Promise<string>
   /** gh's token, for GitHub's own images of a private repository. Null when gh is not signed in. */
   token?: () => Promise<string | null>
+  /** When true, permits fetching non-GitHub third-party image URLs. Defaults to false to prevent tracking-pixel IP leaks. */
+  allowExternal?: boolean
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
   resolve?: (hostname: string) => Promise<string[]>
+}
+
+export interface DescriptionHandlers extends Pick<HostHandlers, 'review.description-brief'> {
+  'review.description-image': (args: { id: string; url: string; allowExternal?: boolean }) => Promise<{ data: string }>
 }
 
 /** Raised when what the brief is asked to do changes, so a brief kept from before is made anew. */
@@ -56,6 +62,26 @@ interface KeptBrief {
 
 /** GitHub's own addresses, which take the user's token: a private repository's images need it. */
 const githubs = (url: URL) => url.protocol === 'https:' && (url.hostname === 'github.com' || url.hostname.endsWith('.github.com') || url.hostname === 'raw.githubusercontent.com')
+
+/**
+ * Trusted GitHub image hosts fetched automatically without risking external tracking-pixel / IP leaks:
+ * `github.com`, `*.githubusercontent.com`, and `*.githubassets.com` over HTTPS.
+ */
+export function isTrustedGitHubImageUrl(address: string | URL): boolean {
+  let url: URL
+  try {
+    url = typeof address === 'string' ? new URL(address) : address
+  } catch {
+    return false
+  }
+  if (url.protocol !== 'https:') return false
+  const host = url.hostname.toLowerCase().replace(/\.$/, '')
+  return (
+    host === 'github.com'
+    || (host.endsWith('.githubusercontent.com') && host.length > '.githubusercontent.com'.length)
+    || (host.endsWith('.githubassets.com') && host.length > '.githubassets.com'.length)
+  )
+}
 
 /** gh's token for GitHub, asked of gh at most once a minute. Null when gh is not signed in. */
 export function ghTokenOf(gh: GhCall): () => Promise<string | null> {
@@ -242,7 +268,7 @@ async function readCappedBytes(answer: Response, limit: number): Promise<Buffer>
   return Buffer.concat(chunks, total)
 }
 
-export function descriptionHandlers(seat: DescriptionSeat): Pick<HostHandlers, 'review.description-brief' | 'review.description-image'> {
+export function descriptionHandlers(seat: DescriptionSeat): DescriptionHandlers {
   const resolve = seat.resolve ?? (async (hostname: string) => (await lookup(hostname, { all: true })).map(({ address }) => address))
   /** Briefs being made now, by review, so two presses ask the model once. */
   const making = new Map<string, Promise<{ text: string; at: string; cached: boolean }>>()
@@ -286,9 +312,12 @@ export function descriptionHandlers(seat: DescriptionSeat): Pick<HostHandlers, '
   }
 
   /** Fetches one address, following its redirects by hand, so the token goes to GitHub's own addresses and nowhere else. */
-  const fetchImage = async (address: string): Promise<string> => {
+  const fetchImage = async (address: string, allowExternal: boolean): Promise<string> => {
     let url = new URL(address)
     for (let hop = 0; hop <= REDIRECTS; hop += 1) {
+      if (!allowExternal && !isTrustedGitHubImageUrl(url)) {
+        throw new Unavailable('External image addresses are not fetched automatically. Only GitHub-hosted images load by default.')
+      }
       const hostname = url.hostname.replace(/^\[|\]$/g, '')
       const addresses = isIP(hostname) ? [hostname] : await resolve(hostname).catch(() => [])
       if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !addresses.length || !addresses.every(publicAddress)) {
@@ -336,12 +365,16 @@ export function descriptionHandlers(seat: DescriptionSeat): Pick<HostHandlers, '
       making.set(id, made)
       return made
     },
-    'review.description-image': async ({ id, url }) => {
+    'review.description-image': async ({ id, url, allowExternal }) => {
       const { description } = await seat.review(id)
       if (!descriptionImages(description ?? '').includes(url)) throw new Unavailable("That image is not in this pull request's description.")
+      const externalAllowed = allowExternal === true || seat.allowExternal === true
+      if (!externalAllowed && !isTrustedGitHubImageUrl(url)) {
+        throw new Unavailable('External image addresses are not fetched automatically. Only GitHub-hosted images load by default.')
+      }
       const kept = images.get(url)
       if (kept) return { data: kept }
-      const data = await fetchImage(url)
+      const data = await fetchImage(url, externalAllowed)
       images.set(url, data)
       if (images.size > IMAGES_KEPT) images.delete(images.keys().next().value!)
       return { data }

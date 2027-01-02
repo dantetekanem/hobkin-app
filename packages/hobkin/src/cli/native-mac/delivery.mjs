@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SHA256, UUID } from '../pool/protocol.mjs';
+import { macWorkspaceLabel } from './agent.mjs';
 import { digest, maxReturn, media } from './evidence.mjs';
 import { safeSourceBytes, safeSourcePath } from './source.mjs';
 
@@ -57,11 +58,13 @@ export function deliver(home, mac, request, reply) {
   });
   const { revision, turn, key, model } = request;
   const { durationMs, omitted, projection, relativeCwd, effort } = reply;
-  const summary = { machine: mac.name, ...(homeScope ? { workspace: '~/Poetry' } : {}), revision, projection, relativeCwd, turn, model, effort, durationMs, usage, omitted };
+  const workspace = macWorkspaceLabel(process.env, mac?.workspace);
+  const workspaceTag = workspace.slice(2).replace(/[^A-Za-z0-9._-]+/g, '-') || 'Workspace';
+  const summary = { machine: mac.name, ...(homeScope ? { workspace } : {}), revision, projection, relativeCwd, turn, model, effort, durationMs, usage, omitted };
   const downloads = join(realpathSync(home), 'Downloads');
   const parent = lstatSync(downloads);
   requireValid(parent.isDirectory() && parent.uid === process.getuid() && realpathSync(downloads) === downloads);
-  const folder = mkdtempSync(join(downloads, `Hobkin-${mac.name}-${homeScope ? 'Poetry' : revision.slice(0, 8)}-`));
+  const folder = mkdtempSync(join(downloads, `Hobkin-${mac.name}-${homeScope ? workspaceTag : revision.slice(0, 8)}-`));
   try {
     for (const [name, bytes] of pending) {
       const file = join(folder, name);
@@ -77,7 +80,7 @@ export function deliver(home, mac, request, reply) {
   // The worker's file links point at the other Mac. Keep the filenames and point to the local copy below.
   const findings = reply.text.replace(/```[ \t]*hobkin[-\w]*/gi, '```text')
     .replace(/!?\[([^\[\]\n]+)\]\(file:\/\/[^)\n]*\)/gi, '$1');
-  const details = `${mac.name} · ${homeScope ? '~/Poetry' : revision.slice(0, 12)} · ${(durationMs / 1000).toFixed(2)} s · ${usage.total_tokens} tokens\n`
+  const details = `${mac.name} · ${homeScope ? workspace : revision.slice(0, 12)} · ${(durationMs / 1000).toFixed(2)} s · ${usage.total_tokens} tokens\n`
     + `${usage.input_tokens} input · ${usage.output_tokens} output · ${usage.cache_read_tokens} cached reads`;
   const countFiles = (n, kind) => `${n} ${kind} file${n === 1 ? '' : 's'}`;
   const source = homeScope ? 'No local project sent.' : `${countFiles(omitted, 'source')} withheld.`;

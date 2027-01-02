@@ -8,11 +8,11 @@ import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { evidenceAt, recordEvidence, treeOf } from '../src/cli/work/evidence.mjs';
 import { isProofWork, proofPass, proofWaitOf, proofWaits, runTestFile } from '../src/cli/work/proof-lane.mjs';
 import { pauseWork, setPrMode } from '../src/cli/work/controls.mjs';
-import { fileItem, readItems, updateItem, writeMode, writeOwnerView } from '../src/cli/work/store.mjs';
+import { fileItem, pickNext, readItems, updateItem, writeMode, writeOwnerView } from '../src/cli/work/store.mjs';
 import { landBranch, mergeCandidate } from '../src/cli/work/tree.mjs';
 import { surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { holdsOf } from '../src/cli/work/yolo-pass.mjs';
-import { readYolo, readinessOf } from '../src/cli/work/yolo.mjs';
+import { readYolo, readinessOf, setYolo, setYoloProject, setYoloRules } from '../src/cli/work/yolo.mjs';
 import { codeHost } from './helpers/code-host.mjs';
 import { director, studied } from './helpers/work-director.mjs';
 import { commit, git } from './helpers/work-fixture.mjs';
@@ -109,6 +109,13 @@ function tools(change = {}, tests = {}) {
 const itemOf = (h, { id }) => readItems(h.root, 'api').find(item => item.id === id);
 const onMain = (h, path) => existsSync(join(h.checkouts.api, path));
 const pass = (h, options) => proofPass(h.root, { now: NOW, ...options });
+function enableYolo(h, { slug = 'api', mergePulls = false, mergeWhenChecksUnlisted = false } = {}) {
+  setYolo(h.root, { on: true }, NOW);
+  setYoloProject(h.root, slug, true, NOW);
+  if (mergePulls || mergeWhenChecksUnlisted) {
+    setYoloRules(h.root, slug, { ...(mergePulls ? { mergePulls: true } : {}), ...(mergeWhenChecksUnlisted ? { mergeWhenChecksUnlisted: true } : {}) });
+  }
+}
 
 test('proof work is models, their configs, spec notes and tests, with at least one model, or one test where safety work is on', () => {
   assert.equal(isProofWork([MODEL, CONFIG, NOTE]), true);
@@ -132,6 +139,7 @@ test('a branch of tests with no model is proof work where safety work is on, and
   const pins = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("the app says one", () => assert.equal(1, 1));\ntest("and never two", () => assert.notEqual(1, 2));\n';
 
   const h = workspace(t);
+  enableYolo(h);
   commit(h.checkouts.api, 'package.json', manifest);
   const work = proofWork(h, 'Pin the app', { files: { [TEST]: pins } });
   // The default branch moves on meanwhile, so what lands is the branch's merge, named for what it holds.
@@ -139,7 +147,8 @@ test('a branch of tests with no model is proof work where safety work is on, and
   await survey(h);
   const lane = tools();
 
-  // Safety work off, as it starts: the lane takes no branch of tests alone, which goes the usual way.
+  // Safety work explicitly off: the lane takes no branch of tests alone, which goes the usual way.
+  setSafety(h.root, 'off', { slug: 'api' });
   const off = await pass(h, { check: lane.check });
   assert.deepEqual(off, { merged: [], waiting: [] });
   assert.equal(itemOf(h, work).state, 'branch');
@@ -161,6 +170,7 @@ test('a branch of tests with no model is proof work where safety work is on, and
 
   // The lane still only adds: tests alone that take a test out wait for the user.
   const rewrites = workspace(t);
+  enableYolo(rewrites);
   setSafety(rewrites.root, 'on');
   commit(rewrites.checkouts.api, 'package.json', manifest);
   mkdirSync(dirname(join(rewrites.checkouts.api, TEST)), { recursive: true });
@@ -172,13 +182,32 @@ test('a branch of tests with no model is proof work where safety work is on, and
   assert.equal(held.waiting[0].why, `it rewrites ${TEST}, and words taken out of a spec or a test wait for your yes`);
 });
 
-test('verified proof work lands by itself at the commit Hobkin checked, with YOLO mode off and its project not ready', async t => {
+test('automatic proof landing requires YOLO mode enabled globally and for the project; with YOLO off nothing merges', async t => {
   const h = workspace(t);
   const change = proofWork(h, 'Model the schedule');
   await survey(h);
   assert.equal(readYolo(h.root).on, false);
   assert.equal(readinessOf(h.root, 'api').ready, false);
 
+  // YOLO off: automatic pass does nothing and never merges into main.
+  const offLane = tools();
+  const off = await pass(h, offLane);
+  assert.deepEqual(off, { merged: [], waiting: [] });
+  assert.deepEqual(offLane.checked, []);
+  assert.equal(onMain(h, MODEL), false);
+  assert.equal(itemOf(h, change).state, 'branch');
+
+  // YOLO on globally, but off on this project: automatic pass still does nothing.
+  setYolo(h.root, { on: true }, NOW);
+  setYoloProject(h.root, 'api', false, NOW);
+  const projectOffLane = tools();
+  const projectOff = await pass(h, projectOffLane);
+  assert.deepEqual(projectOff, { merged: [], waiting: [] });
+  assert.deepEqual(projectOffLane.checked, []);
+  assert.equal(onMain(h, MODEL), false);
+
+  // YOLO on globally and on this project: verified finished proof work lands at the checked commit.
+  setYoloProject(h.root, 'api', true, NOW);
   const lane = tools();
   const { merged, waiting } = await pass(h, lane);
 
@@ -195,13 +224,18 @@ test('verified proof work lands by itself at the commit Hobkin checked, with YOL
   assert.equal(item.landed.route, 'proof');
 });
 
-test('a local branch of proof work lands here on a project that opens pull requests for finished work, as the user\'s own merge of it would', async t => {
+test('a local branch of unfinished proof work is not auto-merged on automatic pass, but lands explicitly on user demand', async t => {
   const h = workspace(t);
+  enableYolo(h);
   setPrMode(h.root, 'api', 'published');
   const open = proofWork(h, 'Prove the routines', { state: 'open', left: 'Model the remaining criteria.' });
   await survey(h);
 
-  const { merged, waiting } = await pass(h, tools());
+  const auto = await pass(h, tools());
+  assert.deepEqual(auto, { merged: [], waiting: [] });
+  assert.equal(onMain(h, MODEL), false);
+
+  const { merged, waiting } = await pass(h, { ...tools(), explicit: true });
 
   assert.deepEqual(waiting, []);
   assert.equal(merged.length, 1);
@@ -211,6 +245,7 @@ test('a local branch of proof work lands here on a project that opens pull reque
 
 test('a branch behind the default branch is checked and landed as its merge, never as it stood before', async t => {
   const h = workspace(t);
+  enableYolo(h);
   const change = proofWork(h, 'Model the schedule');
   commit(h.checkouts.api, 'app.txt', 'two\n');
   await survey(h);
@@ -240,6 +275,7 @@ test('a model that fails any of Hobkin\'s own checks never lands, and says which
   };
   for (const [name, [change, why]] of Object.entries(failures)) {
     const h = workspace(t);
+    enableYolo(h);
     const work = proofWork(h, 'Model the schedule');
     await survey(h);
     const tip = git(h.checkouts.api, 'rev-parse', 'main');
@@ -255,6 +291,7 @@ test('a model that fails any of Hobkin\'s own checks never lands, and says which
 
 test('a check that Hobkin could not run at all leaves the change waiting', async t => {
   const h = workspace(t);
+  enableYolo(h);
   proofWork(h, 'Model the schedule');
   await survey(h);
   const { merged, waiting } = await pass(h, { check: async () => null, test: async () => null });
@@ -264,6 +301,7 @@ test('a check that Hobkin could not run at all leaves the change waiting', async
 
 test('a model with no proof lands on its model check, and one with a proof only once strict TLAPS proved it', async t => {
   const h = workspace(t);
+  enableYolo(h);
   proofWork(h, 'Model the schedule', { files: proofFiles(false) });
   await survey(h);
   const unproved = { proof: undefined, steps: [{ id: 'parse', state: 'done' }, { id: 'check', state: 'done' }, { id: 'prove', state: 'skipped' }] };
@@ -273,6 +311,7 @@ test('a model with no proof lands on its model check, and one with a proof only 
 
 test('a change that touches code is not proof work: the lane leaves it to the usual yes', async t => {
   const h = workspace(t);
+  enableYolo(h);
   const mixed = proofWork(h, 'Model and change', { files: { ...proofFiles(), 'app.txt': 'changed\n' } });
   await survey(h);
   const lane = tools();
@@ -282,12 +321,24 @@ test('a change that touches code is not proof work: the lane leaves it to the us
   assert.equal(itemOf(h, mixed).state, 'branch');
 });
 
-test('the checked part of an item still open lands, and the item carries on from the default branch with its tries back at zero', async t => {
+test('unfinished open/doing/stuck items never auto-merge automatically, while explicit land can still land their checked part', async t => {
+  for (const unfinished of ['open', 'doing', 'stuck']) {
+    const h = workspace(t);
+    enableYolo(h);
+    proofWork(h, `Unfinished ${unfinished}`, { state: unfinished, left: 'Still in progress.' });
+    await survey(h);
+    const lane = tools();
+    const auto = await pass(h, lane);
+    assert.deepEqual(auto, { merged: [], waiting: [] }, unfinished);
+    assert.deepEqual(lane.checked, [], unfinished);
+    assert.equal(onMain(h, MODEL), false, unfinished);
+  }
+
   const h = workspace(t);
   const work = proofWork(h, 'Prove the routines', { state: 'open', left: 'Model the remaining criteria.' });
   await survey(h);
 
-  const { merged } = await pass(h, tools());
+  const { merged } = await pass(h, { ...tools(), explicit: true });
 
   assert.equal(merged.length, 1);
   assert.equal(merged[0].part, true);
@@ -304,6 +355,7 @@ test('the checked part of an item still open lands, and the item carries on from
 test('a conformance test rides along only when Hobkin ran it at that commit and it passed', async t => {
   const files = { ...proofFiles(), [TEST]: 'import { test } from "node:test";\ntest("conforms", () => {});\n' };
   const passed = workspace(t);
+  enableYolo(passed);
   proofWork(passed, 'Model the schedule', { files });
   await survey(passed);
   const lane = tools();
@@ -314,6 +366,7 @@ test('a conformance test rides along only when Hobkin ran it at that commit and 
   assert.ok(onMain(passed, TEST));
 
   const failed = workspace(t);
+  enableYolo(failed);
   proofWork(failed, 'Model the schedule', { files });
   await survey(failed);
   const held = await pass(failed, tools({}, { [TEST]: 'its test host/test/routine-conformance.test.mjs fails at this commit: 1 of 1 failed' }));
@@ -327,6 +380,7 @@ test('Hobkin runs a changed test itself with Node\'s own runner at the commit th
   const passing = 'import { test } from "node:test";\ntest("fires once", () => {});\n';
   const failing = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("fires once", () => assert.equal(1, 2));\n';
   const withTest = (h, text, packaged = true) => {
+    enableYolo(h);
     if (packaged) commit(h.checkouts.api, 'package.json', manifest['package.json']);
     proofWork(h, 'Model the schedule', { files: { ...proofFiles(), [TEST]: text } });
   };
@@ -375,6 +429,7 @@ test('a changed test and its type check are told of no key, database or SSH agen
   const typed = TEST.replace(/\.mjs$/, '.ts');
   for (const [script, runner] of [['node --test', 'node:test'], ['bun test', 'bun:test']]) {
     const h = workspace(t);
+    enableYolo(h);
     setSafety(h.root, 'on');
     branchWith(h.checkouts.api, 'base', {
       'package.json': JSON.stringify({ type: 'module', scripts: { test: script, typecheck: 'node typecheck.mjs' } }),
@@ -394,6 +449,7 @@ test('a changed Bun test runs with its package\'s own runner', async t => {
   const bunTest = body => `import { expect, test } from "bun:test";\n${body}\n`;
   const withBunTest = async (text, { packaged = manifest, test } = {}) => {
     const h = workspace(t);
+    enableYolo(h);
     setSafety(h.root, 'on');
     if (packaged) commit(h.checkouts.api, 'package.json', packaged);
     proofWork(h, 'Pin the app', { files: { [TEST]: text } });
@@ -436,6 +492,7 @@ test('a change of tests alone that the lane does not land or cannot run goes the
   // What YOLO mode's pass hears of a change with these files, before the lane read it, after, and once its branch moved.
   const heard = async (files, { has = {}, lane = {} } = {}) => {
     const h = workspace(t);
+    enableYolo(h);
     setSafety(h.root, 'on');
     branchWith(h.checkouts.api, 'base', { 'package.json': bun, ...has });
     git(h.checkouts.api, 'merge', '-q', '--ff-only', 'base');
@@ -478,6 +535,7 @@ test('a candidate tree already answered is not checked again', async t => {
   const typed = TEST.replace(/\.mjs$/, '.ts');
   const twice = async mode => {
     const h = workspace(t);
+    enableYolo(h);
     // The type check and the test each write a word as they run, so the runs can be counted.
     const counted = join(h.base, 'runs.txt');
     setChecks(h.root, mode);
@@ -521,6 +579,7 @@ test('a candidate tree already answered is not checked again', async t => {
 
 test('a whole suite that passed for the candidate, such as a paired machine\'s, does not spare a changed test file its own run', async t => {
   const h = workspace(t);
+  enableYolo(h);
   const counted = join(h.base, 'runs.txt');
   setChecks(h.root, 'once');
   commit(h.checkouts.api, 'package.json', '{ "type": "module", "scripts": { "test": "node --test" } }\n');
@@ -557,6 +616,7 @@ test('a TypeScript test also has to pass its package\'s own typecheck, which Nod
   const refused = 'import { test } from "node:test";\nconst frozen: { readonly picks: number } = { picks: 1 };\ntest("picks", () => {\n  (frozen as { picks: number }).picks = 2; // frozen.picks = 2\n});\n';
   const withTypedTest = async text => {
     const h = workspace(t);
+    enableYolo(h);
     branchWith(h.checkouts.api, 'base', tracked);
     git(h.checkouts.api, 'merge', '-q', '--ff-only', 'base');
     proofWork(h, 'Model the schedule', { files: { ...proofFiles(), [typed]: text } });
@@ -573,6 +633,7 @@ test('a TypeScript test also has to pass its package\'s own typecheck, which Nod
 
 test('a test that loads one of the project\'s own packages runs that package as the commit has it, with the installs that package needs', async t => {
   const h = workspace(t);
+  enableYolo(h);
   const repo = h.checkouts.api;
   // A workspace: the project's own package `own`, linked into the root's installs, needs `dep`, which only its own folder has installed.
   const tracked = {
@@ -604,6 +665,7 @@ test('a test that loads one of the project\'s own packages runs that package as 
 
 test('a change that deletes a model or a test, or conflicts with the default branch, waits and says so', async t => {
   const h = workspace(t);
+  enableYolo(h);
   mkdirSync(join(h.checkouts.api, '_specs', 'tla', 'routines'), { recursive: true });
   commit(h.checkouts.api, MODEL, modelText());
   commit(h.checkouts.api, CONFIG, 'INIT Init\nNEXT Next\nINVARIANT Safe\n');
@@ -639,6 +701,7 @@ test('the lane only adds: words taken out of a spec or a test, a rule taken out 
   };
   for (const [name, [files, why]] of Object.entries(cases)) {
     const h = workspace(t);
+    enableYolo(h);
     branchWith(h.checkouts.api, 'base', { [MODEL]: model, [CONFIG]: cfg, [NOTE]: note, [TEST]: conformance });
     git(h.checkouts.api, 'merge', '-q', '--ff-only', 'base');
     proofWork(h, 'Change the routines', { files });
@@ -651,6 +714,7 @@ test('the lane only adds: words taken out of a spec or a test, a rule taken out 
   }
 
   const adds = workspace(t);
+  enableYolo(adds);
   branchWith(adds.checkouts.api, 'base', { [MODEL]: model, [CONFIG]: cfg, [NOTE]: note, [TEST]: conformance });
   git(adds.checkouts.api, 'merge', '-q', '--ff-only', 'base');
   proofWork(adds, 'Extend the routines', { files: {
@@ -664,6 +728,7 @@ test('the lane only adds: words taken out of a spec or a test, a rule taken out 
   assert.equal(landed.merged.length, 1, 'a line extended, lines added and a model edited all land');
 
   const linked = workspace(t);
+  enableYolo(linked);
   git(linked.checkouts.api, 'switch', '-qc', 'hobkin/link-a-model');
   for (const [path, text] of Object.entries(proofFiles())) {
     mkdirSync(dirname(join(linked.checkouts.api, path)), { recursive: true });
@@ -681,8 +746,10 @@ test('the lane only adds: words taken out of a spec or a test, a rule taken out 
   assert.match(held.waiting[0].why, /adds _specs\/tla\/routines\/Linked\.tla as a link or an executable file/);
 });
 
-test('work mode off or paused, a paused project, a running agent and a no each keep the lane from landing anything', async t => {
+test('YOLO off, project YOLO off, work mode off or paused, a paused project, a running agent and a no each keep the lane from landing anything', async t => {
   const holds = {
+    'YOLO off': h => setYolo(h.root, { on: false }, NOW),
+    'project YOLO off': h => setYoloProject(h.root, 'api', false, NOW),
     'its project paused': h => pauseWork(h.root, 'api'),
     'work mode off': h => writeMode(h.root, { enabled: false }),
     'work mode paused': h => writeMode(h.root, { pausedAt: new Date(NOW).toISOString() }),
@@ -694,6 +761,7 @@ test('work mode off or paused, a paused project, a running agent and a no each k
   };
   for (const [name, hold] of Object.entries(holds)) {
     const h = workspace(t);
+    enableYolo(h);
     const work = proofWork(h, 'Model the schedule');
     await survey(h);
     hold(h, work);
@@ -733,6 +801,7 @@ test('the user\'s own order lands verified proof work while work mode is off', a
 
 test('a model that failed is not checked again at the same commit for a day, and is once its branch moves', async t => {
   const h = workspace(t);
+  enableYolo(h);
   const work = proofWork(h, 'Model the schedule');
   await survey(h);
   const broken = tools({ outcome: 'broken', broken: 'Safe' });
@@ -754,6 +823,7 @@ test('a model that failed is not checked again at the same commit for a day, and
 
 test('several verified changes land one after another, each checked on top of the one before', async t => {
   const h = workspace(t);
+  enableYolo(h);
   const other = '_specs/tla/routines/Other.tla';
   proofWork(h, 'Model the schedule');
   proofWork(h, 'Model the other', { files: { [other]: modelText().replace('RoutineSchedule', 'Other'), [other.replace('.tla', '.cfg')]: 'INIT Init\nNEXT Next\nINVARIANT Safe\n' } });
@@ -801,12 +871,37 @@ test('hobkin work proofs says what waits and why, and with land it lands what pa
   assert.deepEqual((await runWorkCommand(h.root, ['proofs'], null)).waiting, []);
 });
 
-test('a run that leaves proof work on its branch has it checked and landed before its item starts again, and the item carries on from there', async t => {
+test('a finished proof branch lands automatically on the next tick only when YOLO mode is on, and never while YOLO is off or the item is still open', async t => {
+  // With YOLO off, a finished proof branch stays on its branch and never auto-merges.
+  const off = director(t);
+  const offCheckout = studied(off, 'api');
+  const offLane = tools();
+  off.director.proofTools = offLane;
+  const { id: offId } = fileItem(off.root, 'api', { key: 'prove-off', kind: 'improvement', title: 'Prove the routines', brief: 'Prove the spec.' }, off.clock);
+  off.agent = async request => {
+    if (request.purpose !== 'work-do') return;
+    for (const [path, text] of Object.entries(proofFiles())) {
+      mkdirSync(dirname(join(request.cwd, path)), { recursive: true });
+      writeFileSync(join(request.cwd, path), text);
+    }
+    git(request.cwd, 'add', '.');
+    git(request.cwd, 'commit', '-qm', 'Model the routine schedule');
+    updateItem(off.root, 'api', offId, { state: 'branch', proof: 'The model holds.' }, off.clock);
+  };
+  await off.tick();
+  await off.tick();
+  assert.equal(existsSync(join(offCheckout, MODEL)), false, 'YOLO off never auto-merges proof work');
+  assert.equal(offLane.checked.length, 0);
+
+  // With YOLO on, a finished proof branch is checked and landed automatically, while an open item is not.
   const h = director(t);
   const checkout = studied(h, 'api');
+  setYolo(h.root, { on: true }, h.clock);
+  setYoloProject(h.root, 'api', true, h.clock);
   const lane = tools();
   h.director.proofTools = lane;
   const { id } = fileItem(h.root, 'api', { key: 'prove', kind: 'improvement', title: 'Prove the routines', brief: 'Prove the spec.' }, h.clock);
+  pickNext(h.root, `item:api:${id}`);
   const runs = () => h.calls.filter(call => call.purpose === 'work-do');
   h.agent = async request => {
     if (request.purpose !== 'work-do' || runs().length > 1) return;
@@ -816,7 +911,7 @@ test('a run that leaves proof work on its branch has it checked and landed befor
     }
     git(request.cwd, 'add', '.');
     git(request.cwd, 'commit', '-qm', 'Model the routine schedule');
-    updateItem(h.root, 'api', id, { state: 'open', proof: 'The model holds.', left: 'Model the remaining criteria.' }, h.clock);
+    updateItem(h.root, 'api', id, { state: 'branch', proof: 'The model holds.' }, h.clock);
   };
 
   await h.tick();
@@ -824,19 +919,10 @@ test('a run that leaves proof work on its branch has it checked and landed befor
   assert.ok(!existsSync(join(checkout, MODEL)), 'the run itself merges nothing');
 
   await h.tick();
-  assert.equal(runs().length, 1, 'its item waits while the owner checks what the run left');
   assert.equal(lane.checked.length, 1);
   assert.equal(lane.checked[0].head, git(checkout, 'rev-parse', 'main'));
   assert.ok(existsSync(join(checkout, MODEL)));
-  const item = readItems(h.root, 'api').find(entry => entry.id === id);
-  assert.equal(item.landedParts.length, 1);
-  assert.equal(item.branch, null);
-  assert.equal(item.left, 'Model the remaining criteria.');
-  assert.notEqual(item.state, 'merged');
-
-  await h.tick();
-  assert.equal(runs().length, 2, 'then it carries on');
-  assert.ok(existsSync(join(runs()[1].cwd, MODEL)), 'from a branch that holds what landed');
+  assert.equal(readItems(h.root, 'api').find(entry => entry.id === id).state, 'merged');
 });
 
 /** Proof work Hobkin opened a pull request for, as the code host a test plays has it, surveyed. */
@@ -851,11 +937,25 @@ async function proofPull(h, { draft = false } = {}) {
   return { id, branch, head, host };
 }
 
-test('proof work waiting on its own pull request is checked at its head and merges on its host, pinned to that commit, with YOLO mode off', async t => {
+test('proof work waiting on its own pull request merges automatically only when YOLO mode and mergePulls are enabled', async t => {
   const h = workspace(t);
   const work = await proofPull(h);
-  const lane = tools();
 
+  // YOLO off: automatic pass does not merge PR.
+  const off = await pass(h, { ...tools(), gh: work.host.gh });
+  assert.deepEqual(off, { merged: [], waiting: [] });
+  assert.deepEqual(work.host.merges(), []);
+
+  // YOLO on, mergePulls off (default): automatic pass refuses to merge PR.
+  enableYolo(h);
+  const pullsOff = await pass(h, { ...tools(), gh: work.host.gh });
+  assert.deepEqual(pullsOff.merged, []);
+  assert.equal(pullsOff.waiting[0].why, 'automatic PR merges are off');
+  assert.deepEqual(work.host.merges(), []);
+
+  // YOLO on and mergePulls on: automatic pass verifies at head and merges pinned to commit.
+  setYoloRules(h.root, 'api', { mergePulls: true });
+  const lane = tools();
   const { merged } = await pass(h, { ...lane, gh: work.host.gh });
 
   assert.equal(merged.length, 1);
@@ -869,6 +969,7 @@ test('proof work waiting on its own pull request is checked at its head and merg
 
 test('a pull request of tests alone is run by Hobkin at its head before its host is asked to merge it', async t => {
   const h = workspace(t);
+  enableYolo(h, { mergePulls: true });
   setSafety(h.root, 'on');
   const branch = 'hobkin/pin-the-app';
   const head = branchWith(h.checkouts.api, branch, { [TEST]: 'import { test } from "node:test";\ntest("pins", () => {});\n' });
@@ -887,6 +988,7 @@ test('a pull request of tests alone is run by Hobkin at its head before its host
   assert.deepEqual(host.merges(), [['pr', 'merge', host.url, '--merge', '--match-head-commit', head]]);
 
   const failing = workspace(t);
+  enableYolo(failing, { mergePulls: true });
   setSafety(failing.root, 'on');
   const failingHead = branchWith(failing.checkouts.api, branch, { [TEST]: 'import { test } from "node:test";\ntest("pins", () => {});\n' });
   const refused = codeHost({ number: 9, branch, head: failingHead, baseRefOid: git(failing.checkouts.api, 'rev-parse', 'main') });
@@ -899,26 +1001,44 @@ test('a pull request of tests alone is run by Hobkin at its head before its host
   assert.deepEqual(refused.merges(), []);
 });
 
-test('a draft pull request of proof work is made ready once its models pass, and one whose model fails stays a draft', async t => {
+test('a draft pull request is never auto-undrafted automatically, and is made ready only on explicit user demand once verified', async t => {
   const h = workspace(t);
+  enableYolo(h, { mergePulls: true });
   const work = await proofPull(h, { draft: true });
   const readied = () => work.host.calls.filter(args => args[0] === 'pr' && args[1] === 'ready');
 
-  const failed = await pass(h, { ...tools({ outcome: 'broken', broken: 'Safe' }), gh: work.host.gh });
+  // Automatic pass never undrafts a draft PR, even with YOLO and mergePulls enabled.
+  const auto = await pass(h, { ...tools(), gh: work.host.gh });
+  assert.deepEqual(auto.merged, []);
+  assert.equal(auto.waiting[0].why, 'its pull request is a draft');
+  assert.deepEqual(readied(), [], 'automatic pass must never call gh pr ready');
+
+  // Explicit pass whose model fails also leaves it as a draft.
+  const failed = await pass(h, { ...tools({ outcome: 'broken', broken: 'Safe' }), gh: work.host.gh, explicit: true });
   assert.deepEqual(failed.merged, []);
   assert.deepEqual(readied(), [], 'a draft whose model fails is left as its run left it');
 
+  // Explicit pass whose model passes marks it ready and merges it.
   const { merged } = await pass(h, { ...tools(), gh: work.host.gh, explicit: true });
   assert.deepEqual(readied(), [['pr', 'ready', work.host.url]]);
   assert.equal(merged.length, 1);
   assert.equal(itemOf(h, work).state, 'merged');
 });
 
-test('where a branch\'s required checks cannot be listed, a pull request of proof work merges on its host\'s own clean state, whatever YOLO mode\'s setting', async t => {
+test('where a branch\'s required checks cannot be listed, automatic pass respects rules.mergeWhenChecksUnlisted', async t => {
   const h = workspace(t);
+  enableYolo(h, { mergePulls: true });
   const work = await proofPull(h);
   work.host.protection = null;
 
+  // With mergeWhenChecksUnlisted off (default), automatic pass refuses to rely on GitHub state alone.
+  const held = await pass(h, { ...tools(), gh: work.host.gh });
+  assert.deepEqual(held.merged, []);
+  assert.match(held.waiting[0].why, /cannot list.*required checks/i);
+  assert.equal(work.host.merges().length, 0);
+
+  // Turning mergeWhenChecksUnlisted on allows the verified PR to merge automatically.
+  setYoloRules(h.root, 'api', { mergeWhenChecksUnlisted: true });
   const { merged, waiting } = await pass(h, { ...tools(), gh: work.host.gh });
 
   assert.deepEqual(waiting, []);
@@ -928,6 +1048,7 @@ test('where a branch\'s required checks cannot be listed, a pull request of proo
 
 test('a pull request of proof work whose host checks have not passed, or whose model fails, is never asked to merge', async t => {
   const pending = workspace(t);
+  enableYolo(pending, { mergePulls: true });
   const waits = await proofPull(pending);
   waits.host.required = [{ name: 'test', bucket: 'pending' }];
   waits.host.view.statusCheckRollup = [{ name: 'test', status: 'IN_PROGRESS', conclusion: '' }];
@@ -937,6 +1058,7 @@ test('a pull request of proof work whose host checks have not passed, or whose m
   assert.deepEqual(waits.host.merges(), []);
 
   const broken = workspace(t);
+  enableYolo(broken, { mergePulls: true });
   const fails = await proofPull(broken);
   const failed = await pass(broken, { ...tools({ outcome: 'broken', broken: 'Safe' }), gh: fails.host.gh });
   assert.deepEqual(failed.merged, []);
@@ -957,6 +1079,7 @@ test('a test file with 1 passing case and 1 skipped or todo case never lands loc
 
   for (const [label, manifest, body] of cases) {
     const h = workspace(t);
+    enableYolo(h);
     setSafety(h.root, 'on');
     commit(h.checkouts.api, 'package.json', manifest);
     const work = proofWork(h, `Pin ${label}`, { files: { [TEST]: body } });
@@ -978,6 +1101,7 @@ test('a test file with 1 passing case and 1 skipped or todo case never lands loc
 test('a mixed model+test PR always executes/verifies changed test files at its head even when host CI reports only lint', async t => {
   // Failing test in a mixed model+test PR must NOT merge, even if model holds and host CI passes lint!
   const failing = workspace(t);
+  enableYolo(failing, { mergePulls: true });
   const branch = 'hobkin/model-and-test';
   const files = { ...proofFiles(), [TEST]: 'import { test } from "node:test";\ntest("conforms", () => {});\n' };
   const head = branchWith(failing.checkouts.api, branch, files);

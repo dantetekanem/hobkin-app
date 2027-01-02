@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
+import { subscribeClock } from '@/lib/clock.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
 import { useHasHost } from '@/lib/host/index.ts'
@@ -34,6 +35,7 @@ function strayLine(strays: BackupState['strays'] | undefined): string | null {
  */
 export function BackupTile() {
   const hasHost = useHasHost()
+  const connected = useHost((host) => host.link === 'open')
   const waits = useHost((host) => restoreWaitsFor(host.snapshot))
   const home = useHost(host => host.home)
   const epoch = useHost(host => host.epoch)
@@ -52,6 +54,7 @@ export function BackupTile() {
 
   const refresh = useCallback(async () => {
     const before = hostStore.getState()
+    if (before.link !== 'open') return
     try {
       const result = await runCommand('backup.list')
       const after = hostStore.getState()
@@ -62,16 +65,29 @@ export function BackupTile() {
     setNow(Date.now())
   }, [])
 
-  // What the host has now, and again every so often, since a backup can start by itself.
   useEffect(() => {
     setState(null)
     setRestoring(null)
     setTyped('')
-    if (!hasHost) return
-    void refresh()
-    const timer = setInterval(() => void refresh(), 15_000)
-    return () => clearInterval(timer)
-  }, [hasHost, home, epoch, refresh])
+  }, [hasHost, home, epoch])
+
+  // What the host has now, and again every so often, since a backup can start by itself.
+  useEffect(() => {
+    if (!hasHost || !connected) return
+    let live = true
+    let inFlight = false
+    const tick = () => {
+      if (!live || inFlight || hostStore.getState().link !== 'open') return
+      inFlight = true
+      void refresh().finally(() => { inFlight = false })
+    }
+    tick()
+    const stop = subscribeClock(15_000, tick)
+    return () => {
+      live = false
+      stop()
+    }
+  }, [hasHost, connected, home, epoch, refresh])
 
   const act = async (work: () => Promise<void>) => {
     setProblem(null)

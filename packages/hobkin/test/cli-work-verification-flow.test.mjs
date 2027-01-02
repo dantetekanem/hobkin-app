@@ -165,3 +165,24 @@ test('background admission is single-flight and gives the next turn to foregroun
   d.active.set('foreground', {});
   assert.equal(calls[0](), false);
 });
+
+test('closing the director aborts in-flight background property verification via AbortSignal', async t => {
+  const { root } = fixture(t);
+  const closed = new AbortController();
+  const d = { root, closed, runtime: {}, active: new Map(), runner: { jobs: new Map() }, now: () => 1000 };
+  const plan = { mode: { autoPick: true, enabled: true }, hours: { open: true } };
+  let capturedSignal = null;
+  const started = Promise.withResolvers();
+  const start = ({ signal }) => new Promise(resolve => {
+    capturedSignal = signal;
+    started.resolve();
+    signal.addEventListener('abort', () => resolve(), { once: true });
+  });
+  offerVerification(d, plan, start);
+  await started.promise;
+  assert.equal(capturedSignal.aborted, false);
+  closed.abort();
+  await d.verifying;
+  assert.equal(capturedSignal.aborted, true);
+  assert.equal(d.verifying, null);
+});

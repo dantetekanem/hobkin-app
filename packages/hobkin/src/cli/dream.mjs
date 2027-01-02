@@ -22,8 +22,8 @@ import {
   writeDreamSettings,
   writeDreamState,
 } from './dream/config.mjs';
-import { chunkHistoricalReports, collectHistoryReports, gatherPrivateMaterial, gatherSharedMaterial, isPrivateCategory } from './dream/gather.mjs';
-import { deliverPendingRecalibration, isInQuietWindow, routeDreamProposals } from './dream/recalibration.mjs';
+import { chunkHistoricalReports, collectHistoryReports, gatherPrivateMaterial, gatherSharedMaterial, isPrivateCategory, readCandidates } from './dream/gather.mjs';
+import { deliverPendingRecalibration, isInQuietWindow, MAX_RECALIBRATION_ATTEMPTS, routeDreamProposals } from './dream/recalibration.mjs';
 import { formatFeedback, lessonFeedback } from './dream/feedback.mjs';
 import { DreamStepQueue, runDreamStep } from './dream/step-queue.mjs';
 
@@ -37,6 +37,7 @@ import { DreamStepQueue, runDreamStep } from './dream/step-queue.mjs';
  */
 
 export const DREAM_SCHEDULE_ID = 'dream';
+export const MAX_HISTORY_BATCHES = 8;
 export { DEFAULT_DREAM_SETTINGS, DREAM_MODES, DREAM_SCHEDULES, DREAM_TIERS, DreamStepQueue, runDreamStep };
 
 const DAY_MS = 86400000;
@@ -55,6 +56,16 @@ const plural = (count, singular, many = `${singular}s`) => `${count} ${count ===
 function localDay(now) {
   const d = new Date(now);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function hasNewReportsSince(reports, sinceMs, { includePrivate = false } = {}) {
+  for (const report of reports) {
+    if (!report || typeof report.id !== 'string' || report.scheduleId === 'dream' || report.scheduleId === 'catch-up') continue;
+    if (!includePrivate && isPrivateCategory(report.category)) continue;
+    const at = Date.parse(report.at ?? '');
+    if (Number.isFinite(at) && at > sinceMs) return true;
+  }
+  return false;
 }
 
 function canUndoDream(home, dreamId) {
@@ -351,15 +362,76 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
     };
 
     try {
+      const finishEmpty = summaryLine => {
+        const finishedAt = now();
+        const today = settings.schedule === 'quiet' ? userDay(finishedAt).date : localDay(finishedAt);
+        const totalCompiledRoutines = loadedSchedules.filter(s => existsSync(join(home, 'checks', s.id, 'dream.md'))).length;
+        if (trigger === 'manual') {
+          try {
+            postClientNotice(home, {
+              key: `dream:${dreamId}`,
+              line: summaryLine,
+              tone: 'quiet',
+              asked: true,
+            }, finishedAt);
+          } catch {
+            // Notice failure never fails a completed dream.
+          }
+        }
+        writeDreamState(home, {
+          running: false,
+          pid: null,
+          mode: null,
+          phase: null,
+          progress: null,
+          lastDreamAt: new Date(finishedAt).toISOString(),
+          lastSummary: summaryLine,
+          lastDailyOn: today,
+          cursorAt: new Date(finishedAt).toISOString(),
+          compiledRoutines: totalCompiledRoutines,
+          lastError: null,
+        });
+        completedJournal = {
+          version: 1,
+          id: dreamId,
+          mode,
+          trigger,
+          tier: binding.tier,
+          model: binding.model,
+          batches: 0,
+          skipped: true,
+          startedAt: new Date(startedAt).toISOString(),
+          finishedAt: new Date(finishedAt).toISOString(),
+          summary: summaryLine,
+          compiledRoutines: [],
+          routineFiles: [],
+          memoryChanges: [],
+          proposals: [],
+          route: 'silent',
+          actionItemIds: [],
+          recalibration: null,
+        };
+        emitActivity({
+          type: 'message_end',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'text', text: summaryLine }],
+          },
+        });
+        app.requestRefresh?.();
+        return { status: 'no_change', text: '', cost: null };
+      };
+
       const { feedback, changed: newFeedback } = await lessonFeedback(home, {
         runner: app.runner, schedules: loadedSchedules, sources: settings.sources, now: startedAt, lastDreamId: state.lastDreamId,
       });
       if (deepPass) {
         const sinceMs = mode === 'foundation' || !days ? 0 : startedAt - days * DAY_MS;
         const reports = collectHistoryReports(home, { listed: listedReports, sinceMs });
-        const chunks = chunkHistoricalReports(home, reports);
+        const chunks = chunkHistoricalReports(home, reports).slice(-MAX_HISTORY_BATCHES);
         batchesRun = Math.max(1, chunks.length);
         const totalSteps = batchesRun + (settings.sources.privateMemories ? 1 : 0);
+        let passesRun = 0;
 
         if (!chunks.length) {
           const label = mode === 'foundation' ? 'Building foundation on High tier' : 'Consolidating routines and memories';
@@ -375,11 +447,14 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
             batchCount: 1,
             includeSignals: true,
           });
-          const stepId = `${dreamId}:batch-1`;
-          const { parsed, elapsedSec } = await runPass(payload, { stepId, label, reportsCount: 0 });
-          const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
-          mergeApplied(applied, { keepProposals: true });
-          finishBatchStep(stepId, applied, elapsedSec);
+          if (payload.reports.length || payload.routines.length || payload.memories.length) {
+            const stepId = `${dreamId}:batch-1`;
+            const { parsed, elapsedSec } = await runPass(payload, { stepId, label, reportsCount: 0 });
+            const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
+            mergeApplied(applied, { keepProposals: true });
+            finishBatchStep(stepId, applied, elapsedSec);
+            passesRun += 1;
+          }
         } else {
           for (let index = 0; index < chunks.length; index += 1) {
             const chunk = chunks[index];
@@ -404,6 +479,7 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
             const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
             mergeApplied(applied, { keepProposals: isFinalBatch });
             finishBatchStep(stepId, applied, elapsedSec);
+            passesRun += 1;
           }
         }
 
@@ -417,35 +493,55 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
             const applied = applyDreamPass(home, parsed, { pass: 'private', validEvidenceIds: privateMat.validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
             mergeApplied(applied, { keepProposals: true });
             finishBatchStep(stepId, applied, elapsedSec);
+            passesRun += 1;
           }
+        }
+
+        if (!passesRun) {
+          const prefix = mode === 'foundation' ? 'Foundation dream' : 'Historical dream';
+          return finishEmpty(`${prefix} finished: no reports, routines, or memories to consolidate.`);
         }
       } else {
         const sinceMs = state.cursorAt && Number.isFinite(Date.parse(state.cursorAt))
           ? Date.parse(state.cursorAt)
           : startedAt - 7 * DAY_MS;
-        const totalSteps = settings.sources.privateMemories ? 2 : 1;
-        const label = 'Consolidating routines, telemetry, and shared memories';
-        updateProgress('shared', { done: 0, total: totalSteps, label });
-        const { payload, validEvidenceIds } = gatherSharedMaterial(home, {
-          settings,
-          listedReports,
-          sinceMs,
-          days: 14,
-          now: startedAt,
-          passMode: 'incremental',
-          batchIndex: 1,
-          batchCount: 1,
-          includeSignals: true,
+        const hasNewSharedReports = settings.sources.routines && hasNewReportsSince(listedReports, sinceMs, { includePrivate: false });
+        const hasNewPrivateReports = settings.sources.privateMemories && settings.sources.routines
+          && hasNewReportsSince(listedReports, sinceMs, { includePrivate: true });
+        const hasNewCandidates = readCandidates(home).some(candidate => {
+          const at = Date.parse(candidate?.at ?? '');
+          return !Number.isFinite(at) || at > sinceMs;
         });
-        const stepId = `${dreamId}:shared`;
-        const { parsed, elapsedSec } = await runPass(payload, { stepId, label, reportsCount: payload.reports.length });
-        const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
-        mergeApplied(applied, { keepProposals: true });
-        finishBatchStep(stepId, applied, elapsedSec);
+        const hasNewSharedWork = hasNewSharedReports || hasNewCandidates || Boolean(newFeedback);
+        if (!hasNewSharedWork && !hasNewPrivateReports) {
+          return finishEmpty('Dream finished: no new activity since the last dream.');
+        }
+
+        const totalSteps = (hasNewSharedWork ? 1 : 0) + (settings.sources.privateMemories ? 1 : 0);
+        if (hasNewSharedWork) {
+          const label = 'Consolidating routines, telemetry, and shared memories';
+          updateProgress('shared', { done: 0, total: Math.max(1, totalSteps), label });
+          const { payload, validEvidenceIds } = gatherSharedMaterial(home, {
+            settings,
+            listedReports,
+            sinceMs,
+            days: 14,
+            now: startedAt,
+            passMode: 'incremental',
+            batchIndex: 1,
+            batchCount: 1,
+            includeSignals: true,
+          });
+          const stepId = `${dreamId}:shared`;
+          const { parsed, elapsedSec } = await runPass(payload, { stepId, label, reportsCount: payload.reports.length });
+          const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
+          mergeApplied(applied, { keepProposals: true });
+          finishBatchStep(stepId, applied, elapsedSec);
+        }
 
         if (settings.sources.privateMemories) {
           const privLabel = 'Private local consolidation';
-          updateProgress('private', { done: 1, total: totalSteps, label: privLabel });
+          updateProgress('private', { done: hasNewSharedWork ? 1 : 0, total: Math.max(1, totalSteps), label: privLabel });
           const privateMat = gatherPrivateMaterial(home, { settings, listedReports, sinceMs, now: startedAt });
           if (privateMat) {
             const privStepId = `${dreamId}:private`;
@@ -784,7 +880,10 @@ export function tickDream(root, app) {
     tickCache.set(home, now);
 
     const state = readDreamState(home);
-    if (state.pendingRecalibration) {
+    const pending = state.pendingRecalibration;
+    const pendingAttempts = Number.isInteger(pending?.deliveryAttempts) ? pending.deliveryAttempts : 0;
+    const nextAttemptMs = pending?.nextDeliveryAttemptAt ? Date.parse(pending.nextDeliveryAttemptAt) : 0;
+    if (pending && pendingAttempts < MAX_RECALIBRATION_ATTEMPTS && !(Number.isFinite(nextAttemptMs) && nextAttemptMs > now)) {
       void deliverPendingRecalibration(home, app, { now, immediate: false });
     }
 

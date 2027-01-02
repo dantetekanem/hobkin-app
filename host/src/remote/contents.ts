@@ -413,9 +413,9 @@ export class RemoteContents {
     if (known?.raw === words) return known.item
     const said = role === 'user' ? senderIn(words) : null
     const brought = role === 'user' && !said ? this.#brought(words) : null
-    // User-authored messages from the phone may only attach files the phone itself uploaded (#brought),
-    // never mint new host file capabilities from arbitrary paths typed into the message.
-    const text = remoteText(brought?.words ?? said?.text ?? words, role !== 'user' || said !== null ? this.files : undefined)
+    // User-authored messages (including spoofed `<hobkin-message>` blocks) may only attach files the phone
+    // itself uploaded (#brought), never mint new host file capabilities from arbitrary paths in the message.
+    const text = remoteText(brought?.words ?? said?.text ?? words, role !== 'user' ? this.files : undefined)
     const files = [...(brought?.files ?? []), ...(text?.files ?? [])]
     const own = role === 'user' && !said ? this.sent.of(agent, id, words, more.at, more.images, noteId) : undefined
     const content: Said = { id, role: said?.role ?? role, text: text?.text ?? '' }
@@ -690,7 +690,7 @@ function actionItemsIn(snapshot: PhoneSnapshot): Omit<RemoteActionItem, 'key'>[]
   // Match desktop `hostRows(snapshot).filter(isActionItem)`: only pending, unanswered decisions and multi-choice proposals.
   for (const raw of snapshot.decisions ?? []) {
     const row = asObj(raw)
-    if (!row || !isRow(row)) continue
+    if (!row || !isRow(row) || row.private === true) continue
     if (row.answer !== undefined || row.answeredAt !== undefined || row.dismissed === true) continue
     const title = remoteLine(row.question ?? row.title, '', 200)
     if (!title || seen.has(row.id)) continue
@@ -735,7 +735,7 @@ function actionItemsIn(snapshot: PhoneSnapshot): Omit<RemoteActionItem, 'key'>[]
   if (Array.isArray(waiting?.proposals)) {
     for (const raw of waiting.proposals) {
       const entry = asObj(raw)
-      if (!entry || !visibleMetadata(entry)) continue
+      if (!entry || !visibleMetadata(entry) || entry.private === true) continue
       if (typeof entry.id !== 'string' || !/^[0-9a-f]{6}$/.test(entry.id)) continue
       const title = remoteLine(entry.title ?? entry.question, '', 200)
       const id = `waiting:proposals:${entry.id}`
@@ -764,7 +764,7 @@ function actionItemsIn(snapshot: PhoneSnapshot): Omit<RemoteActionItem, 'key'>[]
   if (Array.isArray(waiting?.asks)) {
     for (const raw of waiting.asks) {
       const entry = asObj(raw)
-      if (!entry || !visibleMetadata(entry)) continue
+      if (!entry || !visibleMetadata(entry) || entry.private === true) continue
       if (entry.kind !== 'proposal' || typeof entry.slug !== 'string' || !entry.slug) continue
       const slug = entry.slug
       const id = `waiting:asks:${slug}`

@@ -378,7 +378,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           // whose branch has a pull request has its CI read through that pull request, at the change's commit (spec 087).
           const linked = request.target.kind === 'change' ? targetOfReviewId(find(request.target.slug, request.target.item)?.pr ?? '') : null
           const ciTarget = request.target.kind === 'pull' ? request.target : linked?.kind === 'pull' ? linked : null
-          const hostedChecks = ciTarget ? await pullChecks({ target: ciTarget, head: request.head, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, priority: 'interactive' }) : undefined
+          const hostedChecks = ciTarget ? await pullChecks({ target: ciTarget, head: request.head, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, ...(githubClient ? { githubClient } : {}), priority: 'interactive' }) : undefined
           // Pull requests never execute untrusted repository tests locally on this host; they rely on hosted CI checks.
           // Local finished changes honor the project's or Work's checks mode (spec 098).
           const data = dataNow()
@@ -445,7 +445,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           scan: (base, at) => scanVicinity({ repo, base, head: at }),
           checks: data ? reviewChecks(data, target.slug) : 'again',
           // Which test files CI passed there is what its jobs' logs name, so they are read; only asked when checks are not all run again.
-          ...(linked?.kind === 'pull' ? { hostedAt: (at: string) => pullChecks({ target: linked, head: at, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, priority: 'background' }) } : {}),
+          ...(linked?.kind === 'pull' ? { hostedAt: (at: string) => pullChecks({ target: linked, head: at, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, ...(githubClient ? { githubClient } : {}), priority: 'background' }) } : {}),
         })
       }
     : undefined
@@ -556,7 +556,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       return change && { landing: change.landing, yes: change.yes, branch: change.branch, pr: change.pr, scores: change.scoring ?? null, hobkinNeeds, stack: change.stack ?? null, code: codeOf({ behind: change.behind, conflict: change.conflict, base: intoNow(slug) }) }
     },
     // Only a live host posts to GitHub or opens a pull request, and only for a verdict the user confirmed.
-    ...(seat.live && seat.gh ? { gh: seat.gh, githubApi: githubClient?.api, followPullFallbackMs: 15 * 60_000, publish: gitPublisher({ repoOf, baseOf: defaultBranch, gh: seat.gh, prModeOf: (slug) => {
+    ...(seat.live && seat.gh ? { gh: seat.gh, githubApi: githubClient?.api, ...(githubClient ? { githubClient } : {}), followPullFallbackMs: 15 * 60_000, publish: gitPublisher({ repoOf, baseOf: defaultBranch, gh: seat.gh, prModeOf: (slug) => {
       const prMode = readProject(seat.data(), slug)?.prMode
       return prMode === 'draft' || prMode === 'published' ? prMode : 'off'
     } }) } : {}),
@@ -566,8 +566,8 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     ...(seat.live ? { placement: midPlacement(seat) } : {}),
     // Verdicts on a named code host's pull request go through that host, from a live host only, as GitHub's do, and so
     // does the read of a pull request's check runs, for what its CI says.
-    ...(seat.live ? { ciStatus: (_target: ReviewTarget, head: string, pullTarget: PullTarget | null, priority?: 'interactive' | 'background') => pullTarget ? readCiStatus({ target: pullTarget, head, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, priority: priority ?? 'interactive' }) : Promise.resolve(unavailableCi(head)) } : {}),
-    ...(seat.live && seat.gh ? { apiOf: hosts.apiOf, pullChecks: (target: PullTarget, head: string, priority?: 'interactive' | 'background') => pullChecks({ target, head, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, priority: priority ?? 'background' }) } : {}),
+    ...(seat.live ? { ciStatus: (_target: ReviewTarget, head: string, pullTarget: PullTarget | null, priority?: 'interactive' | 'background') => pullTarget ? readCiStatus({ target: pullTarget, head, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, ...(githubClient ? { githubClient } : {}), priority: priority ?? 'interactive' }) : Promise.resolve(unavailableCi(head)) } : {}),
+    ...(seat.live && seat.gh ? { apiOf: hosts.apiOf, pullChecks: (target: PullTarget, head: string, priority?: 'interactive' | 'background') => pullChecks({ target, head, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, ...(githubClient ? { githubClient } : {}), priority: priority ?? 'background' }) } : {}),
     checksOut: hosts.checksOut,
     namedHosts: hosts.named,
     peopleOf: hosts.peopleOf,
@@ -688,7 +688,7 @@ function projectMonitoring(
 /** How soon after the host starts the reviews are first cleaned up, and how often after that. */
 const CLEAN_FIRST_MS = 60_000
 /** While true, the scheduled cleaning only says in the log what it would remove. */
-const CLEAN_LOOKS_ONLY = true
+export const CLEAN_LOOKS_ONLY = false
 /**
  * While false, a review whose change moved is never carried to the new commit: it is built again, or waits its turn.
  * It is off because a change can reach a file by a path no import can follow (a built path, an alias, a rename), so
@@ -735,7 +735,6 @@ function keepCleaning(
     try {
       const data = seat.data()
       const items = new Map<string, ReturnType<typeof itemStatesForCleaning>>()
-      // Only a look for now: it removes nothing until the rules were checked against a real home (spec 058, S4).
       const named = await cleanUp({
         root: seat.root,
         now: Date.now(),

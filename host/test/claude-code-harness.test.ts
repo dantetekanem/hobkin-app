@@ -1123,3 +1123,33 @@ test('a conferenceTurn resumes the real Claude session with zero tools, no Chrom
   assert.equal(done.text, '{"type":"say","text":"Defending my point"}')
   assert.equal(done.sessionId, resumeId)
 })
+
+test('resumed Claude sessions omit --append-system-prompt to preserve Anthropic prompt caching unless resumePromptUnchanged is false or conferenceTurn is true', async (t) => {
+  const resumeId = '3e616f5a-5ce5-45f0-94c7-bf17218cd8d3'
+  const argsOf = async (request: Partial<ClaudeHarnessRequest>) => {
+    const run = launch(t, { request })
+    await until(() => run.fake.written.length === 1, 'the prompt')
+    run.fake.exit(0)
+    await run.finished
+    return run.spawned[0]!.args
+  }
+
+  // Fresh turn includes --append-system-prompt.
+  const fresh = await argsOf({})
+  assert.ok(fresh.includes('--append-system-prompt'))
+
+  // Default --resume and explicit resumePromptUnchanged: true omit --append-system-prompt.
+  const resumedDefault = await argsOf({ resume: resumeId })
+  assert.ok(resumedDefault.includes('--resume'))
+  assert.equal(resumedDefault.includes('--append-system-prompt'), false)
+
+  const resumedUnchanged = await argsOf({ resume: resumeId, resumePromptUnchanged: true })
+  assert.equal(resumedUnchanged.includes('--append-system-prompt'), false)
+
+  // Explicit resumePromptUnchanged: false and conferenceTurn: true still pass --append-system-prompt.
+  const resumedChanged = await argsOf({ resume: resumeId, resumePromptUnchanged: false })
+  assert.equal(resumedChanged[resumedChanged.indexOf('--append-system-prompt') + 1], DIRECTIONS)
+
+  const resumedConference = await argsOf({ resume: resumeId, conferenceTurn: true })
+  assert.equal(resumedConference[resumedConference.indexOf('--append-system-prompt') + 1], DIRECTIONS)
+})

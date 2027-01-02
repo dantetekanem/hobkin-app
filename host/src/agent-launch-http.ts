@@ -47,6 +47,13 @@ class LaunchRefusal extends Error {
   constructor(reason: LaunchRefusal['reason']) { super(reason); this.reason = reason }
 }
 const control = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+const MAC_WORKSPACE_DIR = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+function macWorkspaceLabel(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = (env.HOBKIN_MAC_WORKSPACE ?? '').trim()
+  if (!raw) return '~/Projects'
+  const trimmed = raw.startsWith('~/') ? raw.slice(2) : raw
+  return MAC_WORKSPACE_DIR.test(trimmed) ? `~/${trimmed}` : '~/Projects'
+}
 const canonical = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
   if (value && typeof value === 'object') return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`
@@ -139,7 +146,7 @@ export function agentLaunchHttp(token: string, seat: AgentLaunchSeat, inputTimeo
     }
     const macHome = nativeMac && request.cwd === '~'
     const args: AgentLaunchArgs = { ...request, engine, cwd: macHome || request.workspace?.source === 'empty' ? '~' : cwd, ...(routed && request.engine.kind === 'tier' ? { selectedTier: request.engine.tier } : {}) }
-    const transfer = nativeMac ? [macHome ? 'Only your message goes to the native Mac. Gemini starts in ~/Poetry there, chooses the project and can run commands. No local project files are sent.' : 'Filtered committed source and your message to a native Mac. Gemini can run commands there. Files and evidence return for review only.'] : !remote ? [] : [ ...(project ? ['Committed Git project files at the displayed revision (not uncommitted files)'] : []), ...(request.machine ? ['Chat messages and conversation context'] : ['Subagent task instructions and project context']), ...(request.workspace?.testing ? ['Permission to build and test in the named workspace'] : []) ]
+    const transfer = nativeMac ? [macHome ? `Only your message goes to the native Mac. Gemini starts in ${macWorkspaceLabel()} there, chooses the project and can run commands. No local project files are sent.` : 'Filtered committed source and your message to a native Mac. Gemini can run commands there. Files and evidence return for review only.'] : !remote ? [] : [ ...(project ? ['Committed Git project files at the displayed revision (not uncommitted files)'] : []), ...(request.machine ? ['Chat messages and conversation context'] : ['Subagent task instructions and project context']), ...(request.workspace?.testing ? ['Permission to build and test in the named workspace'] : []) ]
     const plan: AgentLaunchPlan = { cwd, engine: resolved, firstMessage: request.text === undefined ? 'wait' : 'send', ...(request.title ? { title: request.title } : {}), ...(request.machine ? { machine: request.machine } : {}), ...(request.subagentMachine ? { subagentMachine: request.subagentMachine } : {}), ...(request.workspace ? { workspace: request.workspace } : {}), ...(project ? { project, revision } : {}), grant, transfer }
     const version = createHmac('sha256', token).update(canonical({ binding, input, args, plan, ...(placementPin ? { placementPin } : {}) })).digest('hex')
     return { args, plan, version, placementPin }

@@ -3,7 +3,8 @@ import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
 import { useStill } from '@/app/still.ts'
 import { useStops } from '@/app/stops.ts'
 import { Button } from '@/components/ui/button.tsx'
-import { runCommand } from '@/lib/host/client.ts'
+import { subscribeClock } from '@/lib/clock.ts'
+import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { useHost, useLudicrous } from '@/lib/host/hooks.ts'
 import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { ComputePicker, destinationName, packetComputeArgs, useComputeChoices } from '@/features/hobkins/delegation-machines.tsx'
@@ -229,6 +230,7 @@ const FOLDER_READ_MS = 4000
 
 /** The picked project's folder as the host reads it, again every few seconds while the box shows, so a commit enables the button. */
 function useFolder(live: boolean, slug: string | null): LudicrousFolder | null {
+  const connected = useHost((state) => state.link === 'open')
   const [folder, setFolder] = useState<LudicrousFolder | null>(null)
   useEffect(() => {
     setFolder(null)
@@ -237,19 +239,27 @@ function useFolder(live: boolean, slug: string | null): LudicrousFolder | null {
       setFolder({ clean: true, reason: null })
       return
     }
+    if (!connected) return
     let gone = false
+    let pending = false
     const show = (read: LudicrousFolder) => {
       if (!gone) setFolder(read)
     }
     const failed = (error: unknown) => show({ clean: false, reason: error instanceof Error ? error.message : String(error) })
-    const read = () => runCommand('work.ludicrous.folder', { slug }).then(show, failed)
-    void read()
-    const every = setInterval(() => void read(), FOLDER_READ_MS)
+    const read = () => {
+      if (gone || pending || hostStore.getState().link !== 'open') return
+      pending = true
+      void runCommand('work.ludicrous.folder', { slug })
+        .then(show, failed)
+        .finally(() => { pending = false })
+    }
+    read()
+    const stop = subscribeClock(FOLDER_READ_MS, read)
     return () => {
       gone = true
-      clearInterval(every)
+      stop()
     }
-  }, [live, slug])
+  }, [live, slug, connected])
   return folder
 }
 

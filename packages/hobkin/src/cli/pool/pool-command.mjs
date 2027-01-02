@@ -14,7 +14,7 @@ import { updateWorker } from './worker-install.mjs';
 const USAGE = `hobkin pool  manage paired workers on this Mac, as JSON
   list                                   paired machines and last-known availability, tools, slots used and free
   mac-add <name> --ssh <user@host>       verify a trusted native Mac (Bun and Antigravity); delegation starts off
-  mac-delegate <name> on|off             enable or revoke local chat agents' task briefs to this Mac's ~/Poetry, without local files
+  mac-delegate <name> on|off             enable or revoke local chat agents' task briefs to this Mac's workspace folder (~/Projects), without local files
   mac-list | mac-remove <name>           list or forget native Mac targets without changing pooled workers
   pair [name] --ssh <destination> [--slots n]
                                          pair by address alone; the worker at ~/.local/bin/hobkin-worker makes the code over SSH
@@ -105,7 +105,7 @@ export async function runPoolCommand(root, args, { output = process.stdout, link
         print(await pairByAddress(root, { destination: flags.ssh, name: rest[0], slots }, { ...linkOption, now: now() }));
         return 0;
       }
-      const name = one(rest, 'the machine\'s name, such as hobkin pool pair proxmox-1 --ssh hobkin@proxmox-1 --code ABCD-EFGH');
+      const name = one(rest, 'the machine\'s name, such as hobkin pool pair worker-1 --ssh hobkin@worker-1 --code ABCD-EFGH');
       if (Boolean(flags.ssh) === Boolean(flags.local)) throw Error('Name how to reach it: --ssh <destination>, or --local <worker home> for a worker on this Mac.');
       if (flags.local && flags['remote-command']) throw Error('--remote-command goes with --ssh.');
       const spec = flags.ssh ? { kind: 'ssh', destination: flags.ssh, ...(flags['remote-command'] ? { remoteCommand: flags['remote-command'] } : {}) }

@@ -5,11 +5,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkProof, parseCheckArgs, runCheck, stopProof } from '../src/cli/proof/check.mjs';
+import { checkProof, LOCK_CORRUPT_GRACE_MS, parseCheckArgs, runCheck, stopProof, tryProofLock } from '../src/cli/proof/check.mjs';
 import { jarPath } from '../src/cli/proof/tools.mjs';
 import { modelsAt } from '../src/cli/work/proofs.mjs';
 import { messageReader, readMessage } from '../src/cli/proof/tool-messages.mjs';
@@ -411,6 +411,47 @@ test('one TLC runs at a time: a second check waits for the first', async t => {
   assert.ok(waited, 'one of them waited');
   const tlcRuns = stub.calls().filter(call => call.args.includes('tlc2.TLC') && !call.args.includes('-dump'));
   assert.equal(tlcRuns.length, 2);
+});
+
+test('tryProofLock and takeLock reclaim dead-PID locks and expired corrupt/empty lockfiles without deadlocking', async t => {
+  const place = setting(t);
+  const lock = join(place.home, 'proofs', 'tlc.lock');
+  mkdirSync(join(place.home, 'proofs'), { recursive: true });
+
+  // 1. Live holder blocks tryProofLock.
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, id: '20260601-120000-live-aaaa' }));
+  assert.equal(tryProofLock(place.home, '20260601-120001-new-bbbb'), null);
+
+  // 2. Dead PID lock is reclaimed immediately by tryProofLock.
+  writeFileSync(lock, JSON.stringify({ pid: 2147483646, id: '20260601-120000-dead-aaaa' }));
+  const releaseDead = tryProofLock(place.home, '20260601-120002-new-cccc');
+  assert.equal(typeof releaseDead, 'function');
+  assert.equal(JSON.parse(readFileSync(lock, 'utf8')).id, '20260601-120002-new-cccc');
+  releaseDead();
+  assert.equal(existsSync(lock), false);
+
+  // 3. Fresh 0-byte/corrupt lockfile is respected during the grace window, then reclaimed once past it.
+  writeFileSync(lock, '');
+  assert.equal(tryProofLock(place.home, '20260601-120003-new-dddd'), null);
+  const expired = new Date(Date.now() - LOCK_CORRUPT_GRACE_MS - 1000);
+  utimesSync(lock, expired, expired);
+  const releaseCorrupt = tryProofLock(place.home, '20260601-120004-new-eeee');
+  assert.equal(typeof releaseCorrupt, 'function');
+  releaseCorrupt();
+  assert.equal(existsSync(lock), false);
+
+  // 4. takeLock (via runCheck) reclaims a 0-byte lockfile once it ages past the grace window instead of deadlocking.
+  writeFileSync(lock, '');
+  const stub = stubTools(t, { ...okParse, tlc: { stdout: 'tlc-holds.out' }, graph: { stdout: 'tlc-holds.out', dot: 'states.dot' } });
+  const run = await runCheck({
+    home: place.home,
+    spec: place.spec,
+    workers: 1,
+    lockCorruptGraceMs: 100,
+    tools: { java: stub.java, jar: jarPath(place.home), tlapm: null },
+  });
+  assert.equal(run.outcome, 'holds');
+  assert.equal(existsSync(lock), false);
 });
 
 /**

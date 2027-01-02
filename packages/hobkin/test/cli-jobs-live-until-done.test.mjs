@@ -736,7 +736,7 @@ test('a job the user stops while it waits on its own watch is over: the watch en
   const id = `session:${started.name}`;
   const ended = app.tickSessions();
   await until(() => calls.length === 1);
-  const watch = app.agentSchedules.make({ kind: 'run', id }, client, { in: '2m', every: '2m', note: 'Look whether the checkout is back on main.' });
+  const watch = app.agentSchedules.make({ kind: 'run', id }, client, { in: '5m', every: '5m', note: 'Look whether the checkout is back on main.' });
   calls[0].options.onIdle(lastWords);
   await app.tickWakes();
   await app.runtime.mainWork;

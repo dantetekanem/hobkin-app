@@ -409,6 +409,9 @@ export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat, context?: Vo
     minute: '2-digit',
     timeZoneName: 'short',
   })
+  const isPrivateRow = (row: object): boolean => 'private' in row && (row as { private?: unknown }).private === true
+  const visibleActionItems = (actions?.items ?? []).filter((item) => !isPrivateRow(item))
+  const visibleReminders = (actions?.reminders ?? []).filter((item) => !isPrivateRow(item))
   return {
     userName: seat.userName?.() ?? null,
     now,
@@ -418,8 +421,8 @@ export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat, context?: Vo
     runs,
     reviews: reviews.slice(0, 15),
     newestUnopenedReviewId,
-    ...(actions?.items?.length ? { actionItems: actions.items.slice(0, 20) } : {}),
-    ...(actions?.reminders?.length ? { reminders: actions.reminders.slice(0, 15) } : {}),
+    ...(visibleActionItems.length ? { actionItems: visibleActionItems.slice(0, 20) } : {}),
+    ...(visibleReminders.length ? { reminders: visibleReminders.slice(0, 15) } : {}),
     recentChat,
   }
 }

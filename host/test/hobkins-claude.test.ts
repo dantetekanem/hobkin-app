@@ -86,6 +86,7 @@ test('a Claude Hobkin runs with nothing asked and resumes its session', async (t
   assert.equal(modeOf(spawned[1]!), 'bypassPermissions')
   assert.equal(spawned[1]![spawned[1]!.indexOf('--resume') + 1], SESSION)
   assert.ok(!spawned[1]!.includes('--session-id'), 'a resumed turn starts no new session')
+  assert.ok(!spawned[1]!.includes('--append-system-prompt'), 'a resumed turn keeps the persisted system prompt for prompt caching')
 
   // Both turns wrote the one session file: one header, and the usage of both.
   const lines = readFileSync(sessionFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { type: string })

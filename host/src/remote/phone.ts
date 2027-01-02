@@ -102,7 +102,7 @@ export function phoneSession({ lease, seat, send, failed }: {
       else if (control.type === 'report_read') mark('report_read', (from) => from.markRead(control.all === true ? 'all' : (control.ids as string[])))
       else if (control.type === 'chat_seen') mark('chat_seen', (from) => from.seen(control.agent_id as string))
       else if (control.type === 'action_answer') {
-        if (!grants.includes('chat')) throw Error('Chat scope required')
+        if (!grants.includes('chat') || !grants.includes('approvals')) throw Error('Approvals scope required')
         mark('action_answer', (from) => from.answerAction ? from.answerAction({
           id: control.id as string,
           by: control.by as 'decision' | 'learning' | 'action',
@@ -110,10 +110,10 @@ export function phoneSession({ lease, seat, send, failed }: {
           ...(typeof control.typed === 'string' ? { typed: control.typed } : {}),
         }) : Promise.resolve())
       } else if (control.type === 'routine_enable') {
-        if (!grants.includes('chat')) throw Error('Chat scope required')
+        if (!grants.includes('chat') || !grants.includes('approvals')) throw Error('Approvals scope required')
         mark('routine_enable', (from) => from.enableRoutine ? from.enableRoutine(control.routine_id as string, control.enabled as boolean) : Promise.resolve())
       } else if (control.type === 'routine_run') {
-        if (!grants.includes('chat')) throw Error('Chat scope required')
+        if (!grants.includes('chat') || !grants.includes('approvals')) throw Error('Approvals scope required')
         mark('routine_run', (from) => from.runRoutine ? from.runRoutine(control.routine_id as string) : Promise.resolve())
       } else if (control.type === 'file_request') {
         if (!transfers) {

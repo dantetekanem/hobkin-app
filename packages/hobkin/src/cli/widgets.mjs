@@ -127,10 +127,16 @@ export function valueStamps(root) {
   return stamps;
 }
 
-/** The environment a widget's command gets: the caller's, with none of Hobkin's own tokens, and Hobkin's home. */
+const WIDGET_ENV_ALLOWLIST = ['PATH', 'HOME', 'TMPDIR', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TERM'];
+const MUTATING_ACTIONS = new Set(['add', 'change', 'move', 'remove', 'reset']);
+
+/** The environment a widget's command gets: an explicit minimal allowlist without ambient secrets or Hobkin tokens, plus Hobkin's home. */
 export function widgetEnv(root, env = process.env, { fresh = false } = {}) {
-  const theirs = Object.entries(env).filter(([name]) => !name.startsWith('HOBKIN_'));
-  return { ...Object.fromEntries(theirs), HOBKIN_HOME: root, ...(fresh ? { HOBKIN_WIDGET_REFRESH: '1' } : {}) };
+  const allowed = {};
+  for (const key of WIDGET_ENV_ALLOWLIST) {
+    if (typeof env?.[key] === 'string') allowed[key] = env[key];
+  }
+  return { ...allowed, HOBKIN_HOME: root, ...(fresh ? { HOBKIN_WIDGET_REFRESH: '1' } : {}) };
 }
 
 const shellWord = value => `'${String(value).replaceAll("'", "'\\''")}'`;
@@ -395,7 +401,11 @@ export async function runWidgetsCommand(root, args, { input = process.stdin, env
   const known = Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : null;
   const idFits = known?.id === 'needed' ? Boolean(id) : known?.id === 'maybe' || !id;
   if (!known || extra.length || !idFits || (place && !known.place)) throw Error(WIDGETS_USAGE);
-  const running = { env, ...(home ? { home } : {}), ...(shell ? { shell } : {}) };
+  const effectiveEnv = env ?? process.env;
+  if (MUTATING_ACTIONS.has(action) && String(effectiveEnv?.HOBKIN_RUN ?? '').trim()) {
+    throw Error('Background runs cannot change Home widgets.');
+  }
+  const running = { env: effectiveEnv, ...(home ? { home } : {}), ...(shell ? { shell } : {}) };
   return known.perform({ root, id, place, input, running });
 }
 

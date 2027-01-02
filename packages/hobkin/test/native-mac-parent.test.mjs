@@ -19,7 +19,7 @@ import { addMac, removeMac } from '../src/cli/native-mac/registry.mjs';
 
 const assignment = { action: 'spawn', name: 'lab check', machine: 'intel-lab', brief: 'Identify the tools folder.' };
 const discover = { action: 'machines' };
-const expected = [{ name: 'intel-lab', workspace: '~/Poetry', model: 'gemini-4-neon-high' }];
+const expected = [{ name: 'intel-lab', workspace: '~/Projects', model: 'gemini-4-neon-high' }];
 const report = 'Verified receipt, 123 tokens, 42 ms. ' + 'x'.repeat(600) + ' A finding beyond the preview.';
 
 async function fixture(t) {

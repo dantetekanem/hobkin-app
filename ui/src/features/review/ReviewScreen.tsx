@@ -7,6 +7,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { ReviewNotes } from '#shared/review/status.ts'
 import type { Review, ReviewSource } from '#shared/review/types.ts'
 import type { Verdict } from '#shared/review/verdict.ts'
+import { subscribeClock } from '@/lib/clock.ts'
 import { hostStore, runCommand, useHost } from '@/lib/host/index.ts'
 import { questionsToDiscuss } from '#shared/review/verdict.ts'
 import { AgentSide } from './agent/AgentPane.tsx'
@@ -144,13 +145,21 @@ export function ReviewScreen() {
   useEffect(() => {
     // The outgoing screen may still draw during a seat change; it must not open a loader for that new seat.
     if (useView.getState().screen !== 'review') return
+    let disposed = false
+    let pending = false
+    const tick = () => {
+      if (disposed || pending) return
+      if (live && hostStore.getState().link !== 'open') return
+      pending = true
+      void loader.tick().finally(() => { pending = false })
+    }
     void loader.load()
     // While it is being prepared it is loaded again. Once open, the host is asked how it stands: whether the change
     // moved on, where Hobkin moved the view, and whether Hobkin left notes. A pull request waiting for "Start AI
     // review" is left alone.
-    const timer = setInterval(() => void loader.tick(), 1000)
-    return () => { clearInterval(timer); loader.dispose() }
-  }, [loader])
+    const stopClock = subscribeClock(1000, tick)
+    return () => { disposed = true; stopClock(); loader.dispose() }
+  }, [loader, live])
 
   // The verdict and the messages to Hobkin go to the same host the review came from, and nowhere once another host has
   // taken its place. The sample finished change's verdict goes to its made-up host, so it can be seen to land.

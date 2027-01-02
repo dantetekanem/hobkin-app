@@ -48,11 +48,15 @@ test('private automatic return includes reviewed changes, exact revision, eviden
   assert.ok(!JSON.stringify(manifest).includes(request.text));
 });
 
-test('a Poetry result never claims a local revision, a project diff or a different kind of grant', t => {
+test('a workspace result never claims a local revision, a project diff or a different kind of grant', t => {
   const home = downloads(t);
   const homeRequest = { ...request, macHome: true, revision: null, projection: null };
   const ok = { ...success(), macHome: true, revision: null, projection: null, omitted: 0, changes: [] };
-  assert.equal(deliver(home, mac, homeRequest, ok).status, 'completed');
+  const delivered = deliver(home, mac, homeRequest, ok);
+  assert.equal(delivered.status, 'completed');
+  assert.equal(delivered.nativeMac.workspace, '~/Projects');
+  assert.match(delivered.nativeMac.folder, /Hobkin-example-Projects-/);
+  assert.match(delivered.text, /~\/Projects/);
   for (const diff of [{ macHome: undefined }, { revision: request.revision }, { projection: request.projection.sha256 },
     { omitted: 1 }, { changes: success().changes }]) {
     assert.throws(() => deliver(home, mac, homeRequest, { ...ok, ...diff }));

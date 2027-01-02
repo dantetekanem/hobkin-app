@@ -11,7 +11,7 @@ const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { 
 const paths = (text: string) => splitPaths(text).flatMap((piece) => ('path' in piece ? [piece.path] : []))
 
 test('absolute and home paths in text are found, and prose that only looks like a path is not', () => {
-  assert.deepEqual(paths('Open /Users/x/notes.md or ~/Poetry/x/README.md.'), ['/Users/x/notes.md', '~/Poetry/x/README.md'])
+  assert.deepEqual(paths('Open /Users/x/notes.md or ~/Projects/x/README.md.'), ['/Users/x/notes.md', '~/Projects/x/README.md'])
   assert.deepEqual(paths('see (/tmp/out.log), then /var/log/system.log: done'), ['/tmp/out.log', '/var/log/system.log'])
   assert.deepEqual(paths('/Users/x/a.ts:12'), ['/Users/x/a.ts'])
   assert.deepEqual(paths('and/or 1/2 /api/users src/app/main.ts ./here.md https://example.com/Users/x ~ alone /tmp'), [])
@@ -21,15 +21,15 @@ test('absolute and home paths in text are found, and prose that only looks like 
 
 test('a link destination is a local file when it is a full path or starts with ~/', () => {
   assert.equal(localPathOf('/Users/x/notes.md'), '/Users/x/notes.md')
-  assert.equal(localPathOf('~/Poetry/x/README.md'), '~/Poetry/x/README.md')
+  assert.equal(localPathOf('~/Projects/x/README.md'), '~/Projects/x/README.md')
   assert.equal(localPathOf('/Users/x/My%20Docs/a.md'), '/Users/x/My Docs/a.md')
   for (const href of ['https://example.com/Users/x', '//example.com/x', 'mailto:a@b.c', '#top', './a.md', 'a.md', '', undefined]) assert.equal(localPathOf(href), null, String(href))
 })
 
 test('markdown shows local paths as file links and keeps web links as they were', () => {
-  const html = render(['Read /Users/x/notes.md and `~/Poetry/x/README.md`, or [the plan](~/plans/a.md), or [site](https://hobkin.dev).', '', '```', '/Users/x/in-a-block.md', '```'].join('\n'))
+  const html = render(['Read /Users/x/notes.md and `~/Projects/x/README.md`, or [the plan](~/plans/a.md), or [site](https://hobkin.dev).', '', '```', '/Users/x/in-a-block.md', '```'].join('\n'))
   assert.match(html, /<a [^>]*data-file="\/Users\/x\/notes\.md"[^>]*>\/Users\/x\/notes\.md<\/a>/)
-  assert.match(html, /<a [^>]*data-file="~\/Poetry\/x\/README\.md"[^>]*><code[^>]*>~\/Poetry\/x\/README\.md<\/code><\/a>/)
+  assert.match(html, /<a [^>]*data-file="~\/Projects\/x\/README\.md"[^>]*><code[^>]*>~\/Projects\/x\/README\.md<\/code><\/a>/)
   assert.match(html, /<a [^>]*data-file="~\/plans\/a\.md"[^>]*>the plan<\/a>/)
   const file = html.match(/<a [^>]*data-file="\/Users\/x\/notes\.md"[^>]*>/)?.[0] ?? ''
   assert.doesNotMatch(file, /target=/, 'a file does not open a window')
@@ -42,7 +42,7 @@ test('markdown shows local paths as file links and keeps web links as they were'
 })
 
 test('standalone file links keep spaces in folders and filenames without joining neighboring paths', () => {
-  const book = '/Users/x/Documents/Unreal Projects/Hushlings/SourceArt/books/birds_and_bees.jpg'
+  const book = '/Users/x/Documents/Sample Projects/Example/SourceArt/books/birds_and_bees.jpg'
   const cover = '~/Book Art/Final Covers/Blueberry Weather.PNG'
   const notes = '/tmp/Project Demo/notes.md'
   const html = render(`${book}\n${cover}\n\n\`${notes}\``)

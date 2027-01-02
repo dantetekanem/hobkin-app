@@ -1,6 +1,7 @@
 import type { CommandArgs } from '#shared/commands/registry.ts'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { subscribeClock } from '../../lib/clock.ts'
 import { hostStore, runCommand } from '../../lib/host/client.ts'
 import type { HostState } from '../../lib/host/state.ts'
 import { hasHost } from '../../lib/host/frame.ts'
@@ -370,13 +371,10 @@ const unsubscribeNavigation = useView.subscribe((view, before) => {
   if (view.screen !== before.screen) useRoutines.setState((state) => ({ navigation: state.navigation + 1, deletion: null }))
 })
 
-/** Each minute the screen is worked out again for the new time, whether it is open or not. */
-let minuteTimer: ReturnType<typeof setTimeout> | undefined
-function onMinute(): void {
+/** Each minute while the window is visible and in front, the screen is worked out again for the new time. */
+const stopMinuteClock = subscribeClock(MINUTE, () => {
   useRoutines.setState((state) => ({ prepared: prepareRoutines(state.data, Date.now(), VIEW_ZONE, skyWidth) }))
-  minuteTimer = setTimeout(onMinute, MINUTE - (Date.now() % MINUTE))
-}
-minuteTimer = setTimeout(onMinute, MINUTE - (Date.now() % MINUTE))
+})
 
 /**
  * Sample routines that come due while the screen is open run by themselves and finish a few seconds later,
@@ -405,12 +403,29 @@ function tick(): void {
   if (next !== data) useRoutines.setState(ready(next))
 }
 
-const ticker = setInterval(tick, 15 * SECOND)
+let stopSampleTicker: (() => void) | null = null
+function syncSampleTicker(sample: RoutinesState['sample']): void {
+  if (sample === 'full') {
+    if (!stopSampleTicker) {
+      lastTick = Date.now()
+      stopSampleTicker = subscribeClock(15 * SECOND, tick)
+    }
+  } else if (stopSampleTicker) {
+    stopSampleTicker()
+    stopSampleTicker = null
+  }
+}
+syncSampleTicker(initialSample)
+const unsubscribeSampleTicker = useRoutines.subscribe((state, previous) => {
+  if (state.sample !== previous.sample) syncSampleTicker(state.sample)
+})
 
 // A saved edit reloads this module. The old clock and runs stop with it, so nothing runs twice.
 import.meta.hot?.dispose(() => {
-  clearInterval(ticker)
-  clearTimeout(minuteTimer)
+  stopMinuteClock()
+  stopSampleTicker?.()
+  stopSampleTicker = null
+  unsubscribeSampleTicker()
   stopAllRuns()
   unsubscribe()
   unsubscribeNavigation()

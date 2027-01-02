@@ -163,3 +163,49 @@ test('agents get no MCP server unless the plan names one the project needs', asy
     assert.deepEqual(agent.args.filter((arg, at) => agent.args[at - 1] === '--exclude-tools'), ['mcp__gmail__*']);
   }
 });
+
+test('an area leader that ends 5 times without progress pauses that area cleanly, while progress resets the counter', async t => {
+  const h = ludicrousHome(t);
+  await h.building(PLAN, { statuses: { foundation: { contracts: true } } });
+  const conductor = h.conductor();
+  await h.ticks(conductor, 5);
+
+  const apiLeaders = () => h.pis.started.filter(agent => roleOf(agent) === 'leader' && areaOf(agent) === 'api');
+  const runningApiLeaders = () => h.pis.running().filter(agent => roleOf(agent) === 'leader' && areaOf(agent) === 'api');
+  assert.equal(apiLeaders().length, 1);
+
+  // Two no-progress exits after >= 60s increment leaderTries to 2.
+  for (let i = 0; i < 2; i += 1) {
+    h.clock.now += 120000;
+    runningApiLeaders()[0].finish();
+    await h.ticks(conductor, 2);
+  }
+  assert.equal(readRun(h.root).areaState?.api?.leaderTries, 2);
+  assert.equal(apiLeaders().length, 3);
+
+  // Adding a packet to api's queue counts as progress and resets leaderTries back to 0.
+  write(h.folder, '_specs/ludicrous/trails/api/queue.jsonl', `${JSON.stringify({ id: 'api-1', paths: ['src/api/part-1.ts'] })}\n`);
+  h.clock.now += 120000;
+  runningApiLeaders()[0].finish();
+  await h.ticks(conductor, 2);
+  assert.equal(readRun(h.root).areaState?.api?.leaderTries, 0);
+
+  // Five consecutive no-progress exits (even each >= 60s so rest is 0s) exhaust MOST_LEADER_TRIES and pause the area.
+  const startedBefore = apiLeaders().length;
+  for (let i = 0; i < 5; i += 1) {
+    h.clock.now += 120000;
+    runningApiLeaders()[0].finish();
+    await h.ticks(conductor, 2);
+  }
+  assert.equal(apiLeaders().length, startedBefore + 4, 'no 6th leader spawns after 5 consecutive no-progress exits');
+  assert.equal(runningApiLeaders().length, 0);
+  const run = readRun(h.root);
+  assert.equal(run.areaState?.api?.leaderTries, 5);
+  assert.equal(run.areaState?.api?.exhausted, true);
+  assert.ok(run.lines.some(line => /api leader ended 5 times without progress/.test(line)));
+
+  // Further ticks never respawn the exhausted area leader.
+  h.clock.now += 300000;
+  await h.ticks(conductor, 10);
+  assert.equal(runningApiLeaders().length, 0);
+});

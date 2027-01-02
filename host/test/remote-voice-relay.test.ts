@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
+import { lstatSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { WebSocket, WebSocketServer } from 'ws'
 import vectors from '#shared/test/remote-e2ee-vectors.json'
-import { DeviceRequestError, OutboundRelay, relayRetryMs } from '../src/remote/relay.ts'
-import { afterTest, Client, hostFor } from './support.ts'
+import { DeviceRequestError, OutboundRelay, parseRetryAfterMs, PersistentSessionReplayStore, relayRetryMs } from '../src/remote/relay.ts'
+import { fixtureMac } from './remote-relay.ts'
+import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
 test('connects outbound without registering the relay in local sockets or forwarding a sentinel local broadcast', async t => {
   const d = vectors.device_request, ticket = 'ab'.repeat(32), relayMessages: string[] = []
@@ -118,19 +121,64 @@ test('a dead line is noticed within four seconds in a call, and the relay is dia
 
   for (let attempt = 0; attempt < 40; attempt++) {
     const [soon, later] = [relayRetryMs(attempt, true), relayRetryMs(attempt, false)]
-    assert.ok(soon > 0 && soon <= 2_500, `${soon} ms in a call`)
-    assert.ok(later > 0 && later <= 30_500, `${later} ms otherwise`)
+    assert.ok(soon > 0 && soon <= 10_000, `${soon} ms in a call`)
+    assert.ok(later > 0 && later <= 120_000, `${later} ms otherwise`)
   }
-  assert.ok(relayRetryMs(0, true) < 1_000)
-  assert.ok(relayRetryMs(20, false) >= 30_000, 'a relay that is gone for long is not asked all the time')
+  assert.ok(relayRetryMs(0, true) >= 250 && relayRetryMs(0, true) <= 500)
+  assert.ok(relayRetryMs(20, true) >= 5_000 && relayRetryMs(20, true) <= 10_000)
+  assert.ok(relayRetryMs(20, false) >= 60_000 && relayRetryMs(20, false) <= 120_000, 'a relay that is gone for long backs off with proportional jitter')
+  assert.equal(relayRetryMs(0, true, 45_000), 45_000, 'Retry-After is enforced even while calling')
+  assert.equal(relayRetryMs(20, false, 180_000), 180_000, 'Retry-After floor exceeds idle cap when server asks')
 })
 
-test('ticket errors preserve HTTP denial versus transient network and server failures', async () => {
+test('ticket errors preserve HTTP status and Retry-After (delta seconds and HTTP-date)', async () => {
+  const fixedNow = Date.parse('2026-12-01T12:00:00Z')
+  assert.equal(parseRetryAfterMs(null, fixedNow), 0)
+  assert.equal(parseRetryAfterMs('not-a-date', fixedNow), 0)
+  assert.equal(parseRetryAfterMs('42', fixedNow), 42_000)
+  assert.equal(parseRetryAfterMs('Tue, 01 Dec 2026 12:01:30 GMT', fixedNow), 90_000)
+  assert.equal(parseRetryAfterMs('Tue, 01 Dec 2026 11:59:00 GMT', fixedNow), 0)
+
   for (const status of [401, 403, 503, null]) {
     const relay = new OutboundRelay({ origin: 'https://relay.invalid', deviceId: vectors.device_request.device_id,
       sign: () => Buffer.alloc(64), fetch: async () => { if (status === null) throw TypeError('offline'); return new Response(null, { status }) },
     })
-    await assert.rejects(relay.start(), e => e instanceof DeviceRequestError && e.status === status)
+    await assert.rejects(relay.start(), e => e instanceof DeviceRequestError && e.status === status && e.retryAfterMs === 0)
     assert.equal(relay.connecting, false)
   }
+
+  for (const [header, expectedMs] of [['15', 15_000], ['Tue, 01 Dec 2026 12:00:25 GMT', 25_000]] as const) {
+    const relay = new OutboundRelay({
+      origin: 'https://relay.invalid',
+      deviceId: vectors.device_request.device_id,
+      now: () => fixedNow,
+      sign: () => Buffer.alloc(64),
+      fetch: async () => new Response(null, { status: 429, headers: { 'Retry-After': header } }),
+    })
+    await assert.rejects(relay.start(), e => e instanceof DeviceRequestError && e.status === 429 && e.retryAfterMs === expectedMs)
+  }
+})
+
+test('PersistentSessionReplayStore rejects replayed e2ee_hello_init across simulated host restart', async t => {
+  const dir = temporaryDirectory(t)
+  const file = join(dir, 'replay', 'seen-sessions.json')
+  const firstStore = new PersistentSessionReplayStore(file, 32)
+  const mac1 = await fixtureMac(t, { sessions: firstStore })
+  const session1 = await (await mac1.phone().call()).live()
+  const replayedHello = session1.hello
+  assert.equal(lstatSync(file).mode & 0o777, 0o600, 'replay cache file must be 0600')
+  assert.equal(lstatSync(join(dir, 'replay')).mode & 0o777, 0o700, 'replay cache dir must be 0700')
+
+  // Simulate host restart with a fresh replay store loaded from disk.
+  const secondStore = new PersistentSessionReplayStore(file, 32)
+  assert.equal(secondStore.has(replayedHello.stream_id), true)
+  const mac2 = await fixtureMac(t, { sessions: secondStore })
+  mac2.server.toMac(JSON.stringify(replayedHello))
+  await mac2.server.settled()
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(mac2.bridge.leases.active, null, 'replayed e2ee_hello_init from before restart must be rejected')
+
+  // A fresh session ID still connects cleanly after restart.
+  const session2 = await (await mac2.phone().call()).live()
+  assert.ok(session2.lease)
 })

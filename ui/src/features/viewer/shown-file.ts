@@ -32,21 +32,24 @@ const POLICY_ELEMENT = `<meta http-equiv="Content-Security-Policy" content="${PA
 const DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i
 
 /**
- * A link element can look up or connect to a host of the page's choosing, which no policy stops. Taking one out can
- * leave another whole, so it goes on until none is left.
+ * `<link>`, `<base>`, and `<meta http-equiv=...>` elements can trigger outbound lookups, redirects, or base URL
+ * rewrites that CSP does not stop. Taking one out can leave another whole, so it loops until none remain.
  */
-function withoutLinkElements(html: string): string {
+function withoutOutboundElements(html: string): string {
   let rest = html
   for (;;) {
-    const next = rest.replace(/<link\b[^>]*>/gi, '')
+    const next = rest
+      .replace(/<link\b[^>]*>/gi, '')
+      .replace(/<meta\b[^>]*http-equiv\b[^>]*>/gi, '')
+      .replace(/<base\b[^>]*>/gi, '')
     if (next === rest) return rest
     rest = next
   }
 }
 
-/** A page as its frame takes it: no link element, and its policy first, after the doctype so the page keeps its layout mode. */
+/** A page as its frame takes it: no link/base/http-equiv meta elements, and its policy first, after the doctype so the page keeps its layout mode. */
 export function sealedPage(html: string): string {
-  const page = withoutLinkElements(html)
+  const page = withoutOutboundElements(html)
   const doctype = page.match(DOCTYPE)?.[0] ?? ''
   return `${doctype}${POLICY_ELEMENT}${page.slice(doctype.length)}`
 }

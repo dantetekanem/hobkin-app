@@ -181,7 +181,10 @@ pub unsafe fn install(view: &AnyObject) {
             if voice_toggle || audio_note || dictation_screen.is_some() {
                 let repeat: bool = msg_send![key, isARepeat];
                 if let Some(screen_capture) = dictation_screen {
-                    let receiver = crate::AGENT_VOICE_KEY.lock().unwrap().clone();
+                    let receiver = crate::AGENT_VOICE_KEY
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
                     if let Some(receiver) = receiver {
                         if repeat || receiver.send(screen_capture).is_ok() {
                             return ptr::null_mut();
@@ -189,7 +192,7 @@ pub unsafe fn install(view: &AnyObject) {
                     }
                 } else {
                     let channel = if audio_note { &crate::AUDIO_NOTE_KEY } else { &crate::VOICE_TOGGLE_KEY };
-                    let receiver = channel.lock().unwrap().clone();
+                    let receiver = channel.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if let Some(receiver) = receiver {
                         if repeat || receiver.send(()).is_ok() {
                             return ptr::null_mut();
@@ -200,7 +203,10 @@ pub unsafe fn install(view: &AnyObject) {
             }
             if agent_chord {
                 if is_agent_key(code, flags, true) {
-                    let receiver = crate::AGENT_END_KEY.lock().unwrap().clone();
+                    let receiver = crate::AGENT_END_KEY
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
                     if let Some(receiver) = receiver {
                         let repeat: bool = msg_send![key, isARepeat];
                         if repeat || receiver.send(()).is_ok() {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initialize } from '../src/cli/config.mjs';
@@ -443,6 +443,108 @@ test('expired OpenAI OAuth token refreshes through Pi auth handler and never dis
     fetchImpl: async () => { throw Error('should not fetch when refresh failed'); },
   });
   assert.equal(failedRefresh.status, 'error');
+  assert.equal(failedRefresh.kind, 'auth');
   assert.equal(failedRefresh.problem.includes('expired-secret-token'), false);
   assert.match(failedRefresh.problem, /openai-codex/);
+});
+
+test('fresh Mac with unconfigured optional claude/agy CLIs renders a clean neutral state without unavailable/partial errors', async t => {
+  const root = home(t);
+  const spawned = [];
+  const reading = await readPlans(root, {
+    now,
+    which: () => null,
+    run: async file => { spawned.push(file); return null; },
+  });
+  assert.deepEqual(spawned, [], 'never spawns missing optional CLIs');
+  const view = planGauges(reading, now, 'UTC');
+  assert.deepEqual(view, { view: 'text', text: 'No subscriptions connected yet.' });
+  assert.equal(view.freshness, undefined);
+  assert.equal(formatPlans(reading, now, 'UTC'), 'No subscriptions connected yet.\n');
+
+  // When OpenAI is configured and working, missing optional claude/agy produce clean gauges with no partial/error note.
+  saveCodexAuth(root);
+  const partial = await readPlans(root, {
+    now: now + 5 * MINUTE,
+    which: () => null,
+    run: async file => { spawned.push(file); return null; },
+    fetchOpenai: async () => ({
+      status: 'ok',
+      reading: { at: iso(now + 5 * MINUTE), primary: { usedPercent: 10, windowMinutes: 10080, resetAt: now + 7 * DAY } },
+    }),
+  });
+  assert.deepEqual(spawned, []);
+  const gauges = planGauges(partial, now + 5 * MINUTE, 'UTC');
+  assert.equal(gauges.view, 'gauges');
+  assert.equal(gauges.freshness, undefined);
+  assert.equal(gauges.note, undefined);
+  assert.deepEqual(gauges.rows.map(row => row.label), ['OpenAI']);
+});
+
+test('OpenAI 429/5xx persists exponential backoff honoring Retry-After, and 401/403 pauses until auth.json mtime changes', async t => {
+  const root = home(t);
+  saveCodexAuth(root);
+  const authPath = join(root, 'pi-agent', 'auth.json');
+
+  // 429 with Retry-After: 300s (5 minutes) persists cooldownUntil and skips calls until elapsed.
+  let openaiCalls = 0;
+  let statusToReturn = 429;
+  let retryAfter = '300';
+  const fetchImpl = async () => {
+    openaiCalls += 1;
+    if (statusToReturn === 200) {
+      return new Response(JSON.stringify({
+        rate_limit: { primary_window: { used_percent: 12, limit_window_seconds: 604800, reset_at: Math.floor((now + 7 * DAY) / 1000) } },
+      }), { status: 200 });
+    }
+    return new Response('rate limited', { status: statusToReturn, headers: retryAfter ? { 'retry-after': retryAfter } : {} });
+  };
+  const fetchOpenai = ({ agentDir, now: at }) => fetchOpenaiUsage({ agentDir, now: at, fetchImpl });
+
+  await readPlans(root, { now, which: () => null, fetchOpenai, random: () => 0 });
+  assert.equal(openaiCalls, 1);
+  const savedAfter429 = JSON.parse(readFileSync(join(root, 'work', 'plan-usage.json'), 'utf8'));
+  assert.equal(savedAfter429.cooldowns.openai.attempts, 1);
+  assert.equal(savedAfter429.cooldowns.openai.cooldownUntil, now + 5 * MINUTE);
+
+  // 3 minutes later (past 2m cache, still inside 5m Retry-After cooldown): must NOT hit OpenAI again.
+  await readPlans(root, { now: now + 3 * MINUTE, which: () => null, fetchOpenai, random: () => 0 });
+  assert.equal(openaiCalls, 1);
+
+  // 6 minutes later (past Retry-After): retries and gets 503 -> exponential backoff doubles to 4m (attempts=2).
+  statusToReturn = 503;
+  retryAfter = '';
+  await readPlans(root, { now: now + 6 * MINUTE, which: () => null, fetchOpenai, random: () => 0 });
+  assert.equal(openaiCalls, 2);
+  const savedAfter503 = JSON.parse(readFileSync(join(root, 'work', 'plan-usage.json'), 'utf8'));
+  assert.equal(savedAfter503.cooldowns.openai.attempts, 2);
+  assert.equal(savedAfter503.cooldowns.openai.cooldownUntil, now + 10 * MINUTE);
+
+  // 9 minutes (still inside 4m exponential backoff): skipped.
+  await readPlans(root, { now: now + 9 * MINUTE, which: () => null, fetchOpenai, random: () => 0 });
+  assert.equal(openaiCalls, 2);
+
+  // 11 minutes later (past 4m backoff): retries and gets 401 -> pauses on authMtime!
+  statusToReturn = 401;
+  await readPlans(root, { now: now + 11 * MINUTE, which: () => null, fetchOpenai, random: () => 0 });
+  assert.equal(openaiCalls, 3);
+  const savedAfter401 = JSON.parse(readFileSync(join(root, 'work', 'plan-usage.json'), 'utf8'));
+  assert.equal(savedAfter401.cooldowns.openai.kind, 'auth');
+  assert.equal(savedAfter401.cooldowns.openai.cooldownUntil, null);
+  assert.equal(typeof savedAfter401.cooldowns.openai.authMtime, 'number');
+
+  // Even hours later while auth.json is unchanged: remains paused (0 extra calls).
+  await readPlans(root, { now: now + 2 * HOUR, which: () => null, fetchOpenai, random: () => 0 });
+  assert.equal(openaiCalls, 3);
+
+  // Updating auth.json (new login with fresh token & mtime) clears the auth pause immediately and succeeds!
+  statusToReturn = 200;
+  saveCodexAuth(root, { access: 'relogged-access-token', expires: now + 6 * HOUR });
+  const bumped = new Date(Date.now() + 10_000);
+  utimesSync(authPath, bumped, bumped);
+  const recovered = await readPlans(root, { now: now + 2 * HOUR + 3 * MINUTE, which: () => null, fetchOpenai, random: () => 0 });
+  assert.equal(openaiCalls, 4);
+  assert.deepEqual(windowsOf(recovered.plans.find(plan => plan.id === 'openai')), [['7d', 88]]);
+  const savedAfterOk = JSON.parse(readFileSync(join(root, 'work', 'plan-usage.json'), 'utf8'));
+  assert.equal(savedAfterOk.cooldowns, undefined, 'successful refresh clears cooldowns');
 });

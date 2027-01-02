@@ -99,16 +99,26 @@ export function loadProbe(copy: string, user: string, bundledPi: boolean): strin
   return problems
 }
 
-/** Check for unexpected Pi artifacts everywhere, and for /Users paths only in the host files and manifest. */
-function fileProblems(root: string, bundledPi: boolean): string[] {
+/** Scans a compiled binary's raw bytes for leaked local /Users/<name> paths. */
+export function binaryUserPathProblems(binaryPath: string, label = binaryPath): string[] {
+  return leakedUserPaths(readFileSync(binaryPath).toString('latin1')).map(
+    (found) => `a compiled binary names a user folder: ${label} names ${found}`,
+  )
+}
+
+/** Check for unexpected Pi artifacts everywhere, and for /Users paths in staged host, runtime and manifest files. */
+export function fileProblems(root: string, bundledPi: boolean): string[] {
   const problems: string[] = []
   const files = [join(root, 'manifest.json')]
   for (const { path, stat } of entriesUnder(join(root, 'app'))) {
     if (!bundledPi && unexpectedPiArtifact(path)) problems.push(`unexpected Pi artifact: ${relative(root, path)}`)
-    if (stat.isFile() && !relative(root, path).split('/').includes('node_modules')) files.push(path)
+    if (!stat.isFile()) continue
+    const parts = relative(root, path).split('/')
+    const inOwnRuntime = parts[0] === 'app' && parts[1] === 'node_modules' && parts[2] === 'hobkin' && !parts.slice(3).includes('node_modules')
+    if (!parts.includes('node_modules') || inOwnRuntime) files.push(path)
   }
   for (const file of files) {
-    for (const found of leakedUserPaths(readFileSync(file, 'utf8'))) problems.push(`a staged file names a user folder: ${relative(root, file)} names ${found}`)
+    for (const found of leakedUserPaths(readFileSync(file).toString('latin1'))) problems.push(`a staged file names a user folder: ${relative(root, file)} names ${found}`)
   }
   return problems
 }
