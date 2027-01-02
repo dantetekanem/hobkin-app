@@ -1,4 +1,5 @@
 import { check, isObject } from './canonical.ts'
+import { SPECIALIST_ID } from '../tiers/specialists.ts'
 
 /**
  * What the paired iPhone follows on the Mac, as a messaging app follows its conversations: the names of the lists, the
@@ -168,12 +169,18 @@ export function checkListControl(m: Record<string, unknown>): void {
 }
 
 /** What the phone picked for a new agent to run on. A tier runs where the user sends that tier. */
-export type RemoteEngine = { kind: 'tier'; tier: string } | { kind: 'claude' | 'antigravity'; model: string; effort: string }
+export type RemoteEngine =
+  | { kind: 'tier'; tier: string }
+  | { kind: 'specialist'; id: string; token: string }
+  | { kind: 'claude' | 'antigravity'; model: string; effort: string }
 
 /** Its shape alone: whether this Mac has the tier, the model or the effort is for the seat to say, in an answer. */
-export const isRemoteEngine = (value: unknown): value is RemoteEngine =>
-  isObject(value) &&
-  (value.kind === 'tier' ? isWord(value.tier, 32) : (value.kind === 'claude' || value.kind === 'antigravity') && isWord(value.model, 128) && isWord(value.effort, 32))
+export function isRemoteEngine(value: unknown): value is RemoteEngine {
+  if (!isObject(value)) return false
+  if (value.kind === 'tier') return isWord(value.tier, 32)
+  if (value.kind === 'specialist') return typeof value.id === 'string' && SPECIALIST_ID.test(value.id) && isKeys(value.token) && value.token.length === KEY_LENGTH
+  return (value.kind === 'claude' || value.kind === 'antigravity') && isWord(value.model, 128) && isWord(value.effort, 32)
+}
 
 /** Everything a list holds is an item with these two, whatever else it says. */
 export interface ListItem {
@@ -284,6 +291,8 @@ export interface EngineChoices {
 }
 
 export interface LaunchItem extends ListItem {
+  /** Present only in Specialists mode. The token binds the pick to what the person saw, not to a model supplied by the phone. */
+  readonly specialists?: readonly { readonly id: string; readonly label: string; readonly detail: string; readonly token: string }[]
   readonly tiers: readonly { readonly id: string; readonly label: string; readonly detail: string }[]
   readonly claude?: EngineChoices
   readonly antigravity?: EngineChoices

@@ -2276,8 +2276,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   /** The phone's requests by the ids it gave them: each has its effect once, however often it arrives. */
   const phoneRequests = new Once()
   let launchRead: { at: number; sources: Promise<LaunchSources> } | null = null
-  const launchSources = (): Promise<LaunchSources> => {
-    if (launchRead && Date.now() - launchRead.at < 30_000) return launchRead.sources
+  const launchSources = (recheck = false): Promise<LaunchSources> => {
+    if (!recheck && launchRead && Date.now() - launchRead.at < 30_000) return launchRead.sources
     const read = async (): Promise<LaunchSources> => {
       const [tiers, claude, agy] = await Promise.all([owner.tiers(), lookUpClaude(), lookUpAntigravity()])
       const kept = agentChoices.tierOverrides()
@@ -2511,7 +2511,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     }
     const rawTitle = args.title ? displayLabel(args.title, '') : ''
     if (args.engine) {
-      const { text: words, ...start } = startFor(args.engine, args.cwd, trimmed, await launchSources())
+      const { text: words, ...start } = startFor(args.engine, args.cwd, trimmed, await launchSources(args.engine.kind === 'specialist'))
       const { id } = await handlers['hobkin.start']!({ ...start, ...(rawTitle ? { title: rawTitle } : {}), ...(words && !verifiedImages.length ? { text: words } : {}) })
       if (verifiedImages.length) await handlers['hobkin.say']!({ id, text: trimmed, images: verifiedImages })
       return { agent_id: id, title: rawTitle || displayLabel(firstLine, 'New agent') }

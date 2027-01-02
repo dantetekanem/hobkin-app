@@ -1,8 +1,8 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
-import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
+import { antigravityChoices, antigravityTiersOf } from '#shared/tiers/antigravity.ts'
+import { claudeChoices, claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { ANIMATION_IDLE, inSoundQuietHours } from '#shared/protocol/ui-settings.ts'
 import { TIER_IDS, TIER_INFO } from '#shared/tiers/tiers.ts'
 import { KEY_LIST } from '@/app/key-list.ts'
@@ -22,6 +22,7 @@ import { Kbd } from '@/components/ui/kbd.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
 import { effectiveTier, followsWords } from '@/features/tiers/host-tiers.ts'
 import { useModelChoices } from '@/features/tiers/models.ts'
+import { modelWords } from '@/features/tiers/tier-models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
 import { useHost, useModels } from '@/lib/host/hooks.ts'
 import { BackupTile } from './BackupTile.tsx'
@@ -107,6 +108,7 @@ export function SettingsScreen() {
 
   // Already-hydrated store values indexed by Finder with zero extra host RPCs.
   const tierConfig = useTiers((state) => state.config)
+  const specialists = useTiers((state) => state.specialists)
   const { providers } = useModels()
   const keptThemes = useHost((state) => state.themes)
   const customPets = useSettings((state) => state.customPets)
@@ -117,7 +119,9 @@ export function SettingsScreen() {
     () => ({
       models: [
         tierConfig.lead.model,
-        ...TIER_IDS.map((tier) => tierConfig.tiers[tier]?.model ?? ''),
+        ...(specialists?.mode === 'specialists'
+          ? specialists.roles.flatMap((role) => [role.label, ...role.models.map(({ model }) => model)])
+          : TIER_IDS.map((tier) => tierConfig.tiers[tier]?.model ?? '')),
       ].filter(Boolean),
       providers: providers.filter((p) => p.connected).map((p) => p.name),
       themes: (keptThemes?.themes ?? []).map((t) => t.name).filter((name): name is string => Boolean(name)),
@@ -125,7 +129,7 @@ export function SettingsScreen() {
       toolColors: Object.keys(toolColors),
       releaseUpdates,
     }),
-    [tierConfig, providers, keptThemes, customPets, toolColors, releaseUpdates],
+    [tierConfig, specialists, providers, keptThemes, customPets, toolColors, releaseUpdates],
   )
 
   const search = useMemo(() => searchSettings(query, liveValues), [query, liveValues])
@@ -934,6 +938,7 @@ function Models() {
   const config = useTiers((state) => state.config)
   const follows = useTiers((state) => state.follows)
   const checks = useTiers((state) => state.checks)
+  const specialists = useTiers((state) => state.specialists)
   const models = useModelChoices()
   const openTiers = useTiers((state) => state.openTiers)
   // The tiers that run on Claude Code or Antigravity, once the host has said.
@@ -941,17 +946,26 @@ function Models() {
   const agy = useReadAntigravity()
   const antigravity = antigravityTiersOf(agy?.settings) ?? {}
   const antigravityModels = agy?.status.models ?? []
-  const rows = [
-    { label: 'Hobkin', model: models.find(({ id }) => id === config.lead.model)?.name ?? config.lead.model, effort: config.lead.effort, follows: null },
-    ...TIER_IDS.map((tier) => ({ label: TIER_INFO[tier].label, ...effectiveTier({ config, follows, checks }, tier, claude, models, antigravity, antigravityModels) })),
+  const roles = specialists?.mode === 'specialists' ? specialists.roles : null
+  const named = roles ? [...models, ...claudeChoices(), ...antigravityChoices(antigravityModels)] : models
+  const main = { model: models.find(({ id }) => id === config.lead.model)?.name ?? config.lead.model, effort: config.lead.effort, follows: null }
+  // A specialist shows the model it prefers, and how many others it can use.
+  const rows = roles ? [
+    { id: 'main', label: 'Main chat', ...main },
+    ...roles.flatMap(({ id, label, models: [first, ...others] }) => first
+      ? [{ id: `role-${id}`, label, model: `${modelWords(first, named).name}${others.length ? ` +${others.length}` : ''}`, effort: first.effort === 'default' ? null : first.effort, follows: null }]
+      : []),
+  ] : [
+    { id: 'main', label: 'Hobkin', ...main },
+    ...TIER_IDS.map((tier) => ({ id: tier, label: TIER_INFO[tier].label, ...effectiveTier({ config, follows, checks }, tier, claude, models, antigravity, antigravityModels) })),
   ]
 
   return (
-    <Tile name="Models" value="The lead and four tiers" className="col-span-2">
+    <Tile name="Models" value={roles ? 'The main chat and your specialists' : 'The lead and four tiers'} className="col-span-2">
       <ul className="flex flex-1 flex-col gap-1.5 text-[12px]">
         {rows.map((row) => (
-          <li key={row.label} className="flex items-center gap-2">
-            <span className="w-11 shrink-0 font-semibold">{row.label}</span>
+          <li key={row.id} className="flex items-center gap-2">
+            <span className={cn('shrink-0 font-semibold', roles ? 'w-28 truncate' : 'w-11')} title={roles ? row.label : undefined}>{row.label}</span>
             <span className={cn('min-w-0 flex-1 truncate', row.follows && 'text-muted-foreground')}>{row.follows ? followsWords(row.follows).follows : row.model}</span>
             <span className="shrink-0 text-muted-foreground">{row.effort}</span>
           </li>

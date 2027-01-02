@@ -83,15 +83,16 @@ export function modelWords(model: TierModel, choices: readonly ModelChoice[]): {
   }
 }
 
-/** A whole tier can use Antigravity's default model and level. One an agent picks by name needs a real model with levels of its own. */
-export function antigravityModelChoices(capability: AgySlotCapability | undefined, status: (Pick<AntigravityStatus, 'installed' | 'signedIn'> & { models: readonly AntigravityModelOption[] }) | null): { models: ModelChoice[]; note?: string } {
+/** Native slots need explicit levels. A specialist may also pin a model that manages its own effort. */
+export function antigravityModelChoices(capability: AgySlotCapability | undefined, status: (Pick<AntigravityStatus, 'installed' | 'signedIn'> & { models: readonly AntigravityModelOption[] }) | null, allowManaged = false): { models: ModelChoice[]; note?: string } {
   if (!capability?.supported) return { models: [], note: capability?.needs ?? AGY_SLOT_NEEDS_TEAMS }
   if (!status?.installed || status.signedIn !== true) return { models: [], note: 'A signed-in Antigravity CLI and its live model catalog are required.' }
   const seen = new Set<string>()
   const models: ModelChoice[] = []
   for (const model of status.models) {
     const efforts = ANTIGRAVITY_LEVELS.filter((level) => model.explicitEfforts?.includes(level))
-    if (!AGY_SLOT_MODEL_PATTERN.test(model.id) || !efforts.length || seen.has(model.id)) continue
+    const managed = allowManaged && model.efforts.length === 0
+    if (!AGY_SLOT_MODEL_PATTERN.test(model.id) || (!efforts.length && !managed) || seen.has(model.id)) continue
     seen.add(model.id)
     models.push({ id: `${ANTIGRAVITY_PREFIX}${model.id}`, name: model.name || model.id, provider: ANTIGRAVITY, efforts })
   }

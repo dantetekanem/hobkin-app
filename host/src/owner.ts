@@ -838,14 +838,14 @@ export class HomeOwner {
   }
 
   private async agySlots(): Promise<AgySlotOptions | undefined> {
-    if (!this.teamsHome || process.platform !== 'darwin') return undefined
+    if (!this.teamsHome) return undefined
     try {
       const { loadConfig } = await import('hobkin/src/cli/config.mjs')
       const config = loadConfig(this.options.root)
       // A custom launcher may load something other than the enabled entries Pi resolves for a normal job.
       if (config.launcher) return undefined
       const selectedTeamsPackage = await selectedTeamsSlotPackage(config.main.cwd)
-      return { selectedTeamsPackage, antigravityModels: this.options.antigravitySlotModels }
+      return { selectedTeamsPackage, antigravityModels: process.platform === 'darwin' ? this.options.antigravitySlotModels : undefined }
     } catch {
       return undefined
     }

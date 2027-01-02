@@ -3,10 +3,10 @@ import { useSetup } from '@/features/onboarding/store.ts'
 import { useFirstModelsNote } from '@/features/signin/first-models.ts'
 import { readTiers } from '@/lib/host/client.ts'
 import { isLive, useHasHost, useHost } from '@/lib/host/index.ts'
-import type { HostState } from '@/lib/host/state.ts'
+import { tierSource } from './host-tiers.ts'
 import { useTiers } from './store.ts'
 
-export const tierSource = (host: Pick<HostState, 'home' | 'epoch'>) => `${host.home}\n${host.epoch}`
+export { tierSource }
 
 /** One window-wide read for the editor and settings. A fast handoff must not race the first save. */
 export function useHostTiers() {

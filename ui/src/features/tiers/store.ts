@@ -16,7 +16,7 @@ interface TiersState extends TiersView {
   openTiers: (focus?: TierTarget) => void
   closeTiers: () => void
   /** Keeps tiers in the window only, as without a host, and closes the lightbox. */
-  applyTiers: (config: TiersConfig, review?: ReviewTiers, edits?: TierModelEdits | null) => void
+  applyTiers: (config: TiersConfig, review?: ReviewTiers, edits?: TierModelEdits | null, specialists?: HostTiers['specialists']) => void
   /** Shows Hobkin's tiers as its host answered them, from `tiers.read` or `tiers.apply`. */
   receiveHostTiers: (host: HostTiers, source?: string) => void
   /** Never persisted. Until the current connection has a saved lead, the stored config may be illustrative. */
@@ -48,7 +48,10 @@ export const useTiers = create<TiersState>()(
 
       openTiers: (focus) => set({ open: true, focus: focus ?? null }),
       closeTiers: () => set({ open: false }),
-      applyTiers: (config, review, edits) => set((state) => ({ config, ...(review ? { review } : {}), ...(edits ? { offers: withEdits(state.offers, edits) } : {}), open: false })),
+      applyTiers: (config, review, edits, specialists) => set((state) => ({
+        config, ...(review ? { review } : {}), ...(edits ? { offers: withEdits(state.offers, edits) } : {}),
+        ...(specialists ? { specialists } : {}), open: false,
+      })),
       receiveHostTiers: (host, source) => set((state) => ({
         ...fromHost(host, state),
         source: source ? { identity: source, hasLead: host.lead.model !== null } : state.source,
@@ -59,7 +62,7 @@ export const useTiers = create<TiersState>()(
       name: 'hobkin-client-tiers',
       // Version 2 adds the review roles. Whom each tier follows comes from the host each time, so it is not kept.
       version: 2,
-      partialize: ({ config, review, offers }) => ({ config, review, offers }),
+      partialize: ({ config, review, offers, specialists, source }) => ({ config, review, offers, ...(!source && specialists ? { specialists } : {}) }),
       migrate: (saved) => migrateSavedTiers(saved, sampleTiers),
     },
   ),

@@ -1,5 +1,6 @@
 import type { AntigravityLevel } from '../protocol/antigravity.ts'
 import type { ClaudeTier } from './claude-code.ts'
+import type { SpecialistSettings } from './specialists.ts'
 
 /**
  * Model tiers for delegated work. A tier has a model and a thinking level of its own, and may offer others, from any
@@ -78,6 +79,10 @@ export interface HostTier {
 
 /** Hobkin's own tiers, as its `config.json` holds them and its host hands them to the window (`tiers.read`, `tiers.apply`). */
 export interface HostTiers {
+  /** Absent on a home using the original four tiers without a saved team. */
+  specialists?: SpecialistSettings
+  /** True only for the selected delegation extension with specialist spawn support. */
+  specialistsSupported?: boolean
   /** The main chat's model and effort. It is changed with `models.select`, not here. */
   lead: { model: string | null; effort: Effort }
   tiers: Record<TierId, HostTier>
@@ -92,6 +97,7 @@ export interface HostTiers {
 
 /** What `tiers.apply` saves: a model and effort for a tier, null to let it follow again, every other model a tier offers, and the tier of a review role. Whatever is left out stays. */
 export interface TiersChange {
+  specialists?: SpecialistSettings
   models?: Partial<Record<TierId, TierModel[]>>
   tiers?: Partial<Record<TierId, TierSetting | null>>
   review?: Partial<ReviewTiers>
@@ -159,7 +165,7 @@ export function setTierModel(config: TiersConfig, target: TierId | 'lead', model
 }
 
 /** Models whose name or provider contains every word of the search, ignoring case. */
-export function filterModels(models: readonly ModelChoice[], search: string): ModelChoice[] {
+export function filterModels<T extends ModelChoice>(models: readonly T[], search: string): T[] {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean)
   return models.filter((model) => {
     const text = `${model.provider} ${model.name} ${model.id}`.toLowerCase()

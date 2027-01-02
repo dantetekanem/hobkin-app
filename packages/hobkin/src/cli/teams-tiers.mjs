@@ -60,18 +60,28 @@ const teamsHasProcessTransport = false;
 export const agySlotNeedsTeams = 'The selected pi-extended-teams package does not advertise native Antigravity child support.';
 
 /** The caller must supply the package root from a trusted, resolved selection, never from slot input or Teams settings. */
-export function agyTeamsSupported(selectedPackageRoot) {
-  if (typeof selectedPackageRoot !== 'string' || !isAbsolute(selectedPackageRoot)) return false;
+export function teamsCapabilities(selectedPackageRoot) {
+  const none = { agy: false, specialists: false };
+  if (typeof selectedPackageRoot !== 'string' || !isAbsolute(selectedPackageRoot)) return none;
   try {
     const file = join(selectedPackageRoot, 'package.json');
     const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > 1_048_576) return false;
+    if (!stat.isFile() || stat.size > 1_048_576) return none;
     const manifest = JSON.parse(readFileSync(file, 'utf8'));
-    return manifest?.name === 'pi-extended-teams' && Array.isArray(manifest.pi?.externalHarnesses) && manifest.pi.externalHarnesses.includes('agy-acp-v1');
+    if (manifest?.name !== 'pi-extended-teams') return none;
+    return {
+      agy: Array.isArray(manifest.pi?.externalHarnesses) && manifest.pi.externalHarnesses.includes('agy-acp-v1'),
+      specialists: manifest.hobkinSpecialists === 1,
+    };
   } catch {
-    return false;
+    return none;
   }
 }
+
+export const agyTeamsSupported = selectedPackageRoot => teamsCapabilities(selectedPackageRoot).agy;
+
+// Disabled specialties still own references: switching back to tiers must not orphan their external profiles.
+export const specialistEntries = team => Array.isArray(team?.roles) ? team.roles.flatMap(role => Array.isArray(role?.models) ? role.models : []) : [];
 
 const agyProfile = binding => binding.engine === 'agy' || binding.engine === 'external' && binding.kind === 'agy';
 const managedProfile = ({ kind = 'claude', model, thinking }) => ({ kind, args: ['--model', model, '--effort', thinking] });
@@ -220,7 +230,7 @@ export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set()
   }
   // A tier's list of models names profiles too (`agent-choices/tier-lists.mjs`).
   const listed = isObject(settings.tiers) ? Object.values(settings.tiers).flat() : [];
-  const used = new Set([...Object.values(favoriteModels), ...listed].map(entry => entry?.harness));
+  const used = new Set([...Object.values(favoriteModels), ...listed, ...specialistEntries(settings.specialists)].map(entry => entry?.harness));
   for (const name of Object.keys(managed)) {
     if (claimed(name) && used.has(name)) continue;
     if (claimed(name)) delete profiles[name];

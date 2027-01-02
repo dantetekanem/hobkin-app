@@ -1,6 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog'
+import { Settings2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { PERSISTENT_WARNING, hobkinAgentId, type ChatEffort } from '#shared/protocol/hobkins.ts'
 import { antigravityTiersOf, normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
@@ -17,6 +18,7 @@ import { readAntigravity, useAntigravity } from '@/features/settings/antigravity
 import { readClaudeCode, useClaudeCode } from '@/features/settings/claude-code-store.ts'
 import { useModelChoices } from '@/features/tiers/models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
+import { tierSource } from '@/features/tiers/host-tiers.ts'
 import { hostStore, readTiers } from '@/lib/host/client.ts'
 import { hasHost } from '@/lib/host/frame.ts'
 import { usePoolVisibility } from '@/lib/host/pool.ts'
@@ -34,7 +36,6 @@ import {
   HOME_FOLDER,
   antigravityModelChoices,
   antigravityStart,
-  choiceForOffer,
   chosenFolder,
   claudeStart,
   engineOf,
@@ -48,7 +49,9 @@ import {
   type EngineChoice,
   type EngineOffer,
 } from './rules.ts'
-import { choiceOnTab, openingFocus, startTakesKeyboard } from './sheet-keyboard.ts'
+import { choiceOnTab, moveIn, openingFocus, startTakesKeyboard } from './sheet-keyboard.ts'
+import { SpecialistPicker } from './SpecialistPicker.tsx'
+import { choiceForSheetOffer, isLead, manualDetail, sheetKey, sheetOffers, wantedChoice, type SheetChoice, type SpecialistOffer } from '#shared/hobkins/specialists.ts'
 import { useNewHobkin, type SheetPrompt } from './store.ts'
 
 /** A hue for the durable Hobkin the explanation shows. Any other than Hobkin's own yellow. */
@@ -60,7 +63,8 @@ const WORKER_HUE = 200
  * last folder and model selected and the keyboard on Start, so Command+N and Enter start one. Start
  * runs `hobkin.start` and opens the new Hobkin's page with the keyboard in its talk box, where its first message goes. From
  * the full prompt editor (Shift+Control+Enter) the sheet carries the prompt, and Start sends it as that first message. It
- * takes Tab and Shift+Tab on Start to cycle models and modes without launching one.
+ * takes Tab and Shift+Tab on Start to cycle models and modes without launching one. While Settings assigns agents by
+ * specialty, the lead and the specialists stand where the four tiers do (`SpecialistPicker.tsx`).
  */
 export function NewHobkin() {
   const open = useNewHobkin((state) => state.open)
@@ -73,8 +77,12 @@ export function NewHobkin() {
    * cleared on the way out: the main input would take the keyboard back, and that closes any agent's page.
    */
   const started = useRef<string | null>(null)
+  /** The sheet was left for the Models window, which opens once the sheet has gone, so only one of them holds the keyboard. */
+  const toModels = useRef(false)
   useLayoutEffect(() => {
-    if (open) started.current = null
+    if (!open) return
+    started.current = null
+    toModels.current = false
   }, [open])
 
   return (
@@ -85,6 +93,11 @@ export function NewHobkin() {
       }}
       onOpenChangeComplete={(isOpen) => {
         if (isOpen) return
+        if (toModels.current) {
+          toModels.current = false
+          useTiers.getState().openTiers()
+          return
+        }
         const id = started.current
         if (!id) {
           if (document.activeElement === document.body) focusInput()
@@ -116,6 +129,10 @@ export function NewHobkin() {
         >
           <Sheet
             first={first}
+            onModels={() => {
+              toModels.current = true
+              closeSheet()
+            }}
             onStarted={(id) => {
               started.current = id
               closeSheet()
@@ -129,7 +146,7 @@ export function NewHobkin() {
 }
 
 /** The explanation the first time, and the form after it. The sheet starts over each time it opens. */
-function Sheet({ first, onStarted }: { first: RefObject<HTMLButtonElement | null>; onStarted: (id: string) => void }) {
+function Sheet({ first, onModels, onStarted }: { first: RefObject<HTMLButtonElement | null>; onModels: () => void; onStarted: (id: string) => void }) {
   const still = useStill()
   const prepared = useNewHobkin((state) => state.prepared)
   const [explaining, setExplaining] = useState(() => !introSeen() && !prepared)
@@ -152,7 +169,7 @@ function Sheet({ first, onStarted }: { first: RefObject<HTMLButtonElement | null
             }}
           />
         ) : (
-          <Form first={first} onExplain={() => setExplaining(true)} onStarted={onStarted} />
+          <Form first={first} onExplain={() => setExplaining(true)} onModels={onModels} onStarted={onStarted} />
         )}
       </motion.div>
     </AnimatePresence>
@@ -210,10 +227,23 @@ function Point({ face, title, children }: { face: ReactNode; title: string; chil
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElement | null>; onExplain: () => void; onStarted: (id: string) => void }) {
+interface FormProps {
+  first: RefObject<HTMLButtonElement | null>
+  onExplain: () => void
+  onModels: () => void
+  onStarted: (id: string) => void
+}
+
+function Form({ first, onExplain, onModels, onStarted }: FormProps) {
   const config = useTiers((state) => state.config)
   const follows = useTiers((state) => state.follows)
   const checks = useTiers((state) => state.checks)
+  const hostIdentity = useHost(tierSource)
+  const source = useTiers((state) => state.source)
+  const routingPending = source === null || (source && source.identity !== hostIdentity)
+  const settings = useTiers((state) => state.specialists)
+  const bySpecialty = settings?.mode === 'specialists'
+  const needsUpdate = useTiers((state) => state.specialistsSupported) === false && bySpecialty
   const modelChoices = useModelChoices()
   const hasModelList = useHost((state) => state.models != null)
   const home = useHost((state) => state.home)
@@ -222,8 +252,11 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const routes = useNewHobkin((state) => state.routes?.home === home ? state.routes : null)
   const cacheRoutes = useNewHobkin((state) => state.cacheRoutes)
   const selectEngine = useNewHobkin((state) => state.selectEngine)
-  const [picked, setPicked] = useState<EngineChoice>()
-  const wanted: EngineChoice | null = prepared ? { kind: 'autoresearch', tier: prepared.tier } : picked ?? last.engine
+  const lastSpecialist = useNewHobkin((state) => state.specialist)
+  const selectSpecialist = useNewHobkin((state) => state.selectSpecialist)
+  const [picked, setPicked] = useState<SheetChoice>()
+  const wanted: SheetChoice | null = prepared ? { kind: 'autoresearch', tier: prepared.tier } : wantedChoice(bySpecialty, picked, last.engine, lastSpecialist)
+  const [more, setMore] = useState(() => !!wanted && wanted.kind !== 'specialist')
   const savedPi = useMemo<Extract<EngineChoice, { kind: 'pi' }> | null>(
     () =>
       last.pi?.model
@@ -252,7 +285,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     const before = useTiers.getState().config
     void readTiers().then((tiers) => {
       const store = useTiers.getState()
-      if (current && before === store.config) store.receiveHostTiers(tiers)
+      if (current && before === store.config) store.receiveHostTiers(tiers, hostIdentity)
     }, () => { /* Keep the displayed tiers if the background refresh fails. */ })
     // A quick Enter can close the form before either probe finishes. Keep its result for the next opening,
     // but never save a response for a host that has since disconnected or changed.
@@ -269,7 +302,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       if (state && !readProblem && sameHost()) cacheRoutes(home, { antigravity: { installed: state.status.installed, tiers: antigravityTiersOf(state.settings) ?? {} } })
     })
     return () => { current = false }
-  }, [connected, home, epoch, cacheRoutes])
+  }, [connected, home, epoch, hostIdentity, cacheRoutes])
   const remember = useNewHobkin((state) => state.remember)
   const prompt = useNewHobkin((state) => state.prompt)
 
@@ -288,6 +321,17 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       }),
     [config, follows, checks, models, claude, antigravity, routes, claudeInstalled, antigravityInstalled],
   )
+  const sheet = useMemo(
+    () =>
+      sheetOffers(offers, settings, {
+        // The real list, or null until the host sends it: a model is lost only once a list says so.
+        pi: hasModelList ? modelChoices : null,
+        claudeInstalled: claude?.status.installed ?? routes?.claude?.installed,
+        antigravityInstalled: antigravity?.status.installed ?? routes?.antigravity?.installed,
+        antigravity: antigravity?.status.models ?? [],
+      }),
+    [offers, settings, hasModelList, modelChoices, claude, antigravity, routes],
+  )
   const folders = useMemo(() => folderOffers(projects), [projects])
   const [pickedFolder, setCwd] = useState<string>()
   const wantedFolder = prepared?.cwd ?? pickedFolder ?? last.cwd
@@ -302,21 +346,32 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       antigravityStart(last.antigravity, antigravity?.settings, antigravity?.status.models ?? []),
       savedPi,
     )
-  const choice = resolveChoice(wanted)
+  const choice: SheetChoice = wanted?.kind === 'specialist' ? wanted : resolveChoice(wanted)
+  const row = sheet.find((offer) => sheetKey(offer) === sheetKey(choice))
+  const specialist = row?.kind === 'specialist' ? row : null
   const rememberedPi = choice.kind === 'pi' && choice.model ? choice : savedPi
-  const setChosen = (next: EngineChoice) => {
+  const setChosen = (next: SheetChoice) => {
     if (prepared) return
+    setMore((shown) => shown || next.kind !== 'specialist')
+    if (next.kind === 'specialist') {
+      setPicked(next)
+      selectSpecialist(next.id)
+      return
+    }
     const resolved = resolveChoice(next)
     const engine = engineOf(resolved, models, offers)
     const pick = engine?.kind === 'pi' ? engine : resolved
     setPicked(pick)
     selectEngine(pick)
+    // Autoresearch is chosen for one launch, so it never takes the place of the last specialty.
+    if (bySpecialty && pick.kind !== 'autoresearch') selectSpecialist(null)
   }
-  const engine = engineOf(choice, models, offers)
+  const engine = choice.kind === 'specialist' ? specialist?.engine ?? null : engineOf(choice, models, offers)
   const autoresearch = choice.kind === 'autoresearch'
-  const claudeMissing = engine?.kind === 'claude' && !claudeInstalled
-  const antigravityMissing = engine?.kind === 'antigravity' && !antigravityInstalled
-  const chooseAgain = wanted !== null && wanted.kind !== choice.kind
+  // A specialist says itself why it cannot start, and a program not looked for yet is not missing.
+  const claudeMissing = !specialist && engine?.kind === 'claude' && !claudeInstalled
+  const antigravityMissing = !specialist && engine?.kind === 'antigravity' && !antigravityInstalled
+  const chooseAgain = !row || (wanted !== null && wanted.kind !== choice.kind)
   const open = useNewHobkin((state) => state.open)
   const scope = { home, project: cwd === HOME_FOLDER ? null : cwd, form: 'chat' as const }
   const [external, setExternal] = useState(false)
@@ -332,18 +387,22 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     const machine = soleAvailableWorker(reading, allowed)
     if (machine) setCompute({ ...draft, machine })
   }, [external, draft, reading, allowed, setCompute])
-  const args = startArgs({ cwd, choice, engine, text: prompt?.text })
+  const args = startArgs({ cwd, choice: choice.kind === 'specialist' ? engine ?? undefined : choice, engine, text: prompt?.text })
   const computeArgs = chatComputeArgs(reading, compute, allowed && (!!compute.machine || !!scope.project), compute.machine ? workspace : undefined)
   const destination = destinationName(compute.machine)
   const childDestination = compute.subagents ? ` · authorize subagents on ${compute.subagents.name}` : ''
+  const startWords = `${engine?.kind === 'claude' ? 'Start Claude Code' : engine?.kind === 'antigravity' ? 'Start Antigravity' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`
   const needsWorker = external && !compute.machine && !compute.subagents
   const exact = !prepared || (prepared.cwd === cwd && prepared.home === home && prepared.epoch === epoch && choice.kind === 'autoresearch' && choice.tier === prepared.tier && !external)
-  const canStart = exact && connected && !awaitingFolder && !busy && !claudeMissing && !antigravityMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
+  const waitingForModels = !prepared && routingPending && !!home
+  const blockedSpecialist = needsUpdate && choice.kind === 'specialist'
+  const canStart = exact && connected && !waitingForModels && !blockedSpecialist && !awaitingFolder && !busy && !claudeMissing && !antigravityMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
   const antigravityOffer = offers.find((offer): offer is AntigravityOffer => offer.kind === 'antigravity')
   const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
   const form = useRef<HTMLFormElement | null>(null)
   const folder = useRef<HTMLButtonElement | null>(null)
+  const picker = useRef<HTMLFieldSetElement | null>(null)
   // A missing destination can still disable Start. Keep the keyboard on Start when ready, or on the form while disabled, unless the user moved to a field.
   useEffect(() => {
     const active = document.activeElement
@@ -361,7 +420,8 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     try {
       const started = await runCommand('hobkin.start', { ...args, ...computeArgs, ...(prepared?.project && prepared.pin ? { autoresearchProject: { project: prepared.project, pin: prepared.pin } } : {}) })
       if (external) rememberCompute(scope, { ...compute, ...(compute.machine ? { workspace } : {}) })
-      remember(started, cwd, engine?.kind === 'pi' ? engine : choice)
+      if (choice.kind !== 'specialist') remember(started, cwd, engine?.kind === 'pi' ? engine : choice)
+      else if (engine) remember(started, cwd, engine, choice.id)
       onStarted(started.id)
     } catch (error) {
       // The host's own sentence, in place: a folder that is not there, an engine that cannot run, the most it keeps.
@@ -373,11 +433,15 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const status = problem ?? (
     !exact ? 'The prepared Autoresearch target is no longer available. Close and prepare again.' :
     !connected ? 'Hobkin is not connected, so nothing can start.' :
+    waitingForModels ? 'Reading saved models…' :
+    blockedSpecialist ? 'Update pi-extended-teams or switch to Tiers in Models.' :
     awaitingFolder ? 'Reading the saved folder…' :
     claudeMissing ? 'Claude Code is not installed.' :
     antigravityMissing ? 'Antigravity CLI is not installed.' :
+    specialist?.problem ? `${specialist.problem} Choose another specialist or mode.` :
+    chooseAgain && choice.kind === 'specialist' ? 'The last specialist was removed. Choose another one or a mode.' :
     chooseAgain || !engine ? 'The last engine is unavailable. Choose another model or mode.' :
-    external && !allowed ? 'This mode runs on This Mac only. Uncheck Use external compute to start it here.' :
+    external && !allowed ? specialist ? `${specialist.label} runs on This Mac only. Uncheck Use external compute to start it here.` : 'This mode runs on This Mac only. Uncheck Use external compute to start it here.' :
     needsWorker ? 'Choose a worker or uncheck Use external compute to stay on This Mac.' :
     computeArgs === null ? 'Choose an available worker that supports this setup.' :
     // What leaves this Mac, said before Start.
@@ -386,7 +450,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   )
 
   const launchHint: MountedLaunchHint = {
-    form: 'chat', engine: choice.kind, tier: 'tier' in choice ? choice.tier : 'unknown',
+    form: 'chat', engine: choice.kind === 'specialist' ? engine?.kind ?? 'unknown' : choice.kind, tier: 'tier' in choice ? choice.tier : 'unknown',
     folder: awaitingFolder ? 'unknown' : scope.project ? 'project' : 'home',
     machine: compute.machine ? 'named' : needsWorker ? 'unknown' : 'local',
     subagents: compute.subagents ? 'named' : needsWorker ? 'unknown' : 'local',
@@ -408,10 +472,12 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing) return
         if (event.target === first.current || event.target === form.current) {
-          const next = prepared ? null : choiceOnTab(event, choice, offers, rememberedPi)
+          const next = prepared ? null : choiceOnTab(event, choice, sheet, rememberedPi)
           if (next) {
             event.preventDefault()
             setChosen(next)
+            // The keyboard stays on Start, so a specialist or mode out of sight is brought into it.
+            if (bySpecialty) requestAnimationFrame(() => picker.current?.querySelector('[role="radio"][aria-checked="true"]')?.scrollIntoView({ block: 'nearest' }))
             return
           }
           if (event.key === 'ArrowUp' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -480,9 +546,32 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           </div>
         </div>
 
-        <Field label="Model or mode">
-          <fieldset disabled={!!prepared}>
-          <EngineGroup offers={offers} choice={choice} onPick={(offer) => setChosen(choiceForOffer(offer, choice, rememberedPi))} />
+        <Field
+          label={bySpecialty ? 'Specialists' : 'Model or mode'}
+          action={bySpecialty && !prepared ? (
+            <button type="button" onClick={onModels} className="flex items-center gap-1.5 rounded-full text-[12px] font-medium text-ok-fg hover:underline">
+              <Settings2 aria-hidden className="size-3.5" />
+              Edit in Settings
+            </button>
+          ) : null}
+        >
+          <fieldset ref={picker} className="min-w-0" disabled={!!prepared}>
+          {bySpecialty ? (
+            <SpecialistPicker
+              offers={sheet}
+              choice={chooseAgain ? null : choice}
+              more={more}
+              onMore={setMore}
+              detail={(offer) => {
+                const starts = choiceForSheetOffer(offer, choice, rememberedPi)
+                return starts.kind === 'specialist' ? '' : manualDetail(resolveChoice(starts), offers)
+              }}
+              onPick={(offer) => setChosen(choiceForSheetOffer(offer, choice, rememberedPi))}
+              onClicked={() => requestAnimationFrame(() => openingFocus(first.current, form.current)?.focus({ preventScroll: true }))}
+            />
+          ) : (
+            <EngineGroup offers={offers} choice={choice} onPick={(offer) => setChosen(choiceForSheetOffer(offer, choice, rememberedPi))} />
+          )}
           <AnimatePresence initial={false}>
             {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} local={!external} onChoose={setChosen} /> : null}
             {choice.kind === 'claude' ? <ClaudeOptions key="claude" choice={choice} onChoose={setChosen} /> : null}
@@ -494,12 +583,10 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
             ) : null}
           </AnimatePresence>
           </fieldset>
-          {engine?.kind === 'claude' && (
-            <p className="mt-1 text-[13px] text-muted-foreground">Claude Code uses your subscription and can read files, edit them, and run commands without asking.</p>
-          )}
-          {engine?.kind === 'antigravity' && (
-            <p className="mt-1 text-[13px] text-muted-foreground">Antigravity uses your Google AI account and can read files, edit them, and run commands without asking.</p>
-          )}
+          {/* Two lines whoever is chosen, so nothing moves while Tab goes through the specialists. */}
+          {specialist ? <p className="mt-1 min-h-9 text-[12px] leading-[18px] text-muted-foreground">{specialistNote(specialist)}</p> : null}
+          {!specialist && engine?.kind === 'claude' && <p className="mt-1 text-[13px] text-muted-foreground">{CLAUDE_ACCESS}</p>}
+          {!specialist && engine?.kind === 'antigravity' && <p className="mt-1 text-[13px] text-muted-foreground">{ANTIGRAVITY_ACCESS}</p>}
           {autoresearch && (
             <p className="mt-1 text-[13px] text-muted-foreground">{cwd === HOME_FOLDER ? 'Discuss what to optimize. Home is not an experiment; choose and approve a project separately.' : 'Starting here runs Autoresearch in the selected folder.'}</p>
           )}
@@ -510,7 +597,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
         <p role={problem ? 'alert' : undefined} className={cn('min-w-0 flex-1 text-[12px] leading-snug', problem || !connected ? 'text-bad-fg' : 'text-muted-foreground')}>
           {status ?? (
             <span className="flex items-center gap-1.5">
-              <Kbd>Tab</Kbd> mode <Kbd>↵</Kbd> start
+              <Kbd>Tab</Kbd> {bySpecialty ? <>next <Kbd>⇧ Tab</Kbd> previous</> : 'mode'} <Kbd>↵</Kbd> start
             </span>
           )}
         </p>
@@ -521,10 +608,11 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           }}
           type="button"
           disabled={!canStart}
+          aria-label={specialist && !busy && !needsWorker ? `${startWords}: ${[specialist.label, specialist.fullModel, specialist.effort && `${specialist.effort} effort`].filter(Boolean).join(', ')}` : undefined}
           data-autoresearch-start={prepared ? "true" : undefined}
           onClick={() => void start()}
         >
-          {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : engine?.kind === 'antigravity' ? 'Start Antigravity' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}
+          {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : startWords}
         </Button>
       </footer>
     </form>
@@ -544,32 +632,28 @@ function FirstMessage({ text, images }: Pick<SheetPrompt, 'text' | 'images'>) {
   )
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, action, children }: { label: string; action?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <span className="eyebrow flex items-baseline gap-2">{label}</span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="eyebrow">{label}</span>
+        {action}
+      </div>
       {children}
     </div>
   )
 }
 
-/** Which way an arrow key moves along a radio group: one on, one back, or not at all. */
-function stepOf(key: string): number {
-  if (key === 'ArrowDown' || key === 'ArrowRight') return 1
-  if (key === 'ArrowUp' || key === 'ArrowLeft') return -1
-  return 0
-}
+const CLAUDE_ACCESS = 'Claude Code uses your subscription and can read files, edit them, and run commands without asking.'
+const ANTIGRAVITY_ACCESS = 'Antigravity uses your Google AI account and can read files, edit them, and run commands without asking.'
 
-/** Arrow keys move along a radio group's buttons and choose, as Pi's own pickers do. */
-function moveIn(event: KeyboardEvent<HTMLElement>, count: number, at: number, choose: (index: number) => void) {
-  const delta = stepOf(event.key)
-  if (!delta || event.metaKey || event.ctrlKey || event.altKey) return
-  event.preventDefault()
-  const group = event.currentTarget
-  const next = Math.min(count - 1, Math.max(0, at + delta))
-  if (next === at) return
-  choose(next)
-  requestAnimationFrame(() => group.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus())
+/** Who the user will talk to, and what an engine that never asks may do. */
+function specialistNote(offer: SpecialistOffer): string {
+  const { engine, model } = offer
+  if (!engine) return ''
+  if (isLead(offer)) return `You’ll talk to ${model}. Specialists start only when it needs them.`
+  if (engine.kind === 'antigravity') return `You’ll talk to ${model} directly. For command-line checks, choose the team lead. ${ANTIGRAVITY_ACCESS}`
+  return `You’ll talk to ${model} directly. The team lead won’t be started.${engine.kind === 'claude' ? ` ${CLAUDE_ACCESS}` : ''}`
 }
 
 const CLAUDE_LINE = 'Spends the Claude subscription, and never asks before it acts.'
@@ -588,9 +672,9 @@ function offerDetail(offer: EngineOffer): string {
 const FIELD_SELECT = 'rounded-full border-[1.5px] bg-background px-3.5 text-[14px] data-[size=default]:h-9 dark:bg-background dark:hover:bg-background'
 
 /** One group for what it runs on: the four tiers with their models, installed apps, Custom, and Autoresearch. */
-function EngineGroup({ offers, choice, onPick }: { offers: readonly EngineOffer[]; choice: EngineChoice; onPick: (offer: EngineOffer) => void }) {
+function EngineGroup({ offers, choice, onPick }: { offers: readonly EngineOffer[]; choice: SheetChoice; onPick: (offer: EngineOffer) => void }) {
   const still = useStill()
-  const at = Math.max(0, offers.findIndex((offer) => offerKey(offer) === offerKey(choice)))
+  const at = Math.max(0, offers.findIndex((offer) => sheetKey(offer) === sheetKey(choice)))
 
   return (
     <div role="radiogroup" aria-label="Model or mode" className="grid gap-1 sm:grid-cols-2" onKeyDown={(event) => moveIn(event, offers.length, at, (index) => onPick(offers[index]!))}>

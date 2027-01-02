@@ -15,14 +15,15 @@ export interface AgySlotOptions {
   antigravityModels?: () => Promise<readonly AntigravityModelOption[]>
 }
 
-async function slotCapabilities(teamsHome?: string, options?: AgySlotOptions): Promise<HostTiers['slotCapabilities']> {
+async function slotCapabilities(teamsHome?: string, options?: AgySlotOptions) {
   if (!teamsHome) return undefined
-  const { agyTeamsSupported } = await import('hobkin/src/cli/teams-tiers.mjs')
-  return { agy: agyTeamsSupported(options?.selectedTeamsPackage) ? { supported: true } : { supported: false, needs: AGY_SLOT_NEEDS_TEAMS } }
+  const { teamsCapabilities } = await import('hobkin/src/cli/teams-tiers.mjs')
+  const { agy, specialists } = teamsCapabilities(options?.selectedTeamsPackage)
+  return { agy: agy ? { supported: true as const } : { supported: false as const, needs: AGY_SLOT_NEEDS_TEAMS }, specialists }
 }
 
-function asHost<T extends TierSettings>({ main, ...tiers }: T, slotCapabilities: HostTiers['slotCapabilities']) {
-  return { lead: main, ...tiers, ...(slotCapabilities ? { slotCapabilities } : {}) }
+function asHost<T extends TierSettings>({ main, ...tiers }: T, capability: Awaited<ReturnType<typeof slotCapabilities>>) {
+  return { lead: main, ...tiers, ...(capability ? { slotCapabilities: { agy: capability.agy }, specialistsSupported: capability.specialists } : {}) }
 }
 
 export async function readGuardedHostTiers(root: string, teamsHome?: string, options?: AgySlotOptions): Promise<GuardedHostTiers> {
@@ -55,7 +56,7 @@ export async function applyHostTiers(root: string, change: TiersChange, modelRun
     const forTier = TIER_IDS.some(tier => change.models?.[tier]?.some(({ engine, model }) => engine === 'antigravity' && !offered?.[tier].some(known => known.engine === engine && known.model === model)))
     if (forSlot || forTier) throw Error(AGY_SLOT_NEEDS_TEAMS)
   }
-  const settings = { modelRuntime, teamsHome, agySupported, antigravityModels: options?.antigravityModels }
+  const settings = { modelRuntime, teamsHome, agySupported, specialistsSupported: capability?.specialists, antigravityModels: options?.antigravityModels }
   if (guard) return asHost(await updateTiers(root, change, { ...settings, guard: current => guard.check(asHost(current, capability), guard.version) }), capability)
   return asHost(await updateTiers(root, change, settings), capability)
 }

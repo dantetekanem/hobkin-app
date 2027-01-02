@@ -43,6 +43,7 @@ import {
   type ClaudeTiers,
   type ClaudeTiersChange,
 } from '#shared/tiers/claude-code.ts'
+import { SPECIALIST_LIMIT, defaultSpecialists, specialistId, type SpecialistRole, type SpecialistSettings } from '#shared/tiers/specialists.ts'
 import { Rise } from '@/app/Reveal.tsx'
 import { useRunningAgents } from '@/app/running-agents.ts'
 import { Hob } from '@/avatar/Hob.tsx'
@@ -50,6 +51,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { applyAntigravityTiers, useAntigravity, useReadAntigravity } from '@/features/settings/antigravity-store.ts'
 import { applyClaudeTiers, useReadClaudeCode } from '@/features/settings/claude-code-store.ts'
 import { sameReadingHost } from '@/features/settings/readings-owner.ts'
+import { Segmented } from '@/features/work/parts.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring, stagger } from '@/lib/motion.ts'
 import { applyTiers as applyHostTiers } from '@/lib/host/client.ts'
@@ -58,6 +60,9 @@ import { cn } from '@/lib/utils.ts'
 import { followsWords, modelName, ownSetting, shownTier, tiersChange, type Follows, type ShownTier } from './host-tiers.ts'
 import { scrollToShow } from './list-scroll.ts'
 import { pillClass } from './pill.ts'
+import { freeId, specialistsChange, specialtyProblem, withRole } from './specialist-picker.ts'
+import { SpecialistPicker } from './SpecialistPicker.tsx'
+import { MAIN_CHAT, SpecialistsOverview, TEAM_LEAD } from './SpecialistsOverview.tsx'
 import { TierOffers } from './TierOffers.tsx'
 import { addable, antigravityModelChoices, modelsChange, offered, tierModel, tradePlaces, type TierModelEdits } from './tier-models.ts'
 import { useModelChoices } from './models.ts'
@@ -70,19 +75,30 @@ type PickerTarget = TierTarget | `${TierId}/add`
 
 const TARGETS: TierTarget[] = ['lead', ...TIER_IDS]
 
+/** What is open over the specialists: the name of a new one, or the models of the main chat or of one of them, as they were when it opened. */
+type Layer = { at: 'name' } | { at: 'chat'; models: TierModel[] } | { at: 'role'; role: SpecialistRole }
+
+const MODES = [{ value: 'tiers', label: 'Tiers' }, { value: 'specialists', label: 'Specialists' }] as const
+/** The specialists every Hobkin has. Only one the user added can be taken away. */
+const BUILT_IN: ReadonlySet<string> = new Set([TEAM_LEAD, 'coding', 'design', 'writing', 'debug', 'research', 'general'])
+
 /**
  * The lightbox where the user picks a model and a thinking level for Hobkin and for each of the four tiers, and the
- * tier each of a change review's two roles uses. Changes are a draft until Apply. Spec: 017-model-tiers.
+ * tier each of a change review's two roles uses. The user may give work to specialists instead of tiers, each with
+ * models of its own; the tiers stay as they are for when they come back. Changes are a draft until Apply.
+ * Spec: 017-model-tiers.
  */
 export function TiersLightbox() {
   const open = useTiers((state) => state.open)
   const closeTiers = useTiers((state) => state.closeTiers)
   const [picking, setPicking] = useState<PickerTarget | null>(null)
+  const [layer, setLayer] = useState<Layer | null>(null)
   const wasOpen = useRef(false)
 
   useEffect(() => {
     if (wasOpen.current && !open) {
       setPicking(null)
+      setLayer(null)
       requestAnimationFrame(() => {
         if (document.activeElement === document.body) focusHome()
       })
@@ -99,6 +115,7 @@ export function TiersLightbox() {
         if (next) return
         // Escape and a click outside close the model list first, then the lightbox.
         if (picking) setPicking(null)
+        else if (layer) setLayer(null)
         else closeTiers()
       }}
     >
@@ -117,14 +134,21 @@ export function TiersLightbox() {
             'data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms]',
           )}
         >
-          {open ? <TiersForm picking={picking} setPicking={setPicking} /> : null}
+          {open ? <TiersForm picking={picking} setPicking={setPicking} layer={layer} setLayer={setLayer} /> : null}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
   )
 }
 
-function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setPicking: (target: PickerTarget | null) => void }) {
+interface TiersFormProps {
+  picking: PickerTarget | null
+  setPicking: (target: PickerTarget | null) => void
+  layer: Layer | null
+  setLayer: (layer: Layer | null) => void
+}
+
+function TiersForm({ picking, setPicking, layer, setLayer }: TiersFormProps) {
   const hostTiersSource = useTiers(state => state.source)
   const saved = useTiers((state) => state.config)
   const offers = useTiers((state) => state.offers)
@@ -138,6 +162,7 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
   const [search, setSearch] = useState('')
   const [active, setActive] = useState(0)
   const [offerEdits, setOfferEdits] = useState<TierModelEdits>({})
+  const hasHost = useHasHost()
   const savedReview = useTiers((state) => state.review)
   const follows = useTiers((state) => state.follows)
   const checks = useTiers((state) => state.checks)
@@ -173,13 +198,37 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
   const ownSaved = settingIn(saved, savedClaude, savedAntigravity)
   const ownNow = settingIn(draft, claude, antigravity)
   const offerChange = modelsChange(offers, offerEdits, ownSaved, ownNow)
+  // A model to add needs an engine that can start it by name, which asks more of Antigravity than a whole tier does.
+  const nativeAgy = useMemo(() => antigravityModelChoices(currentSlotCapabilities?.agy, observedAgyStatus), [currentSlotCapabilities?.agy, observedAgyStatus])
+  const savedSpecialists = useTiers((state) => state.specialists)
+  // A specialist is started by name, like a tier's other models. Claude Code is offered to all of them as it is to any tier.
+  const claudeForAll = claudeGroup('mid', claudeCode)?.offered === true
+  const specialistAgy = useMemo(() => antigravityModelChoices(currentSlotCapabilities?.agy, observedAgyStatus, true), [currentSlotCapabilities?.agy, observedAgyStatus])
+  const catalog = useMemo(() => [
+    ...models, ...(claudeForAll ? claudeChoices().filter(({ id }) => id !== 'claude-code/default') : []), ...specialistAgy.models,
+  ], [models, claudeForAll, specialistAgy])
+  // Until Hobkin has saved any, the specialists are suggestions from the models it can use, and the tiers are in use.
+  const suggested = useMemo((): SpecialistSettings => {
+    const neon = specialistAgy.models.some(({ id, efforts }) => id === 'antigravity/gemini-4-neon' && efforts.includes('xhigh'))
+    return { ...defaultSpecialists(models, draft.lead, { claude: claudeForAll, neon }), mode: 'tiers' }
+  }, [models, specialistAgy, claudeForAll, draft.lead])
+  // The suggestions are kept as they were when the user first changed something, so a list that comes later changes no card under them.
+  const [specialistEdits, setSpecialistEdits] = useState<{ from: SpecialistSettings; now: SpecialistSettings } | null>(null)
+  const specialists = specialistEdits?.now ?? savedSpecialists ?? suggested
+  const specialistChange = specialistEdits && specialistsChange(savedSpecialists ?? specialistEdits.from, specialistEdits.now)
+  const byRole = specialists.mode === 'specialists'
+  // Agents can be started by specialty only with a delegation package that knows how. Without one the switch leads back to the tiers only.
+  const supported = useTiers((state) => state.specialistsSupported)
+  const currentRouting = !hasHost || hostTiersSource?.identity === hostIdentity
+  const canUseSpecialists = !hasHost || (currentRouting && supported === true)
+  const setSpecialists = (now: SpecialistSettings) => setSpecialistEdits({ from: specialistEdits?.from ?? specialists, now })
   const changed =
     offerChange !== null ||
+    specialistChange !== null ||
     JSON.stringify(draft) !== JSON.stringify(saved) ||
     REVIEW_ROLES.some((role) => review[role] !== savedReview[role]) ||
     claudeChange !== null ||
     agyChange !== null
-  const hasHost = useHasHost()
   const [applying, setApplying] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
@@ -196,10 +245,10 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
   // taken off it go to the host's Claude Code settings. When the host refuses any, its reason shows here and the window
   // stays open on the draft.
   const apply = async () => {
-    if (applying || picking) return
+    if (applying || picking || layer) return
     observation.current = null
     setProblem(null)
-    if (!hasHost) return applyTiers(draft, review, offerChange)
+    if (!hasHost) return applyTiers(draft, review, offerChange, specialistChange ?? undefined)
     const leadChanged = draft.lead.model !== saved.lead.model || draft.lead.effort !== saved.lead.effort
     const change = tiersChange({ config: saved, review: savedReview }, { config: draft, review })
     const store = useTiers.getState()
@@ -223,6 +272,8 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
       // Last, since each list starts with the tier's own model as the steps above left it.
       attempting = 'the other models of the tiers'
       if (offerChange) { store.receiveHostTiers(await applyHostTiers({ models: offerChange })); completed.push(attempting) }
+      attempting = 'the specialists'
+      if (specialistChange) { store.receiveHostTiers(await applyHostTiers({ specialists: specialistChange })); completed.push(attempting) }
       store.closeTiers()
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
@@ -237,7 +288,7 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
   const applyLatest = useRef(apply)
   applyLatest.current = apply
   useEffect(() => {
-    if (!changed || picking) return
+    if (!changed || picking || layer) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Enter' || !event.metaKey || event.defaultPrevented) return
       event.preventDefault()
@@ -245,7 +296,7 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [changed, picking])
+  }, [changed, picking, layer])
 
   const view = { config: draft, follows, checks }
   const settingOf = (target: TierTarget): ShownTier => (target === 'lead' ? { ...draft.lead, follows: null } : ownNow(target))
@@ -268,15 +319,13 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
     if (agyGrp && !agyGrp.offered) notes.push({ group: ANTIGRAVITY, choices: agyModels, note: agyGrp.note })
     return notes
   }, [claudeGrp, agyGrp, agyModels])
-  // A model to add needs an engine that can start it by name, which asks more of Antigravity than a whole tier does.
-  const nativeAgy = useMemo(() => antigravityModelChoices(currentSlotCapabilities?.agy, observedAgyStatus), [currentSlotCapabilities?.agy, observedAgyStatus])
   const choicesToAdd = (tier: TierId) =>
     addable([...models, ...(claudeGroup(tier, claudeCode)?.offered ? claudeChoices() : []), ...nativeAgy.models], offersOf(tier), settingOf(tier))
-  const notesToAdd = (tier: TierId) => {
+  const notesToAdd = (tier: TierId, agy = nativeAgy) => {
     const group = claudeGroup(tier, claudeCode)
     return [
       ...(group && !group.offered ? [{ group: CLAUDE_CODE, choices: claudeChoices(), note: group.note }] : []),
-      ...(hasHost && nativeAgy.note ? [{ group: ANTIGRAVITY, choices: [], note: nativeAgy.note }] : []),
+      ...(hasHost && agy.note ? [{ group: ANTIGRAVITY, choices: [], note: agy.note }] : []),
     ]
   }
   const setOffers = (tier: TierId, next: TierModel[]) => {
@@ -327,6 +376,45 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
     setTouched(true)
   }
 
+  // The lightbox keeps the height it had in the other mode, so the switch stays under the pointer.
+  const [held, setHeld] = useState<number | null>(null)
+  const switchable = !applying && currentRouting && (byRole || canUseSpecialists)
+  const chooseMode = (mode: SpecialistSettings['mode']) => {
+    if (!switchable) return
+    setHeld(form.current?.offsetHeight || null)
+    setPicking(null)
+    setLayer(null)
+    setSpecialists({ ...specialists, mode })
+  }
+  // A list that slides away still shows its buttons: only the layer that is open may act.
+  const latestLayer = useRef<Layer | null>(null)
+  useLayoutEffect(() => {
+    latestLayer.current = layer
+  })
+  const layerId = layer?.at === 'role' ? layer.role.id : layer?.at === 'chat' ? MAIN_CHAT : null
+  const closeLayer = (from: Layer, save?: () => void) => {
+    if (latestLayer.current !== from) return
+    latestLayer.current = null
+    save?.()
+    setLayer(null)
+  }
+  const keepModels = (from: Layer, chosen: TierModel[]) =>
+    closeLayer(from, () => {
+      if (from.at === 'role') setSpecialists(withRole(specialists, { ...from.role, models: chosen }))
+      const main = chosen[0]
+      if (from.at === 'chat' && main?.engine === 'pi' && (main.model !== draft.lead.model || main.effort !== draft.lead.effort)) edit({ ...draft, lead: { model: main.model, effort: main.effort } }, 'lead')
+    })
+  // The keyboard goes back to the card whose models were open, or to the first one when it is gone.
+  const wasLayer = useRef<string | null>(null)
+  useEffect(() => {
+    const left = wasLayer.current
+    wasLayer.current = layerId
+    if (!left || layerId) return
+    const cards = [...(form.current?.querySelectorAll<HTMLElement>('[data-specialist]') ?? [])]
+    ;(cards.find((card) => card.dataset.specialist === left) ?? cards[0])?.focus()
+  }, [layerId])
+  const specialistNotes = byRole ? notesToAdd('mid', specialistAgy) : []
+
   const listed = addingTo ? choicesToAdd(addingTo) : pickerModels
   const found = filterModels(listed, search)
   const openPicker = (target: PickerTarget) => {
@@ -353,10 +441,11 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
     const savedValues = bindings(target=>target==='lead'?saved.lead:(shownClaude(savedClaude,target)??shownAntigravity(savedAntigravity,target)??shownTier({config:saved,follows,checks},target)))
     const activeLead = observedMain ? {model:observedMain.model,effort:observedMain.effort} : null
     const base = {generation, target:tierTarget, search:tierTarget?search:'', highlight:tierTarget?found[Math.min(active, Math.max(0, found.length-1))]?.id??null:null, options:tierTarget?found.map(model=>model.id):[], values, saved:savedValues, activeLead}
-    const signature = JSON.stringify([base, picking, draft, review, offerEdits, claudeEdits, agyEdits, applying, problem])
+    const signature = JSON.stringify([base, picking, draft, review, offerEdits, claudeEdits, agyEdits, specialists, applying, problem])
     const identity = {draft:old?.draft ?? crypto.randomUUID(), generation, revision:(old?.revision ?? 0) + Number(old?.signature !== signature), signature, catalog}
     pickerIdentity.current = identity
-    observation.current = applying || addingTo || !hostCatalog || (!hostTiersSource?.hasLead || hostTiersSource.identity !== hostIdentity) ? null : {...base,draft:identity.draft,revision:identity.revision}
+    // The specialists cover the cards a model control names, so nothing can be read or chosen there until the tiers are back.
+    observation.current = byRole || applying || addingTo || !hostCatalog || (!hostTiersSource?.hasLead || hostTiersSource.identity !== hostIdentity) ? null : {...base,draft:identity.draft,revision:identity.revision}
     actionRef.current = action => {
       // Consume this committed revision before scheduling a new one.
       observation.current = null
@@ -381,92 +470,150 @@ function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setP
   }, [])
 
   return (
-    <div ref={form} className="flex min-h-0 flex-col">
-      <header className="px-8 pt-7 pb-5">
-        <Dialog.Title className="text-[24px] leading-tight font-semibold tracking-tight">Chat and agent models</Dialog.Title>
-        <Dialog.Description className="mt-1.5 max-w-[84ch] text-[14px] text-muted-foreground">
-          Choose a model and thinking level for each kind of work. Click a model to see the full list.
-        </Dialog.Description>
-      </header>
+    <div ref={form} className="relative flex min-h-0 flex-col" style={held ? { minHeight: `min(${held}px, calc(100vh - 48px))` } : undefined}>
+      {/* While a specialist's models cover the lightbox, nothing under them takes focus. */}
+      <div className="flex min-h-0 flex-1 flex-col" inert={layerId !== null}>
+        <header className="flex items-start justify-between gap-6 px-8 pt-7 pb-5">
+          <div>
+            <Dialog.Title className="text-[24px] leading-tight font-semibold tracking-tight">Chat and agent models</Dialog.Title>
+            <Dialog.Description className="mt-1.5 max-w-[84ch] text-[14px] text-muted-foreground">
+              {byRole ? 'Choose who leads and which models each specialist can use. Click a card to change them.' : 'Choose a model and thinking level for each kind of work. Click a model to see the full list.'}
+            </Dialog.Description>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <div className={cn('transition-opacity duration-[160ms] ease-[ease]', !switchable && 'opacity-50')}>
+              <Segmented label="Give work to" name="models-mode" value={specialists.mode} options={MODES} disabled={!switchable} onChoose={chooseMode} />
+            </div>
+            {hasHost && currentRouting && !canUseSpecialists ? <p className="text-[11px] text-muted-foreground">Specialists need a newer pi-extended-teams.</p> : null}
+          </div>
+        </header>
 
-      {/* The room between the title and the footer. The cards shrink into it and scroll there, never over the footer:
-          a height in percent of this box does not resolve in WebKit, so they are a flex item instead. */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <motion.div
-          className="scroll-quiet grid min-h-0 grid-cols-2 gap-3 overflow-y-auto px-8 pb-2 lg:grid-cols-5"
-          initial="enter"
-          animate="center"
-          variants={{ enter: {}, center: { transition: { staggerChildren: stagger, delayChildren: 0.14 } } }}
-          // While the model list covers the cards they take no focus.
-          inert={picking !== null}
-        >
-          {TARGETS.map((target, index) => (
-            <Rise key={target}>
-              <TierCard
-                target={target}
-                depth={index}
-                setting={settingOf(target)}
-                whom={target === 'lead' ? null : follows[target]}
-                model={modelOf(target)}
-                name={modelName(settingOf(target), choices)}
-                movedFrom={moved[target]}
-                autoFocus={target === (focus ?? 'lead')}
-                onPickModel={() => openPicker(target)}
-                onEffort={(effort) => chooseEffort(target, effort)}
-                onFollow={(again) => follow(target, again)}
-                children={target !== 'lead' && offers ? (
-                  <TierOffers label={TIER_INFO[target].label} models={offersOf(target)} choices={choices} onAdd={() => openPicker(`${target}/add`)} onChange={(next) => setOffers(target, next)} />
-                ) : null}
+        {/* The room between the title and the footer. The cards shrink into it and scroll there, never over the footer:
+            a height in percent of this box does not resolve in WebKit, so they are a flex item instead. */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {byRole ? (
+            <motion.div
+              key="specialists"
+              className="scroll-quiet min-h-0 overflow-y-auto px-8 pb-2"
+              initial="enter"
+              animate="center"
+              variants={{ enter: {}, center: { transition: { staggerChildren: stagger, delayChildren: 0.14 } } }}
+            >
+              <SpecialistsOverview
+                settings={specialists}
+                chat={{ engine: 'pi', ...draft.lead }}
+                choices={choices}
+                naming={layer?.at === 'name'}
+                setNaming={(naming) => setLayer(naming ? { at: 'name' } : null)}
+                problemWith={(label) => specialtyProblem(label, specialists.roles, SPECIALIST_LIMIT)}
+                onAdd={(label) => setLayer({ at: 'role', role: { id: freeId(specialistId(label), specialists.roles), label, models: [] } })}
+                onOpenChat={() => setLayer({ at: 'chat', models: [{ engine: 'pi', ...draft.lead }] })}
+                onOpen={(role) => setLayer({ at: 'role', role })}
+                onBalance={(balance) => setSpecialists({ ...specialists, balance })}
               />
-            </Rise>
-          ))}
+            </motion.div>
+          ) : (
+            <motion.div
+              key="tiers"
+              className="scroll-quiet grid min-h-0 grid-cols-2 gap-3 overflow-y-auto px-8 pb-2 lg:grid-cols-5"
+              initial="enter"
+              animate="center"
+              variants={{ enter: {}, center: { transition: { staggerChildren: stagger, delayChildren: 0.14 } } }}
+              // While the model list covers the cards they take no focus.
+              inert={picking !== null}
+            >
+              {TARGETS.map((target, index) => (
+                <Rise key={target}>
+                  <TierCard
+                    target={target}
+                    depth={index}
+                    setting={settingOf(target)}
+                    whom={target === 'lead' ? null : follows[target]}
+                    model={modelOf(target)}
+                    name={modelName(settingOf(target), choices)}
+                    movedFrom={moved[target]}
+                    autoFocus={held === null && target === (focus ?? 'lead')}
+                    onPickModel={() => openPicker(target)}
+                    onEffort={(effort) => chooseEffort(target, effort)}
+                    onFollow={(again) => follow(target, again)}
+                    children={target !== 'lead' && offers ? (
+                      <TierOffers label={TIER_INFO[target].label} models={offersOf(target)} choices={choices} onAdd={() => openPicker(`${target}/add`)} onChange={(next) => setOffers(target, next)} />
+                    ) : null}
+                  />
+                </Rise>
+              ))}
 
-          {REVIEW_ROLES.map((role) => {
-            const runs = shownTier(view, review[role])
-            return (
-              <Rise key={role} className="col-span-2 lg:col-span-5">
-                <ReviewRow role={role} tier={review[role]} name={modelName(runs, models)} effort={runs.effort} onChoose={(tier) => chooseRole(role, tier)} />
-              </Rise>
-            )
-          })}
-        </motion.div>
+              {REVIEW_ROLES.map((role) => {
+                const runs = shownTier(view, review[role])
+                return (
+                  <Rise key={role} className="col-span-2 lg:col-span-5">
+                    <ReviewRow role={role} tier={review[role]} name={modelName(runs, models)} effort={runs.effort} onChoose={(tier) => chooseRole(role, tier)} />
+                  </Rise>
+                )
+              })}
+            </motion.div>
+          )}
 
-        <AnimatePresence>
-          {picking ? (
-            <ModelList
-              key={picking}
-              target={addingTo ?? picking as TierTarget}
-              adding={addingTo !== null}
-              models={listed}
-              notes={addingTo ? notesToAdd(addingTo) : pickerNotes}
-              current={addingTo ? null : settingOf(picking as TierTarget).model}
-              onChoose={(model) => {if(latestPicking.current===picking)addingTo ? addOffer(addingTo, model) : chooseModel(picking as TierTarget, model)}}
-              onBack={() => {if(latestPicking.current===picking)setPicking(null)}}
-              search={search}
-              setSearch={value=>{if(latestPicking.current===picking)setSearch(value)}}
-              active={active}
-              setActive={value=>{if(latestPicking.current===picking)setActive(value)}}
-            />
-          ) : null}
-        </AnimatePresence>
+          <AnimatePresence>
+            {picking ? (
+              <ModelList
+                key={picking}
+                target={addingTo ?? picking as TierTarget}
+                adding={addingTo !== null}
+                models={listed}
+                notes={addingTo ? notesToAdd(addingTo) : pickerNotes}
+                current={addingTo ? null : settingOf(picking as TierTarget).model}
+                onChoose={(model) => {if(latestPicking.current===picking)addingTo ? addOffer(addingTo, model) : chooseModel(picking as TierTarget, model)}}
+                onBack={() => {if(latestPicking.current===picking)setPicking(null)}}
+                search={search}
+                setSearch={value=>{if(latestPicking.current===picking)setSearch(value)}}
+                active={active}
+                setActive={value=>{if(latestPicking.current===picking)setActive(value)}}
+              />
+            ) : null}
+          </AnimatePresence>
+        </div>
+
+        <footer className="flex items-center gap-3 px-8 pt-4 pb-6">
+          {problem ? (
+            <p role="alert" className="mr-auto max-w-[60ch] text-[12px] text-bad-fg">
+              {problem}
+            </p>
+          ) : (
+            <p className="mr-auto text-[12px] text-muted-foreground">
+              {byRole
+                ? "The main chat changes at once. Agents started after this use the specialists; running ones keep their models."
+                : "Hobkin's own model changes at once. Agents and reviews started after this use the tiers; running ones keep theirs."}
+            </p>
+          )}
+          <Dialog.Close render={<Button variant="ghost" />}>Cancel</Dialog.Close>
+          <Button data-tip-use="tiers" disabled={!changed || applying || picking !== null || layer !== null} onClick={() => void apply()}>
+            {applying ? 'Applying' : 'Apply'}
+            <Kbd className="bg-foreground/10 text-primary-foreground">⌘↵</Kbd>
+          </Button>
+        </footer>
       </div>
 
-      <footer className="flex items-center gap-3 px-8 pt-4 pb-6">
-        {problem ? (
-          <p role="alert" className="mr-auto max-w-[60ch] text-[12px] text-bad-fg">
-            {problem}
-          </p>
-        ) : (
-          <p className="mr-auto text-[12px] text-muted-foreground">
-            Hobkin's own model changes at once. Agents and reviews started after this use the tiers; running ones keep theirs.
-          </p>
-        )}
-        <Dialog.Close render={<Button variant="ghost" />}>Cancel</Dialog.Close>
-        <Button data-tip-use="tiers" disabled={!changed || applying || picking !== null} onClick={() => void apply()}>
-          {applying ? 'Applying' : 'Apply'}
-          <Kbd className="bg-foreground/10 text-primary-foreground">⌘↵</Kbd>
-        </Button>
-      </footer>
+      <AnimatePresence>
+        {layer && layer.at !== 'name' ? (
+          <SpecialistPicker
+            key={layerId}
+            label={layer.at === 'chat' ? 'Main chat' : layer.role.label}
+            models={layer.at === 'chat' ? layer.models : layer.role.models}
+            single={layer.at === 'chat' || layer.role.id === TEAM_LEAD}
+            // Pi runs the main chat and the team lead.
+            catalog={layer.at === 'chat' || layer.role.id === TEAM_LEAD ? models : catalog}
+            notes={layer.at === 'chat' || layer.role.id === TEAM_LEAD ? [] : specialistNotes}
+            onDone={(chosen) => keepModels(layer, chosen)}
+            onCancel={() => closeLayer(layer)}
+            onRemove={
+              layer.at === 'role' && !BUILT_IN.has(layer.role.id) && specialists.roles.some(({ id }) => id === layer.role.id)
+                ? () => closeLayer(layer, () => setSpecialists({ ...specialists, roles: specialists.roles.filter(({ id }) => id !== layer.role.id) }))
+                : undefined
+            }
+          />
+        ) : null}
+      </AnimatePresence>
     </div>
   )
 }

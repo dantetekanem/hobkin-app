@@ -641,6 +641,7 @@ declare module 'hobkin/src/cli/settings.mjs' {
     tiers: HostTiers['tiers']
     review: HostTiers['review']
     models?: HostTiers['models']
+    specialists?: HostTiers['specialists']
     slots: SlotReports
   }
 
@@ -658,6 +659,7 @@ declare module 'hobkin/src/cli/settings.mjs' {
     teamsHome?: string
     antigravityModels?: () => Promise<readonly AntigravityModelOption[]>
     agySupported?: boolean
+    specialistsSupported?: boolean
   }
   /** Saves tiers, review tiers and role patches in one write. A role given null follows again. */
   export function updateTiers(root: string, change: TiersChange, options: TierSettingsOptions & { guard: (current: GuardedTierSettings) => void }): Promise<GuardedTierSettings>
@@ -666,6 +668,7 @@ declare module 'hobkin/src/cli/settings.mjs' {
 
 declare module 'hobkin/src/cli/teams-tiers.mjs' {
   export function agyTeamsSupported(selectedPackageRoot?: string): boolean
+  export function teamsCapabilities(selectedPackageRoot?: string): { agy: boolean; specialists: boolean }
   export function nativeAgySlotBindings(config: import('hobkin/src/cli/application.mjs').HobkinConfig): Record<string, { model: string; effort: string }>
 }
 

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { atomicJson } from '../config.mjs';
 import { fileVersion } from '../file-version.mjs';
-import { ownedProfile, readTeamsSettings, teamsSettingsFile } from '../teams-tiers.mjs';
+import { ownedProfile, readTeamsSettings, specialistEntries, teamsProjectionVersion, teamsSettingsFile } from '../teams-tiers.mjs';
 import { tierNames } from '../tiers.mjs';
 import { bindingOf, ownModel, sameModel } from './models.mjs';
 
@@ -41,7 +41,7 @@ function listOf(bindings, before, profiles, managed) {
 }
 
 /** `lists` is every model of each tier named, its own first, or a function of the models listed now that answers null to leave a tier alone. */
-function writeLists(home, lists) {
+function writeLists(home, lists, team, version) {
   const { problem, target, settings } = readTeamsSettings(teamsSettingsFile(home));
   if (problem) return { problem };
   const profiles = { ...settings.externalHarnesses };
@@ -57,9 +57,17 @@ function writeLists(home, lists) {
     tiers[tier] = next;
     changed = true;
   }
+  const specialists = team ? {
+    ...team,
+    roles: team.roles.map(({ id, label, models }) => ({ id, label, models: models.map(binding => ({ ...entryFor(binding, profiles, managed), name: binding.name })) })),
+  } : settings.specialists;
+  if (team) {
+    if (teamsProjectionVersion(home) !== version) return { problem: 'Teams settings changed; reopen Models and try again' };
+    changed ||= JSON.stringify(specialists) !== JSON.stringify(settings.specialists);
+  }
   if (!changed) return { changed };
   // Only Hobkin's own profiles are ever cleared, once nothing names them.
-  const used = new Set([...Object.values(tiers), Object.values(settings.favoriteModels ?? {})].flat().map(entry => entry?.harness));
+  const used = new Set([...Object.values(tiers), ...Object.values(settings.favoriteModels ?? {}), ...specialistEntries(specialists)].flat().map(entry => entry?.harness));
   for (const name of Object.keys(managed)) {
     if (!ownedProfile(name, profiles, managed) || used.has(name)) continue;
     delete profiles[name];
@@ -67,7 +75,7 @@ function writeLists(home, lists) {
   }
   try {
     atomicJson(target, {
-      ...settings, tiers,
+      ...settings, ...(team ? { specialists } : { tiers }),
       ...(settings.externalHarnesses || Object.keys(profiles).length ? { externalHarnesses: profiles } : {}),
       ...(settings.hobkinManagedProfiles || Object.keys(managed).length ? { hobkinManagedProfiles: managed } : {}),
     });
@@ -76,6 +84,8 @@ function writeLists(home, lists) {
   }
   return { changed };
 }
+
+export const saveSpecialistLists = (home, team, version) => writeLists(home, {}, team, version);
 
 const ownModels = root => Object.fromEntries(tierNames.map(tier => [tier, ownModel(root, tier)]));
 

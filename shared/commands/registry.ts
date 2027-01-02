@@ -85,6 +85,7 @@ import type { ReviewFileContents } from '../review/types.ts'
 import type { NoteTarget } from '../review/notes.ts'
 import type { FirstModels } from '../tiers/first-models.ts'
 import type { ProfileAdvice } from '../tiers/profiles.ts'
+import { SPECIALIST_ID, SPECIALIST_LIMIT } from '../tiers/specialists.ts'
 import { AGY_SLOT_MODEL_PATTERN, EFFORTS, MOST_TIER_MODELS, TIER_IDS, type HostTiers } from '../tiers/tiers.ts'
 
 /**
@@ -209,6 +210,15 @@ const tierModel = Type.Union([
   Type.Object({ engine: Type.Literal('claude'), model: oneOf(CLAUDE_MODELS), effort: oneOf(CLAUDE_LEVELS) }, { additionalProperties: false }),
   Type.Object({ engine: Type.Literal('antigravity'), model: Type.String({ pattern: ANTIGRAVITY_MODEL_PATTERN.source }), effort: oneOf([...ANTIGRAVITY_LEVELS, 'default']) }, { additionalProperties: false }),
 ])
+const specialistSettings = Type.Object({
+  mode: oneOf(['tiers', 'specialists']),
+  balance: Type.Boolean(),
+  roles: Type.Array(Type.Object({
+    id: Type.String({ pattern: SPECIALIST_ID.source }),
+    label: Type.String({ minLength: 1, maxLength: 64, pattern: '^[^\\x00-\\x1f\\x7f]+$' }),
+    models: Type.Array(tierModel, { minItems: 1, maxItems: MOST_TIER_MODELS }),
+  }, { additionalProperties: false }), { minItems: 1, maxItems: SPECIALIST_LIMIT }),
+}, { additionalProperties: false })
 const slotPair = Type.Object({ read: slotChange, write: slotChange }, { additionalProperties: false, minProperties: 1 })
 /** A durable Hobkin by its id (`034-durable-hobkins`). */
 const hobkinId = Type.String({ pattern: '^[0-9a-f]{8}$' })
@@ -554,18 +564,23 @@ export const COMMANDS = {
   },
   'tiers.apply': {
     description:
-      "Save Hobkin's tiers in its config.json, in one write or not at all. `tiers` gives a tier a model and thinking level of its own, from the models Pi can use now, or null to let it follow again. `models` is the whole list of models a tier offers an agent beside its own, by engine (pi, claude or antigravity), model and level; pi-extended-teams uses the same lists. `slots` sets a read or write child binding, or null to follow again. `review` names the tier of a change review's Reviewer or Quick. Whatever is left out stays as it is. The next delegated job and the next review use them.",
+      "Save Hobkin's tiers in its config.json, in one write or not at all. `tiers` gives a tier a model and thinking level of its own, from the models Pi can use now, or null to let it follow again. `specialists` saves the routing mode and its team separately, in Teams settings, preserving all four tiers. `models` is the whole list of models a tier offers an agent beside its own, by engine (pi, claude or antigravity), model and level; pi-extended-teams uses the same lists. `slots` sets a read or write child binding, or null to follow again. `review` names the tier of a change review's Reviewer or Quick. Whatever is left out stays as it is. The next delegated job and the next review use them.",
     runs: 'host',
     args: Type.Object(
       {
         tiers: Type.Optional(Type.Object(Object.fromEntries(TIER_IDS.map((tier) => [tier, Type.Optional(Type.Union([Type.Null(), tierSetting]))])), { additionalProperties: false })),
+        specialists: Type.Optional(specialistSettings),
         models: Type.Optional(Type.Object(Object.fromEntries(TIER_IDS.map((tier) => [tier, Type.Optional(Type.Array(tierModel, { maxItems: MOST_TIER_MODELS }))])), { additionalProperties: false })),
         slots: Type.Optional(Type.Object(Object.fromEntries(TIER_IDS.map((tier) => [tier, Type.Optional(slotPair)])), { additionalProperties: false })),
         review: Type.Optional(Type.Object({ reviewer: Type.Optional(tierName), quick: Type.Optional(tierName) }, { additionalProperties: false })),
       },
       { additionalProperties: false },
     ),
-    rule: ({ tiers, review, slots, models }) => ([tiers, review, slots, models].some((part) => Object.keys(part ?? {}).length > 0) ? null : 'need a tier or a review tier to save, the models of one, or a child slot'),
+    rule: ({ tiers, review, slots, models, specialists }) => {
+      const other = [tiers, review, slots, models].some((part) => Object.keys(part ?? {}).length > 0)
+      if (specialists) return other ? 'save the specialist team separately from four-tier settings' : null
+      return other ? null : 'need a tier or a review tier to save, the models of one, or a child slot'
+    },
     outside: true,
   },
   'tiers.first': {

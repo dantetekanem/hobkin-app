@@ -8,6 +8,8 @@ import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import type { TiersView } from '#shared/tiers/host-tiers.ts'
 import { TIER_IDS, type ModelChoice } from '#shared/tiers/tiers.ts'
 import { remoteLine } from './contents.ts'
+import { keyed } from './lists.ts'
+import { isLead, specialistOffers as offersByRole } from '#shared/hobkins/specialists.ts'
 
 /** What this Mac offers for a new agent, read when the phone asks and again when it starts one. */
 export interface LaunchSources {
@@ -54,11 +56,30 @@ export function legacyStartFolder(folder: string | undefined, projects: readonly
 
 const named = ({ value, label }: { value: string; label: string }) => ({ id: value, label })
 
+/** A paired phone never sends a provider, effort or command for a specialty. Resolve only an exact current offer. */
+function specialistOffers({ tiers, models, antigravity, claude }: LaunchSources) {
+  const team = tiers.specialists
+  if (team?.mode !== 'specialists' || !tiers.specialistsSupported) return undefined
+  return offersByRole(team, {
+    pi: models, claudeInstalled: claude.isInstalled,
+    antigravityInstalled: antigravity.isInstalled, antigravity: antigravity.models,
+  }).flatMap(offer => {
+    const { id, engine } = offer
+    if (!engine) return []
+    const label = isLead(offer) ? `Let ${offer.model} lead` : offer.label
+    const detail = [offer.fullModel, offer.effort].filter(Boolean).join(' · ')
+    const token = keyed({ id, label, engine }).key
+    return [{ engine, item: { id, label, detail, token } }]
+  })
+}
+
 /** The choices the New Hobkin window has, without Custom and Autoresearch. */
 export function launchItem(sources: LaunchSources): Omit<LaunchItem, 'key'> {
   const { claude, antigravity } = sources
+  const specialists = specialistOffers(sources)
   return {
     id: 'launch',
+    ...(specialists ? { specialists: specialists.map(({ item }) => item) } : {}),
     tiers: offersOf(sources).flatMap((offer) => (offer.kind === 'tier' ? [{ id: offer.tier, label: offer.label, detail: [offer.model, offer.effort].filter(Boolean).join(' · ') }] : [])),
     ...(claude.isInstalled ? { claude: { models: CLAUDE_MODEL_CHOICES.map(named), efforts: CLAUDE_EFFORT_CHOICES.map(named), ...claudeStart(null, claude.settings) } } : {}),
     ...(antigravity.isInstalled ? {
@@ -80,16 +101,22 @@ export function launchItem(sources: LaunchSources): Omit<LaunchItem, 'key'> {
  * its own words ever become a path or an argument of a command.
  */
 export function startFor(engine: RemoteEngine, folder: string | undefined, text: string, sources: LaunchSources): CommandArgs<'hobkin.start'> {
-  const offers = offersOf(sources)
-  const item = launchItem(sources)
   const place = foldersOf(sources.projects).get(folder ?? HOME_FOLDER)
   if (!place) throw Error('Unknown folder')
+  if (engine.kind === 'specialist') {
+    const match = specialistOffers(sources)?.find(({ item }) => item.id === engine.id && item.token === engine.token)
+    const args = match && startArgs({ cwd: place.path, choice: match.engine, engine: match.engine, text })
+    if (!args) throw Error('Specialist changed or unavailable. Choose again.')
+    return args
+  }
+  const offers = offersOf(sources)
   let choice: EngineChoice
   if (engine.kind === 'tier') {
     const tier = TIER_IDS.find((id) => id === engine.tier)
     if (!tier) throw Error('Unknown tier')
     choice = { kind: 'tier', tier }
   } else {
+    const item = launchItem(sources)
     const model = item[engine.kind]?.models.find(({ id }) => id === engine.model)
     const isEffort = model?.efforts ? !model.efforts.length || model.efforts.includes(engine.effort) : item[engine.kind]?.efforts.some(({ id }) => id === engine.effort)
     if (!model || !isEffort) throw Error('Unknown model or effort')

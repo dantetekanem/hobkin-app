@@ -51,6 +51,9 @@ interface NewHobkinState {
   prompt: SheetPrompt | null
   /** The last folder and ordinary engine. Autoresearch is only selected for one launch. */
   last: LastChoice
+  /** With specialists, the last specialty by its id, or null after another mode. Apart from `last`, which the saved preferences replace whole. */
+  specialist?: string | null
+  selectSpecialist: (id: string | null) => void
   /** Last known tier routing for this host, not account or execution permissions. */
   routes: (LaunchRoutes & { home: string }) | null
   cacheRoutes: (home: string, routes: LaunchRoutes) => void
@@ -61,8 +64,8 @@ interface NewHobkinState {
   /** Opens the sheet, carrying a prompt from the editor, or none. */
   openSheet: (prompt?: SheetPrompt) => void
   closeSheet: () => void
-  /** A Hobkin was started with these choices, and the prompt the sheet carried went with it. */
-  remember: (started: StartedHobkin, cwd: string, engine: EngineChoice) => void
+  /** A Hobkin was started with these choices, and the prompt the sheet carried went with it. A specialist's model is Settings' choice, so it never becomes the last engine. */
+  remember: (started: StartedHobkin, cwd: string, engine: EngineChoice, specialist?: string) => void
 }
 
 /**
@@ -81,9 +84,10 @@ export const useNewHobkin = create<NewHobkinState>()(
       routes: null,
       cacheRoutes: (home, update) => set(({ routes }) => ({ routes: { ...(routes?.home === home && routes), home, ...update } })),
       selectEngine: (engine) => { if (engine.kind !== 'autoresearch') set(({ last }) => ({ last: withEngine(last, engine) })) },
+      selectSpecialist: (specialist) => set({ specialist }),
       openSheet: (prompt) => set({ open: true, prompt: prompt ?? null, prepared: null }),
       closeSheet: () => set({ open: false, prepared: null }),
-      remember: (started, cwd, engine) => {
+      remember: (started, cwd, engine, specialist) => {
         get().prompt?.onStarted()
         set(({ last }) => ({
           started: {
@@ -91,14 +95,14 @@ export const useNewHobkin = create<NewHobkinState>()(
             onClaude: engine.kind === 'claude',
             ...(engine.kind === 'antigravity' ? { onAntigravity: true as const } : {}),
           },
-          last: { ...withEngine(last, engine), cwd },
+          last: { ...(specialist ? last : withEngine(last, engine)), cwd },
         }))
       },
     }),
     {
       name: 'hobkin-client-new-hobkin',
       version: 2,
-      partialize: ({ last, routes }) => ({ last, routes }),
+      partialize: ({ last, specialist, routes }) => ({ last, specialist, routes }),
       migrate: (saved) => {
         const last = (saved as Pick<NewHobkinState, 'last'> | null)?.last ?? { cwd: null, engine: null }
         return { last: last.engine?.kind === 'autoresearch' ? { ...last, engine: null } : last }

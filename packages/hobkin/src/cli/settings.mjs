@@ -7,6 +7,7 @@ import { loadConfig, updateConfig } from './config.mjs';
 import { cadences, efforts, loadSchedules, routinesFolder } from './schedules.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { offeredModels } from './agent-choices/models.mjs';
+import { storedSpecialists, updateSpecialists } from './agent-choices/specialist-settings.mjs';
 import { saveTierModels, tierListProblem } from './agent-choices/tier-lists.mjs';
 import { antigravityModelPattern, assertTier, claudeLevels, claudeModels, reviewTiers, tierBinding, tierNames, validateReview, validateSlots } from './tiers.mjs';
 import { readTeamsSettingsSnapshot, reconcileTeamsTiers, slotReports, teamsProjectionReports, teamsProjectionVersion, teamsSettingsFile, teamsTiers, teamsTiersOf } from './teams-tiers.mjs';
@@ -190,7 +191,9 @@ export async function updateSettings(root, request, { modelRuntime, applyCurrent
 /** The tiers as a settings window shows them: the chat's own model, every tier as it runs now, and the tier of each review role. */
 function tierSettings(root, config, teamsHome, writeProblem, agySupported, currentTeams) {
   const models = offeredModels({ root, home: teamsHome });
-  return { ...(models ? { models } : {}), main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem, agySupported, currentTeams) };
+  currentTeams ??= readTeamsSettingsSnapshot(teamsHome);
+  const specialists = storedSpecialists(currentTeams.settings);
+  return { ...(specialists ? { specialists } : {}), ...(models ? { models } : {}), main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem, agySupported, currentTeams) };
 }
 
 export function readTiers(root, teamsHome, writeProblem, agySupported) {
@@ -260,8 +263,14 @@ async function checkedModels(root, models, { modelRuntime, teamsHome, antigravit
  * is written. A child patch changes only its named roles; it never replaces the model a run uses. `models` is the whole
  * list of models a tier offers an agent beside its own, kept in pi-extended-teams' settings (`agent-choices/tier-lists.mjs`).
  */
-export async function updateTiers(root, { tiers = {}, review = {}, slots, models } = {}, { modelRuntime, teamsHome, guard, antigravityModels, agySupported } = {}) {
+export async function updateTiers(root, { tiers = {}, review = {}, slots, models, specialists } = {}, options = {}) {
+  const { modelRuntime, teamsHome, guard, antigravityModels, agySupported } = options;
   root = resolveDataRoot(root);
+  if (specialists !== undefined) {
+    if (guard || slots || models || Object.keys(tiers).length || Object.keys(review).length) throw Error('Save Specialists separately from tier settings.');
+    await updateSpecialists(specialists, options, offeredModel);
+    return readTiers(root, teamsHome, undefined, agySupported);
+  }
   const config = loadConfig(root);
   const own = { ...config.tiers };
   for (const [name, setting] of Object.entries(tiers)) {

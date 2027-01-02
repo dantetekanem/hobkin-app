@@ -39,6 +39,8 @@ export interface TiersView {
   checks: Followed | null
   /** The models each tier offers beside its own, on a host that keeps them (101-model-routing). */
   offers?: HostTiers['models']
+  specialists?: HostTiers['specialists']
+  specialistsSupported?: boolean
   slotCapabilities?: HostTiers['slotCapabilities']
 }
 
@@ -66,7 +68,10 @@ export function fromHost(host: HostTiers, shown: Pick<TiersView, 'config' | 'che
     if (whose === 'background') checks = { model, effort }
   }
   const lead = host.lead.model ? { model: host.lead.model, effort: host.lead.effort } : shown.config.lead
-  return { config: { lead, tiers }, review: { ...host.review }, follows, checks, offers: host.models, slotCapabilities: host.slotCapabilities }
+  return {
+    config: { lead, tiers }, review: { ...host.review }, follows, checks, offers: host.models, slotCapabilities: host.slotCapabilities,
+    specialists: host.specialists, specialistsSupported: host.specialistsSupported,
+  }
 }
 
 const sameSetting = (a: TierSetting | null, b: TierSetting | null) => a === b || (a !== null && b !== null && a.model === b.model && a.effort === b.effort)
