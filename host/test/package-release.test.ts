@@ -37,7 +37,15 @@ test("the feed names the version and, for each chip built, where its archive is 
   assert.deepEqual(Object.keys(updateFeed({ ...published, signatures: { aarch64: 'c2ln' } }).platforms), ['darwin-aarch64'], 'a chip that was not built is left out')
 })
 
-test('a feed is never written for a version that is not three numbers, with an empty signature, or for no chip at all', () => {
+test('only a stable version or a numbered beta may name an app release', () => {
+  assert.equal(releaseTag('0.8.1-beta.1'), 'v0.8.1-beta.1')
+  assert.equal(releaseNames('0.8.1-beta.12', 'aarch64').dmg, 'hobkin-macos-arm-0.8.1-beta.12.dmg')
+  for (const version of ['0.8.1-beta', '0.8.1-beta.0', '0.8.1-beta.01', '0.8.1-rc.1', '0.8.1-beta.1/x', '0.8.1+build']) {
+    assert.throws(() => releaseTag(version), /version/)
+  }
+})
+
+test('a feed is never written for an invalid version, with an empty signature, or for no chip at all', () => {
   const good = { repository: 'someone/hobkin-client', version: '0.1.19', notes: '', publishedAt: '2026-11-14T03:00:00.000Z', signatures: { aarch64: 'c2ln' } }
 
   assert.throws(() => updateFeed({ ...good, version: 'v0.1' }), /version/)

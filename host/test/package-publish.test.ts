@@ -42,7 +42,11 @@ const call = args.join(' ')
 const answer = (name: string) => existsSync(join(root, name)) ? readFileSync(join(root, name), 'utf8') : ''
 if (call.startsWith('release create')) {
   if (existsSync(join(root, 'create-fails'))) { console.error('upload interrupted'); process.exit(1) }
-  for (const file of args.slice(args.indexOf('--latest') + 1)) copyFileSync(file, join(root, 'public', basename(file)))
+  const start = args.indexOf(args.includes('--prerelease') ? '--latest=false' : '--latest')
+  if (start < 0) process.exit(3)
+  if (!existsSync(join(root, 'not-served'))) {
+    for (const file of args.slice(start + 1)) copyFileSync(file, join(root, 'public', basename(file)))
+  }
 } else if (call.startsWith('release list')) process.stdout.write(answer('releases'))
 else if (call.includes('/git/matching-refs/')) process.stdout.write(answer('refs'))
 else if (call.includes('/commits/')) {
@@ -59,13 +63,13 @@ const base = 'https://github.com/${REPOSITORY}/releases/'
 globalThis.fetch = (async (input: unknown) => {
   const url = String(input)
   appendFileSync(join(root, 'fetch.log'), url + '\\n')
-  const name = url === base + 'latest/download/latest.json' ? 'latest.json' : url.startsWith(base + 'download/v${VERSION}/') ? url.split('/').pop()! : null
+  const name = url === base + 'latest/download/latest.json' ? 'latest.json' : url.startsWith(base + 'download/v' + process.env.VERSION + '/') ? url.split('/').pop()! : null
   const file = name && join(root, 'public', name)
   return file && existsSync(file) ? new Response(readFileSync(file)) : new Response('Not Found', { status: 404 })
 }) as typeof fetch
 `
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, version = VERSION) {
   const root = mkdtempSync(join(tmpdir(), 'publish-fixture-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const at = (...parts: string[]) => join(root, ...parts)
@@ -79,10 +83,10 @@ function fixture(t: TestContext) {
   writeFileSync(at('bin/gh'), `#!/bin/sh\nexec '${process.execPath}' '${at('gh.ts')}' "$@"\n`)
   chmodSync(at('bin/gh'), 0o755)
 
-  writeFileSync(built('build.json'), JSON.stringify({ chip: 'aarch64', version: VERSION, commit: COMMIT, dmg: 'built.dmg', notarized: true }))
+  writeFileSync(built('build.json'), JSON.stringify({ chip: 'aarch64', version, commit: COMMIT, dmg: 'built.dmg', notarized: true }))
   writeFileSync(built('built.dmg'), 'the notarized disk image')
   writeFileSync(built('hobkin.app.tar.gz'), ARCHIVE_BYTES)
-  writeFileSync(built('hobkin.app.tar.gz.sig'), signatureOf(ARCHIVE_BYTES))
+  writeFileSync(built('hobkin.app.tar.gz.sig'), signatureOf(ARCHIVE_BYTES, version))
 
   const lines = (name: string) => (existsSync(at(name)) ? readFileSync(at(name), 'utf8').trim().split('\n') : [])
   const calls = () => lines('gh.log').map((line) => JSON.parse(line) as string[])
@@ -93,7 +97,7 @@ function fixture(t: TestContext) {
     creates: () => calls().filter(([noun, verb]) => noun === 'release' && verb === 'create'),
     fetched: () => lines('fetch.log'),
     run(...args: string[]) {
-      const env = { PATH: `${at('bin')}:/usr/bin:/bin`, HOME: root, FIXTURE: root }
+      const env = { PATH: `${at('bin')}:/usr/bin:/bin`, HOME: root, FIXTURE: root, VERSION: version }
       const result = spawnSync(process.execPath, ['--preload', at('fetch.ts'), at('scripts/package/release.ts'), ...args], { cwd: root, env, encoding: 'utf8' })
       return { status: result.status, stdout: result.stdout, stderr: result.stderr }
     },
@@ -122,6 +126,34 @@ test('--publish creates one latest release with the feed, archive and DMG, then 
   assert.equal(JSON.parse(readFileSync(release.at('public/latest.json'), 'utf8')).notes, '- Fixed updates.')
   const base = `https://github.com/${REPOSITORY}/releases`
   assert.deepEqual(release.fetched(), [`${base}/latest/download/latest.json`, `${base}/download/v${VERSION}/${ARCHIVE}`, `${base}/download/v${VERSION}/${DMG}`])
+})
+
+test('a numbered beta never becomes latest and is checked at its tag, not the stable feed', (t) => {
+  const version = VERSION + '-beta.1'
+  const release = fixture(t, version)
+  const named = ['--version', version, '--commit', COMMIT]
+  const result = release.run('--publish', ...named, '--notes', 'Try the beta.')
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(release.creates().length, 1)
+  const [create] = release.creates() as [string[]]
+  assert.deepEqual(create.slice(0, 7), ['release', 'create', 'v' + version, '--repo', REPOSITORY, '--target', COMMIT])
+  assert.deepEqual(create.filter(arg => arg.startsWith('--latest') || arg === '--prerelease'), ['--prerelease', '--latest=false'])
+  const base = `https://github.com/${REPOSITORY}/releases/download/v${version}`
+  const expected = [`${base}/latest.json`, `${base}/hobkin-${version}-aarch64.app.tar.gz`, `${base}/hobkin-macos-arm-${version}.dmg`]
+  assert.deepEqual(release.fetched(), expected)
+  assert.equal(release.run('--check', ...named).status, 0)
+  assert.deepEqual(release.fetched(), [...expected, ...expected])
+  assert.equal(release.creates().length, 1)
+})
+
+test('a beta is refused once its stable release exists', (t) => {
+  const version = VERSION + '-beta.1'
+  const release = fixture(t, version)
+  writeFileSync(release.at('releases'), 'v' + VERSION)
+  const result = release.run('--publish', '--version', version, '--commit', COMMIT, '--notes', 'Beta')
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /newer/)
+  assert.deepEqual(release.creates(), [])
 })
 
 test('a request that is incomplete, or names another version or commit than the build, never reaches gh', (t) => {
@@ -257,8 +289,7 @@ test('--check reads the public release again without gh or any change on disk', 
 
 test('a release that was created but is not served right fails, and points to the check instead of another publish', (t) => {
   const release = fixture(t)
-  const gh = readFileSync(release.at('gh.ts'), 'utf8')
-  writeFileSync(release.at('gh.ts'), gh.replace("for (const file of args.slice(args.indexOf('--latest') + 1))", 'for (const file of [])'))
+  writeFileSync(release.at('not-served'), '')
   const result = release.run(...PUBLISH)
   assert.equal(result.status, 1)
   assert.equal(release.creates().length, 1)

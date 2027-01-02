@@ -38,17 +38,24 @@ export function isBuildChip(value: unknown): value is (typeof BUILD_CHIPS)[numbe
   return BUILD_CHIPS.some(chip => chip === value)
 }
 
-/** A version is three numbers, as in package.json. It becomes part of a file name, so nothing else is taken. */
+/** Only stable versions and numbered betas can become file names and release tags. */
 function checked(version: string): string {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error(`A release version is three numbers, such as 0.1.19, not "${version}".`)
+  if (!/^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/.test(version)) throw Error(`Expected a release version like 0.8.1 or 0.8.1-beta.1, not "${version}".`)
   return version
 }
+
+const isBeta = (version: string) => checked(version).includes('-beta.')
 
 /** The tag of a version's release. */
 export const releaseTag = (version: string) => `v${checked(version)}`
 
 /** Where a file of a version's release is downloaded from. */
 const assetUrl = (repository: string, version: string, file: string) => `https://github.com/${repository}/releases/download/${releaseTag(version)}/${file}`
+
+/** Installed apps stay on the stable endpoint. A beta's feed is verified only by its tag. */
+export function publicFeed(version: string): string {
+  return isBeta(version) ? assetUrl(REPOSITORY, version, FEED) : releaseConfig.plugins.updater.endpoints[0]!
+}
 
 /**
  * The file names of one version for one chip. Each macOS DMG carries both its chip and version
@@ -119,8 +126,8 @@ interface ReleaseFiles {
 }
 
 /**
- * The command that publishes a version: release `v<version>` at the commit it was built from, marked the latest so
- * the updater's endpoint finds its feed. gh uploads every file to a draft and publishes it once they are all there,
+ * Publishes `v<version>` at the commit it was built from. Only a stable release is marked latest so
+ * the updater's endpoint never offers a beta. gh uploads every file to a draft and publishes it once they are all there,
  * so an installed app never reads a feed whose archives are missing.
  */
 export function releaseCommand({ repository, version, commit, notesFile, files }: ReleaseFiles): string[] {
@@ -130,7 +137,7 @@ export function releaseCommand({ repository, version, commit, notesFile, files }
     ...['--target', commit],
     ...['--title', `Hobkin ${version}`],
     ...['--notes-file', notesFile],
-    '--latest',
+    ...(isBeta(version) ? ['--prerelease', '--latest=false'] : ['--latest']),
     ...files,
   ]
 }
