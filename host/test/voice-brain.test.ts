@@ -645,7 +645,8 @@ const reviewsOnScreen: VoiceActiveContext = {
 test('a move happens at once and tells the voice model nothing to talk about; what the screen cannot settle goes to Hobkin', async (t) => {
   const h = await channel(t, { context: reviewsOnScreen })
   h.say('Review the second one.')
-  const id = await h.call('go_to', { what: 'the second one', number: '2', list: 'reviews' })
+  // The privacy assertion checks the whole envelope. A random call ID can itself contain "412".
+  const id = await h.call('go_to', { what: 'the second one', number: '2', list: 'reviews' }, 'navigate-review')
   assert.ok(h.events().some((e) => e.type === 'navigate' && e.reviewId === 'pr:acme/app/412'))
   const result = h.results().find((response) => response.id === id)
   assert.equal(result.response.output.ok, true)

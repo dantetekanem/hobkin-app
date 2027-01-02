@@ -173,6 +173,9 @@ test('fixture teardown stops its writers before removing their files', async t =
       if (stubborn) {
         qmd.set('stubborn');
         qmd.set('launcher');
+        // Cleanup runs in reverse. The launcher can close before the OS reaps its writer.
+        // Check after the index stops, while the writer's files are still present.
+        cleanup(child, () => pid && settled(() => !alive(pid), 'the launcher’s writer to exit'));
       }
       index = open(child, home.root, { graceMs: 50 });
       await settled(() => qmd.started('embed') === 1, 'the writer start');
